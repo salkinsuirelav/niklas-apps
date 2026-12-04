@@ -1,0 +1,7 @@
+# Persönliche Xcode-Einstellungen + Build-Ordner
+xcuserdata/
+build/
+DerivedData/
+.DS_Store
+# Firebase-Konfiguration bleibt nur lokal auf dem Mac (Repo ist öffentlich)
+GoogleService-Info.plist
