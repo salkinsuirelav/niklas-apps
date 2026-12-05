@@ -24,6 +24,11 @@ struct SoulApp: App {
 
     init() {
         if FirebaseApp.app() == nil { FirebaseApp.configure() }
+        #if os(macOS)
+        // Schmale, helle Scroll-Leisten, die nur beim Scrollen erscheinen (wie in der PWA) –
+        // auch wenn am Mac „Rollbalken: Immer“ eingestellt ist. Gilt nur für Soul.
+        UserDefaults.standard.set("WhenScrolling", forKey: "AppleShowScrollBars")
+        #endif
     }
 
     var body: some Scene {
