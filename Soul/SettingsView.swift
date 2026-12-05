@@ -24,12 +24,34 @@ struct SettingsView: View {
     @AppStorage("dayStart") private var dayStart = 7
     @AppStorage("dayEnd") private var dayEnd = 23
     @AppStorage("sortMode") private var sortRaw = PlanSort.prio.rawValue
+    @AppStorage("appearance") private var appearance = Appearance.system.rawValue
     @State private var remindOn = true
     @State private var lead = 10
     @State private var loaded = false
 
     var body: some View {
         Form {
+            Section {
+                HStack(spacing: 10) {
+                    ForEach(Appearance.allCases) { a in
+                        let on = appearance == a.rawValue
+                        Button { appearance = a.rawValue } label: {
+                            VStack(spacing: 6) {
+                                Image(systemName: a.symbol).font(.system(size: 18))
+                                Text(a.label).font(.small.weight(.medium))
+                            }
+                            .frame(maxWidth: .infinity).padding(.vertical, 10)
+                            .foregroundStyle(on ? Theme.accent : Color.primary)
+                            .background(on ? Theme.accent.opacity(0.12) : Theme.fieldBox, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(on ? Theme.accent : .clear, lineWidth: 1.5))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 4)
+            } header: { Text("Darstellung") } footer: { Text("„Auto“ folgt der Einstellung deines iPhones bzw. Macs.") }
+            .onChange(of: appearance) { (Appearance(rawValue: appearance) ?? .system).apply() }
+
             Section("Zeit") {
                 Stepper("Wochenziel: \(weeklyGoal) h", value: $weeklyGoal, in: 1...80)
                 Stepper("Arbeitsbeginn: \(hour(workStart))", value: $workStart, in: 0...(workEnd - 1))

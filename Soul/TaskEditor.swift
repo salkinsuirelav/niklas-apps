@@ -1,8 +1,13 @@
-// TaskEditor.swift – Fenster zum Anlegen und Bearbeiten (wie das Sheet in der PWA)
+// TaskEditor.swift – das Aufgaben-Blatt (wie sheetHTML() in views.js, Look „Modern“)
 //
-// Wir arbeiten auf einer KOPIE des Tasks (draft). Erst bei "Sichern" geht sie an den TaskStore.
-// Felder wie in sheetHTML() (views.js): Titel · Status · Priorität · Projekt · Datum/Uhrzeit ·
-// Dauer · Wiederholen (inkl. eigene Wochentage) · Erinnerung · Notizen · Zeiterfassung.
+// Aufbau wie in der PWA:
+//   Kopf: ◯ Haken · "Aufgabe" · ✕
+//   Titel groß · Status (Pillen) · Priorität (Pillen) · Projekt
+//   Datum | Uhrzeit · Dauer | Wiederholen · (Wochentage) · (Erinnerung) · Datum entfernen
+//   Notizen · Zeiterfassung · Erstellt … / Löschen
+//
+// Speichern: wie in der PWA automatisch – beim Schließen (✕ oder nach unten wischen).
+// Neue Aufgaben haben stattdessen oben einen Knopf „Anlegen“.
 
 import SwiftUI
 
@@ -16,11 +21,14 @@ enum TaskOptions {
     static let durations = [15, 30, 45, 60, 90, 120, 180, 240]
     static let leads = [Lead(min: 0, label: "Zur Startzeit"), Lead(min: 5, label: "5 Min vorher"), Lead(min: 10, label: "10 Min vorher"),
                         Lead(min: 15, label: "15 Min vorher"), Lead(min: 30, label: "30 Min vorher"), Lead(min: 60, label: "1 Std vorher")]
+    static let repeats = [Opt(id: "", label: "Nie"), Opt(id: "daily", label: "Täglich"), Opt(id: "weekdays", label: "Werktags (Mo–Fr)"),
+                          Opt(id: "weekly", label: "Wöchentlich"), Opt(id: "monthly", label: "Monatlich"), Opt(id: "days", label: "Bestimmte Tage…")]
     static let weekdays = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
 }
 
 struct TaskEditor: View {
     var store: TaskStore? = nil
+    @State private var lastSaved: TaskItem
     @State private var draft: TaskItem
     @State private var hasDate: Bool
     @State private var hasTime: Bool
@@ -28,6 +36,8 @@ struct TaskEditor: View {
     @State private var clock: Date
     @State private var repeatKind: String      // "", daily, weekdays, weekly, monthly, days
     @State private var repeatDays: [Int]
+    @State private var finished = false        // schon gespeichert/gelöscht → beim Schließen nichts mehr tun
+    @State private var focusing = false
     var projects: [Project] = []
     let onSave: (TaskItem) -> Void
     var onDelete: (() -> Void)? = nil
@@ -35,6 +45,7 @@ struct TaskEditor: View {
 
     init(store: TaskStore? = nil, task: TaskItem, projects: [Project] = [], onSave: @escaping (TaskItem) -> Void, onDelete: (() -> Void)? = nil) {
         self.store = store
+        _lastSaved = State(initialValue: task)
         _draft = State(initialValue: task)
         _hasDate = State(initialValue: task.date != nil)
         _hasTime = State(initialValue: task.time != nil)
@@ -53,90 +64,203 @@ struct TaskEditor: View {
     var isNew: Bool { draft.id.isEmpty }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("Was ist zu tun?", text: $draft.title)
-                        .font(.system(size: 17, weight: .semibold))
-                    TextField("Notizen: Details, Links, Gedanken…", text: $draft.notes, axis: .vertical)
-                        .lineLimit(2...8)
-                }
+        VStack(spacing: 0) {
+            header
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    TextField("Titel", text: $draft.title, axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 19, weight: .semibold))
+                        .lineLimit(1...4)
+                        .submitLabel(.done)
 
-                Section {
-                    Picker("Status", selection: $draft.status) {
-                        ForEach(TaskOptions.statuses, id: \.self) { Text($0.label).tag($0.id) }
-                    }
-                    Picker("Priorität", selection: $draft.priority) {
-                        ForEach(TaskOptions.prios, id: \.self) { Text($0.label).tag($0.id) }
-                    }
+                    field("Status") { pills(TaskOptions.statuses, selection: $draft.status) }
+                    field("Priorität · Eat the Frog first") { pills(TaskOptions.prios, selection: $draft.priority) }
                     if !projects.isEmpty {
-                        Picker("Projekt", selection: $draft.projectId) {
-                            Text("Kein Projekt").tag(String?.none)
-                            ForEach(projects) { p in
-                                Label(p.name, systemImage: p.symbol).tag(String?.some(p.id))
+                        field("Projekt") {
+                            SelectField(title: projectName) {
+                                Picker("Projekt", selection: $draft.projectId) {
+                                    Text("Kein Projekt").tag(String?.none)
+                                    ForEach(projects) { p in Label(p.name, systemImage: p.symbol).tag(String?.some(p.id)) }
+                                }
                             }
                         }
                     }
-                    Picker("Geschätzte Dauer", selection: $draft.duration) {
-                        ForEach(durationOptions, id: \.self) { Text(Fmt.minutes($0)).tag($0) }
-                    }
-                } footer: {
-                    if draft.priority == "frog" { Text("Eat the Frog first: Frosch-Aufgaben stehen immer oben.") }
-                }
 
-                Section {
-                    Toggle("Datum", isOn: $hasDate.animation())
-                    if hasDate {
-                        DatePicker("Tag", selection: $day, displayedComponents: .date)
-                        Toggle("Uhrzeit", isOn: $hasTime.animation())
-                        if hasTime {
-                            DatePicker("Uhrzeit", selection: $clock, displayedComponents: .hourAndMinute)
-                            Picker("Erinnerung", selection: $draft.remind) {
-                                Text("Standard").tag(Int?.none)
-                                Text("Keine").tag(Int?.some(-1))
-                                ForEach(TaskOptions.leads, id: \.self) { Text($0.label).tag(Int?.some($0.min)) }
+                    HStack(alignment: .top, spacing: 12) {
+                        field("Datum") { dateField }
+                        field("Uhrzeit") { timeField }
+                    }
+                    HStack(alignment: .top, spacing: 12) {
+                        field("Geschätzte Dauer") {
+                            SelectField(title: Fmt.minutes(draft.duration)) {
+                                Picker("Dauer", selection: $draft.duration) {
+                                    ForEach(durationOptions, id: \.self) { Text(Fmt.minutes($0)).tag($0) }
+                                }
                             }
                         }
-                        Picker("Wiederholen", selection: $repeatKind.animation()) {
-                            ForEach(RepeatRule.options) { Text($0.label).tag($0.id) }
-                            Text("Bestimmte Tage…").tag("days")
-                        }
-                        if repeatKind == "days" { weekdayPicker }
-                    }
-                }
-
-                if let store, !isNew { trackingSection(store) }
-
-                if let onDelete, !isNew {
-                    Section {
-                        Button("Löschen", role: .destructive) { onDelete(); dismiss() }
-                    } footer: {
-                        if draft.createdAt > 0 {
-                            Text("Erstellt \(Date(timeIntervalSince1970: draft.createdAt / 1000).formatted(date: .numeric, time: .omitted))")
+                        field("Wiederholen") {
+                            SelectField(title: TaskOptions.repeats.first { $0.id == repeatKind }?.label ?? "Nie") {
+                                Picker("Wiederholen", selection: $repeatKind) {
+                                    ForEach(TaskOptions.repeats, id: \.self) { Text($0.label).tag($0.id) }
+                                }
+                            }
                         }
                     }
+                    if repeatKind == "days" { field("An diesen Tagen") { weekdayPicker } }
+                    if hasTime {
+                        field("Erinnerung") {
+                            SelectField(title: remindLabel) {
+                                Picker("Erinnerung", selection: $draft.remind) {
+                                    Text("Standard").tag(Int?.none)
+                                    Text("Keine").tag(Int?.some(-1))
+                                    ForEach(TaskOptions.leads, id: \.self) { Text($0.label).tag(Int?.some($0.min)) }
+                                }
+                            }
+                        }
+                    }
+                    if hasDate || hasTime {
+                        Button("Datum entfernen") { withAnimation { hasDate = false; hasTime = false } }
+                            .font(.small).foregroundStyle(.secondary).buttonStyle(.plain)
+                            .padding(.top, -6)
+                    }
+
+                    field("Notizen") {
+                        TextField("Details, Links, Gedanken…", text: $draft.notes, axis: .vertical)
+                            .textFieldStyle(.plain)
+                            .lineLimit(5...20)
+                            .modifier(FieldBox())
+                    }
+
+                    if let store, !isNew { field("Zeiterfassung") { tracking(store) } }
+
+                    if !isNew { footer }
                 }
+                .font(.body15)
+                .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 40)
             }
-            .formStyle(.grouped)
-            .font(.body15)
-            .navigationTitle(isNew ? "Neue Aufgabe" : "Aufgabe")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Abbrechen") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Sichern") { save() }
-                        .disabled(draft.title.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-            }
+            .scrollDismissesKeyboard(.interactively)
         }
-        #if os(macOS)
-        .frame(minWidth: 440, minHeight: 520)
+        .background(Theme.card)
+        .onDisappear(perform: autosave)
+        #if os(iOS)
+        .presentationDragIndicator(.visible)
+        #endif
+        #if os(iOS)
+        .fullScreenCover(isPresented: $focusing) { focusCover }
+        #else
+        .sheet(isPresented: $focusing) { focusCover.frame(minWidth: 480, minHeight: 420) }
+        .frame(minWidth: 460, minHeight: 620)
         #endif
     }
+
+    // MARK: Kopf
+
+    var header: some View {
+        HStack(spacing: 10) {
+            if isNew {
+                Button("Abbrechen") { finished = true; dismiss() }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                Spacer()
+                Text("Neue Aufgabe").font(.cardHeading)
+                Spacer()
+                Button { save() } label: {
+                    Text("Anlegen").font(.small.weight(.semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 14).padding(.vertical, 7)
+                        .background(Theme.accent.opacity(titleEmpty ? 0.4 : 1), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(titleEmpty)
+            } else {
+                CheckButton(done: draft.isDone) { withAnimation { draft.status = draft.isDone ? "todo" : "done" } }
+                Text(draft.isDone ? "Erledigt" : "Aufgabe").font(.small).foregroundStyle(.secondary)
+                Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
+                        .frame(width: 32, height: 32).background(Theme.field, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+            }
+        }
+        .font(.body15)
+        .padding(.horizontal, 16).padding(.vertical, 12)
+    }
+
+    var footer: some View {
+        HStack {
+            if draft.createdAt > 0 {
+                Text("Erstellt \(Date(timeIntervalSince1970: draft.createdAt / 1000).formatted(date: .numeric, time: .omitted))")
+                    .font(.small).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if let onDelete {
+                Button { finished = true; onDelete(); dismiss() } label: {
+                    Label("Löschen", systemImage: "trash").font(.small.weight(.medium)).foregroundStyle(.red)
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(Color.red.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    // MARK: Bausteine
+
+    /// Feld mit kleinem Label darüber (wie .field label)
+    func field<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).font(.system(size: 13, weight: .medium))
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Runde Pillen-Knöpfe (wie .seg button in „Modern“)
+    func pills(_ options: [TaskOptions.Opt], selection: Binding<String>) -> some View {
+        FlowRow(spacing: 6) {
+            ForEach(options, id: \.self) { o in
+                let on = selection.wrappedValue == o.id
+                Button { withAnimation(.snappy(duration: 0.2)) { selection.wrappedValue = o.id } } label: {
+                    Text(o.label).font(.small.weight(.medium))
+                        .foregroundStyle(on ? Color.white : Color.primary)
+                        .padding(.horizontal, 12).frame(height: 32)
+                        .background(on ? Theme.accent : Theme.field, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    var dateBinding: Binding<Date> {
+        Binding(get: { day }, set: { day = $0; hasDate = true })
+    }
+    var timeBinding: Binding<Date> {
+        Binding(get: { clock }, set: { clock = $0; hasTime = true; if !hasDate { hasDate = true } })
+    }
+
+    var dateField: some View {
+        PickerField(text: hasDate ? DateText.label(DateText.string(from: day)) : "Kein Datum", empty: !hasDate) {
+            DatePicker("Datum", selection: dateBinding, displayedComponents: .date)
+        }
+    }
+    var timeField: some View {
+        PickerField(text: hasTime ? DateText.timeString(from: clock) : "Keine Uhrzeit", empty: !hasTime) {
+            DatePicker("Uhrzeit", selection: timeBinding, displayedComponents: .hourAndMinute)
+        }
+    }
+
+    var projectName: String { projects.first { $0.id == draft.projectId }?.name ?? "Kein Projekt" }
+    var remindLabel: String {
+        switch draft.remind {
+        case nil: return "Standard"
+        case -1: return "Keine"
+        case let m?: return TaskOptions.leads.first { $0.min == m }?.label ?? "\(m) Min vorher"
+        }
+    }
+    var titleEmpty: Bool { draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var durationOptions: [Int] {
         TaskOptions.durations.contains(draft.duration) ? TaskOptions.durations : (TaskOptions.durations + [draft.duration]).sorted()
@@ -152,38 +276,60 @@ struct TaskEditor: View {
                 } label: {
                     Text(TaskOptions.weekdays[i])
                         .font(.small.weight(on ? .semibold : .regular))
-                        .frame(maxWidth: .infinity, minHeight: 32)
-                        .foregroundStyle(on ? .white : .secondary)
-                        .background(on ? Theme.accent : Theme.field, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .foregroundStyle(on ? Color.white : Color.secondary)
+                        .background(on ? Theme.accent : Theme.field, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
                 .buttonStyle(.plain)
             }
         }
     }
 
-    /// Erfasste Zeit + Start/Stopp + Fokus (läuft direkt, ohne Sichern)
-    func trackingSection(_ store: TaskStore) -> some View {
+    /// "1h 20m erfasst   [▶ Start] [Fokus]" in grauer Box (wie .box in der PWA)
+    func tracking(_ store: TaskStore) -> some View {
         let isLive = store.running?.taskId == draft.id
-        return Section("Zeiterfassung") {
-            HStack {
-                TimelineView(.periodic(from: .now, by: isLive ? 1 : 60)) { _ in
-                    let ms = store.tracked(task: draft.id)
-                    (Text(isLive ? Fmt.clock(ms) : Fmt.dur(ms)).monospacedDigit() + Text(" erfasst").foregroundColor(.secondary))
-                }
-                Spacer()
-                Button(isLive ? "Stopp" : "Start", systemImage: isLive ? "stop.fill" : "play.fill") {
-                    if isLive { store.stopTimer() } else if let t = store.task(draft.id) { store.startTimer(t) }
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(isLive ? .secondary : Theme.accent)
-                .controlSize(.small)
+        return HStack(spacing: 8) {
+            TimelineView(.periodic(from: .now, by: isLive ? 1 : 60)) { _ in
+                let ms = store.tracked(task: draft.id)
+                (Text(isLive ? Fmt.clock(ms) : Fmt.dur(ms)).monospacedDigit().fontWeight(.medium)
+                 + Text(" erfasst").foregroundColor(.secondary))
             }
-            NavigationLink("Fokus-Modus") { FocusView(store: store, taskId: draft.id) }
+            Spacer()
+            Button {
+                if isLive { store.stopTimer() } else if let t = store.task(draft.id) { store.startTimer(t) }
+            } label: {
+                Label(isLive ? "Stopp" : "Start", systemImage: isLive ? "stop.fill" : "play.fill")
+                    .font(.small.weight(.semibold))
+                    .foregroundStyle(isLive ? Color.primary : Color.white)
+                    .padding(.horizontal, 12).frame(height: 32)
+                    .background(isLive ? Theme.field : Theme.accent, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            Button { focusing = true } label: {
+                Text("Fokus").font(.small.weight(.medium))
+                    .padding(.horizontal, 12).frame(height: 32)
+                    .background(Theme.field, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(Theme.fieldBox, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    var focusCover: some View {
+        NavigationStack {
+            if let store {
+                FocusView(store: store, taskId: draft.id)
+                    .toolbar { Button("Schließen", systemImage: "xmark") { focusing = false } }
+            }
         }
     }
 
-    func save() {
+    // MARK: Speichern
+
+    func build() -> TaskItem {
         var t = draft
+        t.title = t.title.trimmingCharacters(in: .whitespacesAndNewlines)
         t.date = hasDate ? DateText.string(from: day) : nil
         t.time = hasDate && hasTime ? DateText.timeString(from: clock) : nil
         if repeatKind == "days" {
@@ -191,10 +337,113 @@ struct TaskEditor: View {
         } else {
             t.repeatRule = repeatKind
         }
-        if !hasDate { t.repeatRule = "" }   // Wiederholung braucht ein Datum
+        if t.date == nil { t.repeatRule = "" }   // Wiederholung braucht ein Datum
         if t.time == nil { t.remind = nil }
-        onSave(t)
+        return t
+    }
+
+    /// Neue Aufgabe: „Anlegen“
+    func save() {
+        guard !titleEmpty else { return }
+        finished = true
+        onSave(build())
         dismiss()
+    }
+
+    /// Bestehende Aufgabe: beim Schließen speichern, aber nur wenn sich etwas geändert hat.
+    /// Darf mehrfach laufen (z. B. wenn der Fokus-Modus das Blatt kurz verdeckt).
+    func autosave() {
+        guard !finished, !isNew, !titleEmpty else { return }
+        let t = build()
+        if t != lastSaved { onSave(t); lastSaved = t }
+    }
+}
+
+// MARK: - Eingabefelder im Look der PWA
+
+/// Hintergrund eines Eingabefelds (randlos, leicht grau, abgerundet)
+struct FieldBox: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 12).padding(.vertical, 11)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(Theme.fieldBox, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+/// Auswahlfeld: zeigt den Wert + ⌄, tippen öffnet ein Menü (wie <select>)
+struct SelectField<P: View>: View {
+    let title: String
+    @ViewBuilder var picker: P
+    var body: some View {
+        Menu {
+            picker.pickerStyle(.inline)
+        } label: {
+            HStack {
+                Text(title).lineLimit(1).foregroundStyle(Color.primary)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            }
+            .modifier(FieldBox())
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        #if os(macOS)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        #endif
+    }
+}
+
+/// Datum/Uhrzeit: eigenes Feld, darüber unsichtbar der System-Picker, der beim Tippen aufgeht
+struct PickerField<P: View>: View {
+    let text: String
+    var empty = false
+    @ViewBuilder var picker: P
+    var body: some View {
+        #if os(iOS)
+        Text(text).foregroundStyle(empty ? Color.secondary : Color.primary).lineLimit(1)
+            .modifier(FieldBox())
+            .overlay {
+                picker
+                    .labelsHidden()
+                    .datePickerStyle(.compact)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .scaleEffect(x: 3, y: 1.4)       // ganze Fläche tippbar machen
+                    .opacity(0.02)
+                    .clipped()
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        #else
+        picker.labelsHidden().datePickerStyle(.field).modifier(FieldBox())
+        #endif
+    }
+}
+
+/// Zeile, die bei Platzmangel umbricht (für die Pillen)
+struct FlowRow: Layout {
+    var spacing: CGFloat = 6
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxW = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0, widest: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > 0 && x + s.width > maxW { y += rowH + spacing; x = 0; rowH = 0 }
+            x += s.width + spacing
+            rowH = max(rowH, s.height)
+            widest = max(widest, x - spacing)
+        }
+        return CGSize(width: proposal.width ?? widest, height: y + rowH)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, rowH: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + s.width > bounds.maxX { y += rowH + spacing; x = bounds.minX; rowH = 0 }
+            v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
+            x += s.width + spacing
+            rowH = max(rowH, s.height)
+        }
     }
 }
 

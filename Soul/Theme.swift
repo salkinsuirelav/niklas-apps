@@ -1,6 +1,11 @@
 // Theme.swift – Farben und Bausteine im Look der PWA (weiße Karten auf hellgrauem Grund)
 
 import SwiftUI
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
 
 enum Theme {
     #if os(iOS)
@@ -12,8 +17,49 @@ enum Theme {
     static let card = Color(nsColor: .controlBackgroundColor)
     static let field = Color(nsColor: .quaternaryLabelColor).opacity(0.5)
     #endif
+    #if os(iOS)
+    static let fieldBox = Color(uiColor: .tertiarySystemGroupedBackground)
+    #else
+    static let fieldBox = Color(nsColor: .quaternaryLabelColor).opacity(0.35)
+    #endif
     static let accent = Color(hex: "#0090ff")
     static let radius: CGFloat = 18
+}
+
+/// Farbe mit eigenem Wert für Hell und Dunkel (wie die CSS-Variablen der PWA)
+extension Color {
+    init(light: String, dark: String) {
+        #if os(iOS)
+        let l = UIColor(Color(hex: light)), d = UIColor(Color(hex: dark))
+        self.init(uiColor: UIColor { $0.userInterfaceStyle == .dark ? d : l })
+        #else
+        let l = NSColor(Color(hex: light)), d = NSColor(Color(hex: dark))
+        self.init(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? d : l })
+        #endif
+    }
+}
+
+// MARK: - Hell / Dunkel / Auto (Einstellungen → Darstellung)
+
+enum Appearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+    var id: String { rawValue }
+    var label: String { ["system": "Auto", "light": "Hell", "dark": "Dunkel"][rawValue] ?? rawValue }
+    var symbol: String { ["system": "circle.lefthalf.filled", "light": "sun.max", "dark": "moon"][rawValue] ?? "circle" }
+
+    /// Auf alle Fenster anwenden – auch auf offene Blätter. (preferredColorScheme(nil) springt
+    /// auf dem iPhone nicht zuverlässig zurück auf „System“, darum direkt am Fenster.)
+    func apply() {
+        #if os(iOS)
+        let style: UIUserInterfaceStyle = self == .dark ? .dark : (self == .light ? .light : .unspecified)
+        for scene in UIApplication.shared.connectedScenes {
+            guard let ws = scene as? UIWindowScene else { continue }
+            for w in ws.windows { w.overrideUserInterfaceStyle = style }
+        }
+        #else
+        NSApplication.shared.appearance = self == .dark ? NSAppearance(named: .darkAqua) : (self == .light ? NSAppearance(named: .aqua) : nil)
+        #endif
+    }
 }
 
 /// Schriftgrößen wie in der PWA (app.css). Feste Größen statt .title3 & Co.,
