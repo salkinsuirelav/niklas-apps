@@ -209,6 +209,34 @@ extension TaskStore {
     }
 }
 
+/// Strich-Symbol aus der PWA (js/icons.js, als Vektor-Bild im Asset-Katalog "pwa-<name>")
+struct PWAIcon: View {
+    let name: String
+    var size: CGFloat = 18
+    var body: some View {
+        Image("pwa-" + name)
+            .renderingMode(.template)
+            .resizable()
+            .interpolation(.high)
+            .frame(width: size, height: size)
+    }
+}
+
+extension AppSection {
+    /// Name des PWA-Symbols (NAV in js/nav.js)
+    var pwaIcon: String {
+        switch self {
+        case .today: "sun"
+        case .mail: "mail"
+        case .plan: "board"
+        case .calendar: "calendar"
+        case .projects: "folder"
+        case .review: "chart"
+        case .finance: "wallet"
+        }
+    }
+}
+
 /// Symbol einer Seite (Projekte in ihrer Farbe)
 struct RouteIcon: View {
     let store: TaskStore
@@ -219,8 +247,7 @@ struct RouteIcon: View {
         if route.hasPrefix("project:"), let p = store.project(String(route.dropFirst(8))) {
             Image(systemName: p.symbol).font(.system(size: size)).foregroundStyle(p.color)
         } else {
-            Image(systemName: AppSection(rawValue: route)?.symbol ?? (route == "settings" ? "gearshape" : "sun.max"))
-                .font(.system(size: size))
+            PWAIcon(name: AppSection(rawValue: route)?.pwaIcon ?? (route == "settings" ? "gear" : "sun"), size: size + 2)
         }
     }
 }
@@ -296,7 +323,7 @@ struct MacSidebar: View {
                 VStack(alignment: collapsed ? .center : .leading, spacing: 2) {
                     ForEach(AppSection.order(from: orderRaw)) { s in
                         NavRow(title: s.title, active: route == s.rawValue, collapsed: collapsed) {
-                            Image(systemName: s.symbol).font(.system(size: 15)).foregroundStyle(Color.primary.opacity(0.7))
+                            PWAIcon(name: s.pwaIcon, size: 18).foregroundStyle(Color.primary.opacity(0.75))
                         } action: { router.open(s.rawValue) }
                     }
                     if !store.activeProjects.isEmpty {
@@ -375,7 +402,7 @@ struct MacSidebar: View {
                 Spacer(minLength: 0)
             }
             NavRow(title: "Einstellungen", active: router.route == "settings", collapsed: true) {
-                Image(systemName: "gearshape").font(.system(size: 15)).foregroundStyle(Color.primary.opacity(0.7))
+                PWAIcon(name: "gear", size: 18).foregroundStyle(Color.primary.opacity(0.75))
             } action: { router.open("settings") }
         }
         .padding(.top, 8)
