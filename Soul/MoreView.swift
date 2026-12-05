@@ -30,10 +30,8 @@ struct MoreView: View {
                     }
                 }
                 Section {
+                    NavigationLink { MailView() } label: { Label("Mail", systemImage: "envelope") }
                     NavigationLink { FinanceView() } label: { Label("Finanzen", systemImage: "wallet.bifold") }
-                }
-                Section("Kommt noch") {
-                    Label("Mail", systemImage: "envelope").foregroundStyle(.secondary)
                 }
             }
             .navigationTitle("Mehr")
