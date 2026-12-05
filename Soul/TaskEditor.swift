@@ -38,6 +38,8 @@ struct TaskEditor: View {
     @State private var repeatDays: [Int]
     @State private var finished = false        // schon gespeichert/gelöscht → beim Schließen nichts mehr tun
     @State private var focusing = false
+    @State private var openPicker: OpenPicker? = nil   // welcher Kalender/Uhrzeit-Wähler gerade aufgeklappt ist
+    enum OpenPicker { case date, time }
     var projects: [Project] = []
     let onSave: (TaskItem) -> Void
     var onDelete: (() -> Void)? = nil
@@ -92,6 +94,26 @@ struct TaskEditor: View {
                         field("Datum") { dateField }
                         field("Uhrzeit") { timeField }
                     }
+                    if openPicker == .date {
+                        DatePicker("Datum", selection: dateBinding, displayedComponents: .date)
+                            .datePickerStyle(.graphical)
+                            .labelsHidden()
+                            .padding(8)
+                            .background(Theme.fieldBox, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .transition(.opacity)
+                    }
+                    if openPicker == .time {
+                        DatePicker("Uhrzeit", selection: timeBinding, displayedComponents: .hourAndMinute)
+                            #if os(iOS)
+                            .datePickerStyle(.wheel)
+                            #else
+                            .datePickerStyle(.stepperField)
+                            #endif
+                            .labelsHidden()
+                            .frame(maxWidth: .infinity)
+                            .background(Theme.fieldBox, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .transition(.opacity)
+                    }
                     HStack(alignment: .top, spacing: 12) {
                         field("Geschätzte Dauer") {
                             SelectField(title: Fmt.minutes(draft.duration)) {
@@ -121,7 +143,7 @@ struct TaskEditor: View {
                         }
                     }
                     if hasDate || hasTime {
-                        Button("Datum entfernen") { withAnimation { hasDate = false; hasTime = false } }
+                        Button("Datum entfernen") { withAnimation(.snappy(duration: 0.2)) { hasDate = false; hasTime = false; openPicker = nil } }
                             .font(.small).foregroundStyle(.secondary).buttonStyle(.plain)
                             .padding(.top, -6)
                     }
@@ -234,21 +256,32 @@ struct TaskEditor: View {
         }
     }
 
+    /// Tag wählen: im Kalender auf einen Tag tippen → übernehmen und zuklappen (wie <input type="date">)
     var dateBinding: Binding<Date> {
-        Binding(get: { day }, set: { day = $0; hasDate = true })
+        Binding(get: { day }, set: { day = $0; hasDate = true; withAnimation(.snappy(duration: 0.2)) { openPicker = nil } })
     }
     var timeBinding: Binding<Date> {
-        Binding(get: { clock }, set: { clock = $0; hasTime = true; if !hasDate { hasDate = true } })
+        Binding(get: { clock }, set: { clock = $0; hasTime = true; hasDate = true })
     }
 
     var dateField: some View {
-        PickerField(text: hasDate ? DateText.label(DateText.string(from: day)) : "Kein Datum", empty: !hasDate) {
-            DatePicker("Datum", selection: dateBinding, displayedComponents: .date)
-        }
+        PickerField(text: hasDate ? DateText.label(DateText.string(from: day)) : "Kein Datum",
+                    empty: !hasDate, active: openPicker == .date, onTap: { toggle(.date) })
     }
     var timeField: some View {
-        PickerField(text: hasTime ? DateText.timeString(from: clock) : "Keine Uhrzeit", empty: !hasTime) {
-            DatePicker("Uhrzeit", selection: timeBinding, displayedComponents: .hourAndMinute)
+        PickerField(text: hasTime ? DateText.timeString(from: clock) : "Keine Uhrzeit",
+                    empty: !hasTime, active: openPicker == .time, onTap: { toggle(.time) },
+                    onClear: hasTime ? { withAnimation(.snappy(duration: 0.2)) { hasTime = false; openPicker = nil } } : nil)
+    }
+
+    /// Feld antippen: Wähler auf-/zuklappen. Beim Öffnen wird der vorgeschlagene Wert gleich übernommen
+    /// (Tag = heute bzw. bisheriger Tag, Uhrzeit = nächste volle Stunde).
+    func toggle(_ p: OpenPicker) {
+        withAnimation(.snappy(duration: 0.2)) {
+            if openPicker == p { openPicker = nil; return }
+            openPicker = p
+            hasDate = true
+            if p == .time { hasTime = true }
         }
     }
 
@@ -395,28 +428,28 @@ struct SelectField<P: View>: View {
     }
 }
 
-/// Datum/Uhrzeit: eigenes Feld, darüber unsichtbar der System-Picker, der beim Tippen aufgeht
-struct PickerField<P: View>: View {
+/// Datum/Uhrzeit-Feld: zeigt den Wert, antippen klappt darunter den Wähler auf
+struct PickerField: View {
     let text: String
     var empty = false
-    @ViewBuilder var picker: P
+    var active = false
+    let onTap: () -> Void
+    var onClear: (() -> Void)? = nil
     var body: some View {
-        #if os(iOS)
-        Text(text).foregroundStyle(empty ? Color.secondary : Color.primary).lineLimit(1)
-            .modifier(FieldBox())
-            .overlay {
-                picker
-                    .labelsHidden()
-                    .datePickerStyle(.compact)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .scaleEffect(x: 3, y: 1.4)       // ganze Fläche tippbar machen
-                    .opacity(0.02)
-                    .clipped()
+        HStack(spacing: 6) {
+            Text(text).foregroundStyle(empty ? Color.secondary : Color.primary).lineLimit(1)
+            Spacer(minLength: 0)
+            if let onClear {
+                Button(action: onClear) {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 15)).foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        #else
-        picker.labelsHidden().datePickerStyle(.field).modifier(FieldBox())
-        #endif
+        }
+        .modifier(FieldBox())
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(active ? Theme.accent : .clear, lineWidth: 1.5))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onTap)
     }
 }
 

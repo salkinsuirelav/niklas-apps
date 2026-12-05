@@ -12,7 +12,7 @@ extension TaskStore {
         guard let uid = currentUID else { return }
         Firestore.firestore().collection("users").document(uid).collection("meta").document("pushprefs")
             .setData(["enabled": enabled, "lead": lead], merge: true)
-        Task { await replanReminders() }
+        Task { await replanReminders(force: true) }
     }
 }
 

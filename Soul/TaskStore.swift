@@ -14,16 +14,20 @@ import FirebaseFirestore
 @Observable
 final class TaskStore {
     var userEmail: String? = nil
-    var tasks: [TaskItem] = []
     var error: String? = nil
     var isLoading = false
     var plannedCount = 0
-    var projects: [Project] = []
-    var entries: [TimeEntry] = []
     var blocks: [TimeBlock] = []
+
+    // Rohdaten aus Firestore. Nur über setTasks/setProjects/setEntries ändern,
+    // damit die fertigen Listen darunter mitgerechnet werden.
+    private(set) var tasks: [TaskItem] = []
+    private(set) var projects: [Project] = []
+    private(set) var entries: [TimeEntry] = []
 
     private var listener: ListenerRegistration?   // die Live-Verbindung (zum Beenden beim Abmelden)
     private var otherListeners: [ListenerRegistration] = []
+    private var reminderSignature = ""
 
     init() {
         if FirebaseApp.app() == nil { FirebaseApp.configure() }
@@ -31,57 +35,119 @@ final class TaskStore {
         startListening()
     }
 
-    // MARK: Listen für die Ansicht
+    // MARK: Fertige Listen
+    //
+    // WICHTIG für die Geschwindigkeit: Diese Listen werden EINMAL ausgerechnet, wenn neue Daten
+    // kommen – nicht bei jedem Neuzeichnen. Früher waren das "computed properties": jede Karte hat
+    // dann z. B. alle Zeiteinträge durchsucht, und das bei jedem Tippen.
 
-    var open: [TaskItem] { tasks.filter { !$0.isDone }.sorted { $0.sortKey < $1.sortKey } }
+    private(set) var open: [TaskItem] = []
     /// Heute + überfällig (wie "Heute" in der PWA)
-    var today: [TaskItem] { open.filter { ($0.date ?? "9999") <= DateText.today() } }
+    private(set) var today: [TaskItem] = []
     /// Alles mit Datum in der Zukunft
-    var upcoming: [TaskItem] { open.filter { ($0.date ?? "0000") > DateText.today() && $0.date != nil } }
+    private(set) var upcoming: [TaskItem] = []
     /// Eingang: ohne Datum
-    var inbox: [TaskItem] { open.filter { $0.date == nil } }
-
-    // MARK: Heute (wie todayList() in model.js)
-
+    private(set) var inbox: [TaskItem] = []
     /// Offene Tasks mit Datum heute/überfällig, OHNE feste Uhrzeit, nicht "wartet". Eigene Reihenfolge zuerst.
-    var todayList: [TaskItem] {
+    private(set) var todayList: [TaskItem] = []
+    /// Projekt-Aufgaben = Tasks mit (existierendem) Projekt, Sonstiges = Rest
+    private(set) var todayProjectTasks: [TaskItem] = []
+    private(set) var todayOtherTasks: [TaskItem] = []
+    /// Termine heute (mit Uhrzeit)
+    private(set) var appointmentsToday: [TaskItem] = []
+    private(set) var doneToday: [TaskItem] = []
+    private(set) var activeProjects: [Project] = []
+    /// Nachschlagen in einem Schritt statt Liste durchsuchen
+    private(set) var tasksByDate: [String: [TaskItem]] = [:]
+    /// Offene Aufgaben mit Wiederholung (für die Vorschau im Plan)
+    private(set) var repeating: [TaskItem] = []
+    private(set) var running: TimeEntry? = nil
+    private var tasksById: [String: TaskItem] = [:]
+    private var projectsById: [String: Project] = [:]
+    private var openEntries: [TimeEntry] = []
+    private var closedMsByTask: [String: Double] = [:]
+    private var derivedDay = ""
+
+    func setTasks(_ new: [TaskItem]) {
+        tasks = new
+        rebuildTasks()
+    }
+    func setProjects(_ new: [Project]) {
+        projects = new
+        projectsById = Dictionary(new.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        assign(\.activeProjects, new.filter { !$0.archived }.sorted { $0.createdAt < $1.createdAt })
+        rebuildTasks()   // Projekt-Aufgaben vs. Sonstiges hängt an den Projekten
+    }
+    func setEntries(_ new: [TimeEntry]) {
+        entries = new
+        var closed: [String: Double] = [:], live: [TimeEntry] = []
+        for e in new {
+            if e.end == nil { live.append(e) } else if let id = e.taskId { closed[id, default: 0] += e.ms() }
+        }
+        closedMsByTask = closed
+        openEntries = live
+        assign(\.running, live.max { $0.start < $1.start })
+    }
+
+    /// Nach Mitternacht oder beim Zurückkehren in die App: "Heute" neu einteilen
+    func refreshDayIfNeeded() {
+        if DateText.today() != derivedDay { rebuildTasks() }
+    }
+
+    private func rebuildTasks() {
         let t0 = DateText.today()
-        return tasks
+        derivedDay = t0
+        tasksById = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var byDate: [String: [TaskItem]] = [:]
+        for t in tasks { if let d = t.date { byDate[d, default: []].append(t) } }
+        tasksByDate = byDate
+
+        let openList = tasks.filter { !$0.isDone }.sorted {
+            ($0.date ?? "9999-99-99", $0.time ?? "99:99", $0.createdAt) < ($1.date ?? "9999-99-99", $1.time ?? "99:99", $1.createdAt)
+        }
+        assign(\.open, openList)
+        assign(\.today, openList.filter { ($0.date ?? "9999") <= t0 })
+        assign(\.upcoming, openList.filter { ($0.date ?? "0000") > t0 && $0.date != nil })
+        assign(\.inbox, openList.filter { $0.date == nil })
+        assign(\.repeating, openList.filter { !$0.repeatRule.isEmpty })
+
+        let list = tasks
             .filter { !$0.isDone && $0.status != "waiting" && $0.time == nil && ($0.date ?? "9999") <= t0 }
             .sorted { a, b in
                 let oa = a.order ?? 1e15, ob = b.order ?? 1e15
                 return oa != ob ? oa < ob : Prio.byPrio(a, b)
             }
+        assign(\.todayList, list)
+        assign(\.todayProjectTasks, list.filter { project($0.projectId) != nil })
+        assign(\.todayOtherTasks, list.filter { project($0.projectId) == nil })
+        assign(\.appointmentsToday, (byDate[t0] ?? []).filter { $0.time != nil }.sorted { ($0.time ?? "") < ($1.time ?? "") })
+        let a = Clock.ms(of: t0)
+        assign(\.doneToday, tasks.filter { $0.isDone && ($0.doneAt ?? 0) >= a }.sorted { ($0.doneAt ?? 0) > ($1.doneAt ?? 0) })
     }
-    var activeProjects: [Project] { projects.filter { !$0.archived }.sorted { $0.createdAt < $1.createdAt } }
-    func project(_ id: String?) -> Project? { id.flatMap { pid in projects.first { $0.id == pid } } }
 
-    /// Projekt-Aufgaben = Tasks mit (existierendem) Projekt, Sonstiges = Rest
-    var todayProjectTasks: [TaskItem] { todayList.filter { project($0.projectId) != nil } }
-    var todayOtherTasks: [TaskItem] { todayList.filter { project($0.projectId) == nil } }
-    /// Termine heute (mit Uhrzeit)
-    var appointmentsToday: [TaskItem] {
-        tasks.filter { $0.time != nil && $0.date == DateText.today() }.sorted { ($0.time ?? "") < ($1.time ?? "") }
+    /// Nur zuweisen, wenn sich wirklich etwas geändert hat – sonst würden alle Ansichten,
+    /// die diese Liste zeigen, umsonst neu gezeichnet.
+    private func assign<T: Equatable>(_ kp: ReferenceWritableKeyPath<TaskStore, T>, _ value: T) {
+        if self[keyPath: kp] != value { self[keyPath: kp] = value }
     }
-    var doneToday: [TaskItem] {
-        let a = Clock.ms(of: DateText.today())
-        return tasks.filter { $0.isDone && ($0.doneAt ?? 0) >= a }.sorted { ($0.doneAt ?? 0) > ($1.doneAt ?? 0) }
-    }
+
+    func project(_ id: String?) -> Project? { id.flatMap { projectsById[$0] } }
 
     // MARK: Zeiterfassung
 
-    var running: TimeEntry? { entries.filter(\.isRunning).max { $0.start < $1.start } }
-    func task(_ id: String?) -> TaskItem? { id.flatMap { tid in tasks.first { $0.id == tid } } }
+    func task(_ id: String?) -> TaskItem? { id.flatMap { tasksById[$0] } }
     func tracked(task id: String, now: Double = Clock.nowMs()) -> Double {
-        entries.filter { $0.taskId == id }.reduce(0) { $0 + $1.ms(now: now) }
+        openEntries.reduce(closedMsByTask[id] ?? 0) { $1.taskId == id ? $0 + $1.ms(now: now) : $0 }
     }
     /// Erfasste Zeit zwischen zwei Tagen (bis exklusiv), optional nur für ein Projekt
     func tracked(from: String, to: String, project pid: String?? = nil, now: Double = Clock.nowMs()) -> Double {
         let a = Clock.ms(of: from), b = Clock.ms(of: to)
-        return entries.filter { e in
-            guard let pid else { return true }
-            return entryProject(e) == pid
-        }.reduce(0) { $0 + $1.ms(from: a, to: b, now: now) }
+        var sum = 0.0
+        for e in entries {
+            if let pid, entryProject(e) != pid { continue }
+            sum += e.ms(from: a, to: b, now: now)
+        }
+        return sum
     }
     /// Projekt eines Eintrags: das aktuelle Projekt seines Tasks, sonst das gespeicherte
     func entryProject(_ e: TimeEntry) -> String? { task(e.taskId)?.projectId ?? e.projectId }
@@ -109,10 +175,11 @@ final class TaskStore {
         otherListeners.forEach { $0.remove() }
         otherListeners = []
         try? Auth.auth().signOut()
-        tasks = []
-        projects = []
-        entries = []
+        setTasks([])
+        setProjects([])
+        setEntries([])
         blocks = []
+        reminderSignature = ""
         userEmail = nil
     }
 
@@ -125,11 +192,11 @@ final class TaskStore {
         otherListeners = [
             base.collection("projects").addSnapshotListener { [weak self] snap, _ in
                 let items = snap?.documents.map { Project(id: $0.documentID, data: $0.data()) }
-                Task { @MainActor in if let items { self?.projects = items } }
+                Task { @MainActor in if let items { self?.setProjects(items) } }
             },
             base.collection("entries").addSnapshotListener { [weak self] snap, _ in
                 let items = snap?.documents.map { TimeEntry(id: $0.documentID, data: $0.data()) }
-                Task { @MainActor in if let items { self?.entries = items } }
+                Task { @MainActor in if let items { self?.setEntries(items) } }
             },
             base.collection("blocks").addSnapshotListener { [weak self] snap, _ in
                 let items = snap?.documents.map { TimeBlock(id: $0.documentID, data: $0.data()) }
@@ -144,16 +211,24 @@ final class TaskStore {
             Task { @MainActor in
                 guard let self else { return }
                 self.isLoading = false
-                if let items { self.tasks = items; self.error = nil }
+                if let items { self.setTasks(items); self.error = nil }
                 if let message { self.error = message }
                 await self.replanReminders()
             }
         }
     }
 
-    /// Erinnerungen neu planen – mit deinem Standard-Vorlauf aus der Web-App
-    func replanReminders() async {
+    /// Erinnerungen neu planen – mit deinem Standard-Vorlauf aus der Web-App.
+    /// Ohne `force` nur, wenn sich an Terminen (Datum, Uhrzeit, Titel, Erinnerung) etwas geändert hat –
+    /// sonst würde jedes Abhaken alle Erinnerungen löschen und neu anlegen.
+    func replanReminders(force: Bool = false) async {
         guard let uid = Auth.auth().currentUser?.uid else { return }
+        let sig = tasks.compactMap { t -> String? in
+            guard !t.isDone, let d = t.date, let tm = t.time else { return nil }
+            return "\(t.id)|\(d)|\(tm)|\(t.remind ?? -2)|\(t.title)"
+        }.sorted().joined(separator: "\n")
+        guard force || sig != reminderSignature else { return }
+        reminderSignature = sig
         let lead: Int?
         do { lead = try await Self.fetchDefaultLead(uid: uid) } catch { lead = 10 }   // offline → Standard 10 Min
         plannedCount = await Reminders.reschedule(tasks: tasks, defaultLead: lead)
