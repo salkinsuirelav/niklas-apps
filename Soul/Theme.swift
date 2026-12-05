@@ -26,6 +26,13 @@ enum Theme {
     static let radius: CGFloat = 18
 }
 
+/// Feste Abstände, damit alle Seiten gleich aussehen
+enum Layout {
+    static let section: CGFloat = 20   // zwischen Blöcken (Kopf, Karten-Gruppen, Abschnitte)
+    static let head: CGFloat = 10      // Überschrift → erstes Element
+    static let item: CGFloat = 8       // zwischen Karten
+}
+
 /// Farbe mit eigenem Wert für Hell und Dunkel (wie die CSS-Variablen der PWA)
 extension Color {
     init(light: String, dark: String) {
