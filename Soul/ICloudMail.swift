@@ -70,6 +70,18 @@ nonisolated final class IMAPConnection: @unchecked Sendable {
         return s
     }
 
+    /// Mail in einen Ordner legen (für "Gesendet"): ankündigen {Länge}, auf "+" warten, Bytes schicken
+    func append(box: String, data: Data) async throws {
+        n += 1
+        let tag = "S\(n)"
+        try await send(Data("\(tag) APPEND \(Self.q(box)) (\\Seen) {\(data.count)}\r\n".utf8))
+        _ = try await readUntil { $0.starts(with: Data("+".utf8)) && $0.range(of: Data("\r\n".utf8)) != nil }
+        try await send(data + Data("\r\n".utf8))
+        let res = try await readUntil { $0.range(of: Data("\(tag) ".utf8)) != nil && $0.suffix(2) == Data("\r\n".utf8) }
+        let s = String(data: res, encoding: .isoLatin1) ?? ""
+        if !s.contains("\(tag) OK") { throw IMAPError.failed("Kopie in „Gesendet“ fehlgeschlagen.") }
+    }
+
     private func send(_ d: Data) async throws {
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
             conn.send(content: d, completion: .contentProcessed { e in
@@ -391,5 +403,108 @@ final class ICloudMail {
               let m = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)),
               let r = Range(m.range(at: 1), in: s) else { return nil }
         return String(s[r])
+    }
+}
+
+// MARK: - Senden: SMTP von iCloud (smtp.mail.me.com:587 mit STARTTLS)
+//
+// Network.framework kann eine Verbindung nicht nachträglich verschlüsseln. URLSessionStreamTask kann das
+// (startSecureConnection) – genau das braucht STARTTLS: erst Klartext "Hallo", dann auf TLS umschalten.
+
+nonisolated enum SMTP {
+    static func send(user: String, password: String, rcpts: [String], data: Data) async throws {
+        let task = URLSession.shared.streamTask(withHostName: "smtp.mail.me.com", port: 587)
+        task.resume()
+        defer { task.closeWrite(); task.cancel() }
+        var buffer = ""
+
+        /// Antwort lesen: Zeilen bis "250 ..." (letzte Zeile hat Leerzeichen nach dem Code)
+        func reply() async throws -> (Int, String) {
+            while true {
+                let lines = buffer.components(separatedBy: "\r\n")
+                if let k = lines.dropLast().firstIndex(where: { $0.count >= 3 && Int($0.prefix(3)) != nil && ($0.count == 3 || $0.dropFirst(3).first == " ") }) {
+                    let text = lines[...k].joined(separator: " ")
+                    buffer = lines[(k + 1)...].joined(separator: "\r\n")
+                    return (Int(lines[k].prefix(3)) ?? 0, text)
+                }
+                let (d, eof) = try await task.readData(ofMinLength: 1, maxLength: 65536, timeout: 60)
+                if let d { buffer += String(data: d, encoding: .isoLatin1) ?? "" }
+                if eof && (d?.isEmpty ?? true) { throw IMAPError.failed("iCloud hat die Verbindung beim Senden getrennt.") }
+            }
+        }
+        func step(_ line: String?, _ ok: [Int], _ fail: String? = nil) async throws {
+            if let line { try await task.write(Data((line + "\r\n").utf8), timeout: 60) }
+            let (code, text) = try await reply()
+            guard ok.contains(code) else { throw IMAPError.failed(fail ?? "iCloud: \(text.prefix(160))") }
+        }
+
+        try await step(nil, [220])
+        try await step("EHLO soul", [250])
+        try await step("STARTTLS", [220])
+        task.startSecureConnection()          // ab hier verschlüsselt
+        try await step("EHLO soul", [250])
+        let auth = Data("\0\(user)\0\(password)".utf8).base64EncodedString()
+        try await step("AUTH PLAIN \(auth)", [235], "iCloud lehnt die Anmeldung zum Senden ab. Stimmt das App-spezifische Passwort?")
+        try await step("MAIL FROM:<\(user)>", [250])
+        for r in rcpts { try await step("RCPT TO:<\(r)>", [250, 251], "iCloud lehnt die Adresse \(r) ab.") }
+        try await step("DATA", [354])
+        // Zeilen, die mit einem Punkt beginnen, bekommen einen zweiten (sonst endet DATA zu früh)
+        let body = (String(data: data, encoding: .isoLatin1) ?? "").replacingOccurrences(of: "\r\n.", with: "\r\n..")
+        try await task.write(body.data(using: .isoLatin1) ?? data, timeout: 60)
+        try await step(".", [250])
+        try? await task.write(Data("QUIT\r\n".utf8), timeout: 10)
+    }
+
+    /// Fertige Mail (Kopfzeilen + Text) wie buildMessage() im Helfer
+    static func build(from: String, fromName: String, to: [String], subject: String, text: String,
+                      inReplyTo: String?, references: String?) -> (data: Data, messageId: String) {
+        func oneLine(_ s: String) -> String { s.replacingOccurrences(of: "[\r\n\0]+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces) }
+        func enc(_ s: String) -> String {
+            s.unicodeScalars.allSatisfy { $0.value >= 0x20 && $0.value < 0x7f } ? s : "=?UTF-8?B?\(Data(s.utf8).base64EncodedString())?="
+        }
+        let dom = from.split(separator: "@").last.map(String.init) ?? "icloud.com"
+        let mid = "<\(String(Int(Date().timeIntervalSince1970 * 1000), radix: 36)).\(UUID().uuidString.prefix(12).lowercased())@\(dom)>"
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
+        var h = [
+            "From: " + (fromName.isEmpty ? from : "\(enc(fromName)) <\(from)>"),
+            "To: " + to.joined(separator: ", "),
+            "Subject: " + enc(oneLine(subject)),
+            "Date: " + df.string(from: Date()),
+            "Message-ID: " + mid,
+        ]
+        if let r = inReplyTo, !r.isEmpty { h.append("In-Reply-To: " + oneLine(r)) }
+        if let r = references, !r.isEmpty { h.append("References: " + oneLine(r)) }
+        h += ["MIME-Version: 1.0", "Content-Type: text/plain; charset=\"UTF-8\"", "Content-Transfer-Encoding: base64"]
+        let body = Data(text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "\r\n").utf8)
+            .base64EncodedString(options: [.lineLength76Characters, .endLineWithCarriageReturn, .endLineWithLineFeed])
+        return (Data((h.joined(separator: "\r\n") + "\r\n\r\n" + body + "\r\n").utf8), mid)
+    }
+}
+
+extension ICloudMail {
+    /// Senden über iCloud + Kopie in "Sent Messages" (wie Apple Mail)
+    func send(to: String, subject: String, text: String, replyTo: MailItem? = nil) async -> Bool {
+        guard let user, let pass = Keychain.get("icloud") else { error = "iCloud ist nicht eingerichtet."; return false }
+        let rcpts = to.split(whereSeparator: { $0 == "," || $0 == ";" || $0 == " " })
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "<> ")) }.filter { $0.contains("@") }
+        guard !rcpts.isEmpty else { error = "An wen soll die Mail gehen?"; return false }
+        let msg = SMTP.build(from: user, fromName: UserDefaults.standard.string(forKey: "icloudName") ?? "", to: rcpts,
+                             subject: subject, text: text, inReplyTo: replyTo?.messageId, references: replyTo?.messageId)
+        do {
+            try await SMTP.send(user: user, password: pass, rcpts: rcpts, data: msg.data)
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
+        // Kopie in "Gesendet" – klappt das nicht, ist die Mail trotzdem raus
+        let c = IMAPConnection()
+        if (try? await c.open(user: user, password: pass)) != nil {
+            try? await c.append(box: "Sent Messages", data: msg.data)
+            c.close()
+        }
+        error = nil
+        return true
     }
 }
