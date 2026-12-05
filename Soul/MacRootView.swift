@@ -116,6 +116,46 @@ final class MacRouter {
     }
 }
 
+// MARK: - Fenster verschieben nur über freie Flächen
+
+/// Schaltet das automatische Verschieben über die (unsichtbare) Titelleiste ab.
+/// Sonst zieht ein Klick auf einen Tab das ganze Fenster mit, und Tabs lassen sich nicht umsortieren.
+struct WindowLock: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView()
+        DispatchQueue.main.async { v.window?.isMovable = false }
+        return v
+    }
+    func updateNSView(_ v: NSView, context: Context) {
+        DispatchQueue.main.async { v.window?.isMovable = false }
+    }
+}
+
+/// Fenster von Hand verschieben (freie Fläche der Tab-Leiste, Logo-Zeile). Doppelklick = Zoomen wie bei der Titelleiste.
+struct WindowMover: ViewModifier {
+    @State private var start: (mouse: NSPoint, origin: NSPoint)?
+    func body(content: Content) -> some View {
+        content
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { _ in
+                        guard let w = NSApp.keyWindow ?? NSApp.mainWindow else { return }
+                        let m = NSEvent.mouseLocation
+                        if start == nil { start = (m, w.frame.origin) }
+                        if let s = start {
+                            w.setFrameOrigin(NSPoint(x: s.origin.x + m.x - s.mouse.x, y: s.origin.y + m.y - s.mouse.y))
+                        }
+                    }
+                    .onEnded { _ in start = nil }
+            )
+            .simultaneousGesture(TapGesture(count: 2).onEnded { (NSApp.keyWindow ?? NSApp.mainWindow)?.zoom(nil) })
+    }
+}
+
+extension View {
+    func windowMover() -> some View { modifier(WindowMover()) }
+}
+
 // MARK: - Farben vom Glas-Look (app.css v0.25)
 
 enum Glass {
@@ -212,6 +252,7 @@ struct MacRootView: View {
             }
         }
         .background(GlassBackground())
+        .background(WindowLock())
         .ignoresSafeArea()                 // bis ganz oben – die Titelleiste ist ausgeblendet (SoulApp)
         .frame(minWidth: 900, minHeight: 560)
         .animation(.snappy(duration: 0.2), value: collapsed)
@@ -293,7 +334,7 @@ struct MacSidebar: View {
         .padding(.bottom, 14)
         .frame(maxWidth: .infinity, alignment: collapsed ? .center : .leading)
         .contentShape(Rectangle())
-        .gesture(WindowDragGesture())
+        .windowMover()
     }
 
     var projectsLabel: some View {
@@ -426,7 +467,7 @@ struct MacTabStrip: View {
         // Loslassen neben den Tabs beendet das Ziehen auch
         .onDrop(of: [.text], isTargeted: nil) { _ in dragging = nil; return true }
         // Freie Fläche: Fenster verschieben wie an der Titelleiste
-        .background(Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()))
+        .background(Color.clear.contentShape(Rectangle()).windowMover())
     }
 }
 
