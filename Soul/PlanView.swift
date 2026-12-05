@@ -157,6 +157,7 @@ struct DayColumn: View {
     let onManual: () -> Void
     @State private var newTitle = ""
     @State private var targeted = false
+    @State private var dropBefore: String?     // über welcher Karte gerade der Einfüge-Balken steht
 
     var body: some View {
         let isToday = day == DateText.today()
@@ -188,14 +189,23 @@ struct DayColumn: View {
             }
             ForEach(visible(store.planOpen(day, sort))) { t in
                 PlanCard(store: store, task: t) { onOpen(t) }
+                    // Einfüge-Balken wie .drop-line in der PWA: zeigt, wo die Aufgabe landet
+                    .overlay(alignment: .top) {
+                        if dropBefore == t.id { DropLine().offset(y: -6) }
+                    }
                     // Auf eine Karte fallen lassen = davor einsortieren (schaltet auf "Eigene")
                     .dropDestination(for: String.self) { ids, _ in
+                        dropBefore = nil
                         guard let id = ids.first, id != t.id else { return false }
                         onManual()
                         store.move(id, to: day, before: t.id, manual: true)
                         return true
+                    } isTargeted: { on in
+                        if on { dropBefore = t.id } else if dropBefore == t.id { dropBefore = nil }
                     }
             }
+            // Über der freien Fläche: Balken am Ende der offenen Aufgaben
+            if targeted && dropBefore == nil { DropLine() }
             ForEach(visible(store.planDone(day))) { t in
                 PlanCard(store: store, task: t) { onOpen(t) }
             }
@@ -217,6 +227,7 @@ struct DayColumn: View {
         }
         // Auf die Spalte fallen lassen = auf diesen Tag legen
         .dropDestination(for: String.self) { ids, _ in
+            dropBefore = nil
             guard let id = ids.first else { return false }
             store.move(id, to: day, manual: sort == .manual)
             return true
@@ -321,5 +332,19 @@ struct DraggableIf: ViewModifier {
     let id: String
     func body(content: Content) -> some View {
         if enabled { content.draggable(id) } else { content }
+    }
+}
+
+/// Blauer Einfüge-Balken mit Punkt links (.drop-line in app.css)
+struct DropLine: View {
+    var body: some View {
+        HStack(spacing: 0) {
+            Circle().fill(Theme.accent).frame(width: 9, height: 9)
+            Capsule().fill(Theme.accent).frame(height: 3).padding(.leading, -4)
+        }
+        .padding(.horizontal, 0)
+        .shadow(color: Theme.accent.opacity(0.35), radius: 3)
+        .frame(height: 9)
+        .allowsHitTesting(false)
     }
 }

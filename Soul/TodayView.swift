@@ -173,6 +173,17 @@ struct TodayView: View {
             let t0 = DateText.today(), ws = TaskStore.weekStart(t0)
             let todayMs = store.tracked(from: t0, to: DateText.addDays(t0, 1))
             let weekMs = store.tracked(from: ws, to: DateText.addDays(ws, 7))
+            #if os(macOS)
+            // Desktop wie .daystats: alles in einer Zeile, Balken füllt den Rest
+            HStack(spacing: 22) {
+                (Text(Fmt.hours(todayMs)).font(.system(size: 16, weight: .semibold)).monospacedDigit() + Text(" heute").foregroundColor(.secondary))
+                (Text(Fmt.hours(weekMs)).font(.system(size: 16, weight: .semibold)).monospacedDigit() + Text(" / \(weeklyGoal)h diese Woche").foregroundColor(.secondary))
+                ProgressBar(value: weekMs / 3_600_000 / Double(max(1, weeklyGoal)))
+            }
+            .font(.body15)
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            #else
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 22) {
                     (Text(Fmt.hours(todayMs)).font(.statValue).monospacedDigit() + Text(" heute").foregroundColor(.secondary))
@@ -182,6 +193,7 @@ struct TodayView: View {
                 ProgressBar(value: weekMs / 3_600_000 / Double(max(1, weeklyGoal)))
             }
             .card()
+            #endif
         }
     }
 
@@ -429,6 +441,42 @@ struct CaptureCard: View {
     let onAdd: () -> Void
 
     var body: some View {
+        #if os(macOS)
+        // Desktop wie die PWA (.capture.tcap): eine Zeile, Eingabe links, Dauer + Projekt rechts – beide 32 hoch
+        HStack(spacing: 8) {
+            TextField(placeholder + " Enter", text: $title)
+                .textFieldStyle(.plain)
+                .font(.system(size: 14))
+                .onSubmit(add)
+            MiniSeg(options: [(30, "30m"), (60, "1h"), (90, "1,5h")], selection: $duration)
+                .help("Geschätzte Dauer der neuen Aufgabe")
+            if !projects.isEmpty {
+                Menu {
+                    ForEach(projects) { p in
+                        Button { projectId = p.id } label: { Label(p.name, systemImage: p.symbol) }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(projects.first { $0.id == projectId }?.name ?? "Projekt").lineLimit(1)
+                        Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                    }
+                    .font(.system(size: 13, weight: .medium))
+                    .padding(.leading, 14).padding(.trailing, 11)
+                    .frame(height: 32)
+                    .frame(maxWidth: 190)
+                    .background(Theme.field, in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+            }
+        }
+        .padding(.leading, 16).padding(.trailing, 4).padding(.vertical, 4)
+        .background(Theme.card, in: Capsule())
+        .shadow(color: .black.opacity(0.04), radius: 1, y: 1)
+        #else
         VStack(alignment: .leading, spacing: 10) {
             TextField(placeholder, text: $title)
                 .textFieldStyle(.plain)
@@ -476,6 +524,7 @@ struct CaptureCard: View {
             }
         }
         .card()
+        #endif
     }
 
     var isEmpty: Bool { title.trimmingCharacters(in: .whitespaces).isEmpty }

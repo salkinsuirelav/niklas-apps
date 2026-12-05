@@ -67,6 +67,7 @@ struct MailView: View {
                     }
                 }
                 .scrollContentBackground(.hidden)
+                .onDeleteCommand { if let m = all.first(where: { $0.id == selected }) { Task { await trash(m) } } }
                 .overlay {
                     if all.isEmpty && !mail.loading { ContentUnavailableView("Posteingang leer", systemImage: "tray") }
                     if mail.loading && all.isEmpty { ProgressView() }
@@ -144,10 +145,19 @@ struct MailView: View {
         _ = await (a, b)
     }
     func archive(_ m: MailItem) async {
+        selectNext(after: m)
         if m.source == "icloud" { await icloud.archive(m) } else { await mail.archive(m) }
     }
     func trash(_ m: MailItem) async {
+        selectNext(after: m)
         if m.source == "icloud" { await icloud.trash(m) } else { await mail.trash(m) }
+    }
+    /// Mac: Nach Archivieren/Löschen gleich die nächste Mail öffnen (die darunter, sonst die darüber)
+    func selectNext(after m: MailItem) {
+        #if os(macOS)
+        guard selected == m.id, let i = all.firstIndex(where: { $0.id == m.id }) else { return }
+        selected = i + 1 < all.count ? all[i + 1].id : (i > 0 ? all[i - 1].id : nil)
+        #endif
     }
     func reSubject(_ s: String) -> String { s.lowercased().hasPrefix("re:") ? s : "Re: \(s)" }
 }
@@ -233,9 +243,7 @@ struct MailRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
                     Text(item.from).fontWeight(item.unread ? .semibold : .regular).lineLimit(1)
-                    if showSource {
-                        Image(systemName: item.source == "icloud" ? "icloud" : "envelope").font(.caption2).foregroundStyle(.secondary)
-                    }
+                    if showSource { AccountTag(source: item.source) }
                     Spacer()
                     Text(item.date, format: Calendar.current.isDateInToday(item.date) ? .dateTime.hour().minute() : .dateTime.day().month(.abbreviated))
                         .font(.caption).foregroundStyle(.secondary)
@@ -245,6 +253,20 @@ struct MailRow: View {
             }
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// Schlichtes Konto-Kennzeichen: „Gmail“ oder „iCloud“ als kleine Kapsel
+struct AccountTag: View {
+    let source: String
+    var body: some View {
+        let icloud = source == "icloud"
+        Text(icloud ? "iCloud" : "Gmail")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(icloud ? Color(hex: "#0a84ff") : Color(hex: "#d93025"))
+            .padding(.horizontal, 6).padding(.vertical, 1.5)
+            .background((icloud ? Color(hex: "#0a84ff") : Color(hex: "#d93025")).opacity(0.12), in: Capsule())
+            .fixedSize()
     }
 }
 
@@ -267,7 +289,10 @@ struct MailDetail: View {
                     Text(item.fromAddress).foregroundStyle(.secondary).lineLimit(1)
                 }
                 .font(.small)
-                Text(item.date.formatted(date: .long, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Text(item.date.formatted(date: .long, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                    AccountTag(source: item.source)
+                }
                 Divider()
                 if let text { Text(text).textSelection(.enabled) } else { ProgressView() }
             }

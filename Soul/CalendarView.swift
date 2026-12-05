@@ -5,6 +5,7 @@
 // Auf eine freie Stelle tippen → neuer Termin genau zu dieser Uhrzeit.
 
 import SwiftUI
+import FirebaseFirestore
 
 struct CalendarView: View {
     let store: TaskStore
@@ -12,12 +13,16 @@ struct CalendarView: View {
     @State private var anchor = DateText.today()
     @State private var editing: TaskItem?
     @State private var creating: TaskItem?
+    @State private var blockEdit: BlockDraft?
+    @AppStorage("calWeekdays") private var weekdaysOnly = false
 
     static let hourHeight: CGFloat = 56
     #if os(iOS)
-    let dayCount = 1
+    var dayCount: Int { 1 }
+    var step: Int { 1 }
     #else
-    let dayCount = 7
+    var dayCount: Int { weekdaysOnly ? 5 : 7 }     // Mac: Mo–Fr oder 7 Tage (wie settings.calWeekdays)
+    var step: Int { 7 }
     #endif
 
     /// iPhone: der gewählte Tag. Mac: die Woche (ab Montag) dieses Tages.
@@ -30,8 +35,13 @@ struct CalendarView: View {
             VStack(alignment: .leading, spacing: 14) {
                 PageHeader(title: "Kalender", subtitle: subtitle) { nav }
                 goalBar
-                if dayCount > 1 { dayHeaders }
-                CalendarGrid(store: store, days: days, onOpen: { editing = $0 }, onCreate: { creating = $0 })
+                #if os(macOS)
+                CalendarGrid(store: store, days: days, header: true, onOpen: { editing = $0 }, onCreate: { creating = $0 },
+                             onBlock: { blockEdit = BlockDraft($0) })
+                #else
+                CalendarGrid(store: store, days: days, onOpen: { editing = $0 }, onCreate: { creating = $0 },
+                             onBlock: { blockEdit = BlockDraft($0) })
+                #endif
             }
             .page(maxWidth: dayCount == 1 ? 760 : .infinity)
             #if os(macOS)
@@ -48,58 +58,74 @@ struct CalendarView: View {
                     store.add(new)
                 }
             }
+            .sheet(item: $blockEdit) { b in BlockEditor(store: store, draft: b) }
         }
     }
 
     // MARK: Teile
 
     var nav: some View {
+        #if os(macOS)
+        // Wie in der PWA: [Mo–Fr | 7 Tage]  ‹ Heute ›  🔒 Zeit sperren
         HStack(spacing: 8) {
-            navButton("chevron.left") { anchor = DateText.addDays(anchor, -dayCount) }
+            PillSegment(options: [("1", "Mo–Fr"), ("0", "7 Tage")],
+                        selection: Binding(get: { weekdaysOnly ? "1" : "0" }, set: { weekdaysOnly = $0 == "1" }))
+                .help("Wochenende ein-/ausblenden")
+            navButton("chevron.left") { anchor = DateText.addDays(anchor, -step) }
+            HeadButton(title: "Heute") { anchor = DateText.today() }
+            navButton("chevron.right") { anchor = DateText.addDays(anchor, step) }
+            HeadButton(title: "Zeit sperren", symbol: "lock") { blockEdit = BlockDraft(date: days.contains(DateText.today()) ? DateText.today() : days[0]) }
+                .help("Zeit sperren: wird beim Planen freigehalten (z. B. Gym, Essen)")
+        }
+        #else
+        HStack(spacing: 8) {
+            navButton("chevron.left") { anchor = DateText.addDays(anchor, -step) }
             Button("Heute") { anchor = DateText.today() }
                 .buttonStyle(.plain)
                 .font(.small).padding(.horizontal, 12).padding(.vertical, 7)
                 .background(Theme.card, in: Capsule())
-            navButton("chevron.right") { anchor = DateText.addDays(anchor, dayCount) }
+            navButton("chevron.right") { anchor = DateText.addDays(anchor, step) }
+            Button { blockEdit = BlockDraft(date: anchor) } label: {
+                Image(systemName: "lock").font(.system(size: 13, weight: .semibold)).frame(width: 32, height: 32).background(Theme.card, in: Circle())
+            }
+            .buttonStyle(.plain)
         }
+        #endif
     }
 
     func navButton(_ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).frame(width: 32, height: 32).background(Theme.card, in: Circle())
+            Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).frame(width: 32, height: 32).background(navFill, in: Circle())
         }
         .buttonStyle(.plain)
     }
+
+    #if os(macOS)
+    var navFill: Color { Theme.field }
+    #else
+    var navFill: Color { Theme.card }
+    #endif
 
     /// Wochenstunden gegen das Wochenziel (wie weekGoalBar())
     var goalBar: some View {
         TimelineView(.periodic(from: .now, by: 60)) { _ in
             let ws = TaskStore.weekStart(anchor)
             let ms = store.tracked(from: ws, to: DateText.addDays(ws, 7))
-            VStack(alignment: .leading, spacing: 8) {
-                (Text(Fmt.hours(ms)).bold().monospacedDigit()
+            let label = (Text(Fmt.hours(ms)).bold().monospacedDigit()
                  + Text(" / \(weeklyGoal)h \(ws == TaskStore.weekStart(DateText.today()) ? "diese Woche" : "in dieser Woche")").foregroundColor(.secondary))
+            #if os(macOS)
+            // .goalbar: Text und Balken in einer Zeile, Balken höchstens 420 breit
+            HStack(spacing: 14) {
+                label.font(.system(size: 14))
+                ProgressBar(value: ms / 3_600_000 / Double(max(1, weeklyGoal))).frame(maxWidth: 420)
+                Spacer(minLength: 0)
+            }
+            #else
+            VStack(alignment: .leading, spacing: 8) {
+                label
                 ProgressBar(value: ms / 3_600_000 / Double(max(1, weeklyGoal)))
             }
-        }
-    }
-
-    /// Mac: Kopfzeile pro Tag mit gearbeiteten Stunden
-    var dayHeaders: some View {
-        HStack(spacing: 0) {
-            Color.clear.frame(width: 48, height: 1)   // ohne Höhe würde Color.clear die ganze Seite füllen
-            ForEach(days, id: \.self) { d in
-                let worked = store.tracked(from: d, to: DateText.addDays(d, 1))
-                HStack(spacing: 4) {
-                    Text(weekdayShort(d)).bold()
-                    Text(String(Int(d.suffix(2)) ?? 0))
-                    Spacer()
-                    Text(worked >= 60_000 ? Fmt.hours(worked) : "–").font(.caption).foregroundStyle(.secondary)
-                }
-                .foregroundStyle(d == DateText.today() ? Theme.accent : .primary)
-                .padding(.horizontal, 8)
-                .frame(maxWidth: .infinity)
-            }
+            #endif
         }
     }
 
@@ -123,19 +149,60 @@ struct CalendarView: View {
 struct CalendarGrid: View {
     let store: TaskStore
     let days: [String]
+    var header = false                    // Tageskopf oben in der Karte (Kalender-Seite am Mac)
     let onOpen: (TaskItem) -> Void
     let onCreate: (TaskItem) -> Void      // neuer Termin (Datum + Uhrzeit schon gesetzt)
+    var onBlock: (TimeBlock) -> Void = { _ in }
     @AppStorage("dayStart") private var dayStart = 7
     @AppStorage("dayEnd") private var dayEnd = 23
 
     var body: some View {
+        VStack(spacing: 0) {
+            if header {
+                dayHeaders
+                Divider()
+            }
+            grid
+        }
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+    }
+
+    /// Kopf pro Tag wie .cal-header .dh: „Mo 7“ mittig, darunter gearbeitete Stunden klein
+    var dayHeaders: some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: 48, height: 1)
+            ForEach(days, id: \.self) { d in
+                let isToday = d == DateText.today()
+                let worked = store.tracked(from: d, to: DateText.addDays(d, 1))
+                VStack(spacing: 2) {
+                    HStack(spacing: 4) {
+                        Text(["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"][DateText.weekday(d)])
+                            .fontWeight(.semibold)
+                            .foregroundStyle(isToday ? Color.red : Color.primary)
+                        Text(String(Int(d.suffix(2)) ?? 0))
+                            .foregroundStyle(isToday ? Color.red : Color.secondary)
+                    }
+                    .font(.system(size: 13))
+                    Text(worked >= 60_000 ? Fmt.hours(worked) : "–")
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                        .help("Gearbeitet")
+                }
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    var grid: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 HStack(alignment: .top, spacing: 0) {
                     timeAxis
                     ForEach(days, id: \.self) { d in
                         CalendarDayColumn(store: store, day: d, startMin: dayStart * 60, endMin: dayEnd * 60,
-                                          onOpen: onOpen,
+                                          onOpen: onOpen, onBlock: onBlock,
                                           onCreate: { onCreate(TaskItem(id: "", title: "", date: d, time: $0)) })
                             .overlay(alignment: .leading) { Divider() }
                     }
@@ -145,7 +212,6 @@ struct CalendarGrid: View {
             .onAppear { scrollToNow(proxy) }
             .onChange(of: days) { scrollToNow(proxy) }
         }
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
     }
 
     var timeAxis: some View {
@@ -256,6 +322,7 @@ struct CalendarDayColumn: View {
     let startMin: Int
     let endMin: Int
     let onOpen: (TaskItem) -> Void
+    var onBlock: (TimeBlock) -> Void = { _ in }
     let onCreate: (String) -> Void    // "HH:MM"
 
     var hourH: CGFloat { CalendarView.hourHeight }
@@ -294,7 +361,7 @@ struct CalendarDayColumn: View {
                                 switch it.kind {
                                 case .task(let t, _): onOpen(t)
                                 case .entry(_, let t): if let t { onOpen(t) }
-                                case .block: break
+                                case .block(let b): onBlock(b)
                                 }
                             }
                     }
@@ -381,4 +448,99 @@ struct CalEventView: View {
         let m = ((Int(min.rounded()) % 1440) + 1440) % 1440
         return String(format: "%02d:%02d", m / 60, m % 60)
     }
+}
+
+// MARK: - Zeit sperren (wie das Fenster „Zeit sperren“ in der PWA, Sammlung "blocks")
+
+struct BlockDraft: Identifiable {
+    var id: String = UUID().uuidString
+    var existing = false
+    var label = ""
+    var date: String
+    var start = "12:00"
+    var end = "13:00"
+    var repeatRule = ""
+
+    init(date: String) { self.date = date }
+    init(_ b: TimeBlock) {
+        id = b.id; existing = true; label = b.label; date = b.date
+        start = b.start; end = b.end; repeatRule = b.repeatRule
+    }
+}
+
+extension TaskStore {
+    func saveBlock(_ b: BlockDraft) {
+        guard let uid = currentUID else { return }
+        let now = Clock.nowMs()
+        var data: [String: Any] = ["label": b.label.trimmingCharacters(in: .whitespaces), "date": b.date,
+                                   "start": b.start, "end": b.end, "repeat": b.repeatRule, "updatedAt": now]
+        if !b.existing { data["createdAt"] = now }
+        Firestore.firestore().collection("users").document(uid).collection("blocks").document(b.id).setData(data, merge: true)
+    }
+    func deleteBlock(_ id: String) {
+        guard let uid = currentUID else { return }
+        Firestore.firestore().collection("users").document(uid).collection("blocks").document(id).delete()
+    }
+}
+
+struct BlockEditor: View {
+    let store: TaskStore
+    @State var draft: BlockDraft
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Bezeichnung", text: $draft.label, prompt: Text("z. B. Gym"))
+                    DatePicker("Datum", selection: dateBinding, displayedComponents: .date)
+                    DatePicker("Von", selection: timeBinding(\.start), displayedComponents: .hourAndMinute)
+                    DatePicker("Bis", selection: timeBinding(\.end), displayedComponents: .hourAndMinute)
+                    Picker("Wiederholen", selection: $draft.repeatRule) {
+                        Text("Nur einmal").tag("")
+                        Text("Täglich").tag("daily")
+                        Text("Werktags (Mo–Fr)").tag("weekdays")
+                        Text("Jede Woche an diesem Wochentag").tag("weekly")
+                        if RepeatRule.days(draft.repeatRule) != nil { Text("Bestimmte Tage").tag(draft.repeatRule) }
+                    }
+                } footer: {
+                    Text("Gesperrte Zeiten werden beim Planen freigehalten (z. B. Gym, Essen, Schlafen). Liegt „Bis“ vor „Von“, geht die Sperrzeit über Mitternacht.")
+                }
+                if draft.existing {
+                    Section {
+                        Button("Löschen", role: .destructive) { store.deleteBlock(draft.id); dismiss() }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Zeit sperren")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Speichern") { store.saveBlock(draft); dismiss() } }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 360)
+        #endif
+    }
+
+    var dateBinding: Binding<Date> {
+        Binding(get: { DateText.date(from: draft.date) ?? Date() },
+                set: { draft.date = Self.dayFormatter.string(from: $0) })
+    }
+    func timeBinding(_ kp: WritableKeyPath<BlockDraft, String>) -> Binding<Date> {
+        Binding(get: {
+            let m = TaskStore.minutes(draft[keyPath: kp]) ?? 0
+            return Calendar.current.date(bySettingHour: m / 60, minute: m % 60, second: 0, of: Date()) ?? Date()
+        }, set: {
+            let c = Calendar.current.dateComponents([.hour, .minute], from: $0)
+            draft[keyPath: kp] = String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+        })
+    }
+    static let dayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
 }
