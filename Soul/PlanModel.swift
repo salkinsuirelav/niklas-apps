@@ -66,27 +66,29 @@ extension TaskStore {
 
     /// Offene Aufgaben eines Tages, sortiert
     func planOpen(_ day: String, _ mode: PlanSort) -> [TaskItem] {
-        planOrder(tasks.filter { $0.date == day && !$0.isDone }, mode)
+        planOrder((tasksByDate[day] ?? []).filter { !$0.isDone }, mode)
     }
     /// Vorschau: Wiederholungen, die an diesem (künftigen) Tag anfallen
     func planRepeats(_ day: String) -> [TaskItem] {
-        day > DateText.today() ? tasks.filter { $0.date != day && repeatsOn($0, day) } : []
+        day > DateText.today() ? repeating.filter { $0.date != day && repeatsOn($0, day) } : []
     }
-    func planDone(_ day: String) -> [TaskItem] { tasks.filter { $0.date == day && $0.isDone } }
+    func planDone(_ day: String) -> [TaskItem] { (tasksByDate[day] ?? []).filter(\.isDone) }
     var overdue: [TaskItem] {
         let t0 = DateText.today()
-        return tasks.filter { !$0.isDone && ($0.date ?? "9999") < t0 }.sorted(by: Prio.byPrio)
+        return today.filter { ($0.date ?? "9999") < t0 }.sorted(by: Prio.byPrio)
     }
 
     /// Geplant gegen freie Arbeitszeit (Termine werden abgezogen)
     func dayLoad(_ day: String, workStart: Int, workEnd: Int) -> DayLoad {
         let w0 = workStart * 60, w1 = max(workEnd * 60, w0)
-        let planned = tasks
-            .filter { $0.time == nil && ($0.date == day || (!$0.isDone && $0.date != day && repeatsOn($0, day))) }
+        let onDay = tasksByDate[day] ?? []
+        let rep = repeating.filter { $0.date != day && repeatsOn($0, day) }
+        let planned = (onDay + rep)
+            .filter { $0.time == nil }
             .reduce(0) { $0 + $1.duration }
         // Termine des Tages als Zeitspannen, auf die Arbeitszeit zugeschnitten, Überlappungen nur einmal
-        let spans = tasks
-            .filter { $0.time != nil && ($0.date == day || repeatsOn($0, day)) }
+        let spans = (onDay + rep)
+            .filter { $0.time != nil }
             .compactMap { t -> (Int, Int)? in
                 guard let m = Self.minutes(t.time) else { return nil }
                 let s = max(w0, m), e = min(w1, m + (t.duration > 0 ? t.duration : 30))

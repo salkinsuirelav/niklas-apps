@@ -186,7 +186,8 @@ extension TaskStore {
         let t0 = Clock.ms(of: day), t1 = Clock.ms(of: DateText.addDays(day, 1))
         // Termine, an denen heute schon gearbeitet wurde, zeigt der Kalender nur als echte Einträge
         let worked = Set(entries.filter { $0.ms(from: t0, to: t1, now: now) > 0 }.compactMap(\.taskId))
-        for t in tasks where t.time != nil && !worked.contains(t.id) {
+        let candidates = (tasksByDate[day] ?? []) + repeating.filter { $0.date != day }
+        for t in candidates where t.time != nil && !worked.contains(t.id) {
             let rep = t.date != day
             if rep && !repeatsOn(t, day) { continue }
             guard let m = Self.minutes(t.time) else { continue }

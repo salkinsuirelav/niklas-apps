@@ -21,7 +21,10 @@ struct ContentView: View {
         }
         // Zurück in die App → Erinnerungen frisch planen (die Liste selbst ist ja live)
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await store.replanReminders() } }
+            if phase == .active {
+                store.refreshDayIfNeeded()
+                Task { await store.replanReminders(force: true) }
+            }
         }
     }
 }

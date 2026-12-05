@@ -467,12 +467,17 @@ struct TaskCard: View {
             }
             Spacer(minLength: 4)
 
-            // Erfasste Zeit: läuft der Timer, jede Sekunde neu
-            TimelineView(.periodic(from: .now, by: isLive ? 1 : 60)) { _ in
+            // Erfasste Zeit: nur bei laufendem Timer jede Sekunde neu, sonst einfacher Text
+            if isLive {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    Text(Fmt.clock(store.tracked(task: task.id)))
+                        .font(.small.monospacedDigit().weight(.semibold))
+                }
+            } else {
                 let ms = store.tracked(task: task.id)
-                Text(isLive ? Fmt.clock(ms) : Fmt.dur(ms))
-                    .font(.small.monospacedDigit().weight(isLive ? .semibold : .regular))
-                    .foregroundStyle(isLive ? Color.primary : (ms > 0 ? Color.secondary : Color.secondary.opacity(0.5)))
+                Text(Fmt.dur(ms))
+                    .font(.small.monospacedDigit())
+                    .foregroundStyle(ms > 0 ? Color.secondary : Color.secondary.opacity(0.5))
             }
             PlayButton(store: store, task: task)
             Image(systemName: "line.3.horizontal")
