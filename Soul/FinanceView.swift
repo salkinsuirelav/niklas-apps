@@ -9,6 +9,11 @@ struct FinanceView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                #if os(macOS)
+                PageHeader(title: "Finanzen", subtitle: "") {
+                    PillSegment(options: [("subs", "Abos"), ("portfolio", "Portfolio"), ("loans", "Kredite")], selection: $tab)
+                }
+                #else
                 Picker("", selection: $tab) {
                     Text("Abos").tag("subs")
                     Text("Portfolio").tag("portfolio")
@@ -16,6 +21,7 @@ struct FinanceView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
+                #endif
 
                 switch tab {
                 case "portfolio": PortfolioSection(fin: fin)
@@ -23,7 +29,11 @@ struct FinanceView: View {
                 default: SubsSection(fin: fin)
                 }
             }
+            #if os(macOS)
+            .padding(.bottom, 40)
+            #else
             .padding(.vertical, 16)
+            #endif
             .page(mac: 1000)
         }
         .background(Theme.background)

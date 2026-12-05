@@ -35,6 +35,7 @@ struct SoulApp: App {
         }
         #if os(macOS)
         .defaultSize(width: 1280, height: 820)
+        .windowStyle(.hiddenTitleBar)          // wie die PWA: Seitenleiste + Tabs bis ganz oben
         #endif
         #if os(iOS)
         .onChange(of: scenePhase) { _, phase in

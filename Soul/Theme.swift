@@ -22,7 +22,11 @@ enum Theme {
     static let fieldBox = Color(light: "#efeff0", dark: "#232325")     // --h-surface-2
     #endif
     static let accent = Color(hex: "#0090ff")
+    #if os(macOS)
+    static let radius: CGFloat = 16      // --h-r-md
+    #else
     static let radius: CGFloat = 18
+    #endif
 }
 
 /// Feste Abstände, damit alle Seiten gleich aussehen
@@ -31,7 +35,7 @@ enum Gap {
     static let head: CGFloat = 10      // Überschrift → erstes Element
     static let item: CGFloat = 8       // zwischen Karten
     #if os(macOS)
-    static let page: CGFloat = 36      // Seitenrand links/rechts (main { padding: 28px 36px } am Desktop)
+    static let page: CGFloat = 32      // Seitenrand links/rechts (hero: main { padding: 0 32px 40px })
     #else
     static let page: CGFloat = 16
     #endif
@@ -46,7 +50,6 @@ struct PageLayout: ViewModifier {
         #if os(macOS)
         content
             .padding(.horizontal, Gap.page)
-            .padding(.top, 12)
             .frame(maxWidth: mac, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
         #else
@@ -101,10 +104,18 @@ enum Appearance: String, CaseIterable, Identifiable {
 /// weil die System-Stile auf dem iPhone deutlich größer sind als die Web-App.
 extension Font {
     #if os(macOS)
-    static let pageTitle = Font.system(size: 30, weight: .bold)        // .head h1 (Desktop)
+    // Mac wie die PWA am Desktop (hero.css): Grundschrift 14, Kopf 20, Abschnitte 16
+    static let pageTitle = Font.system(size: 20, weight: .semibold)    // .head h1 (Desktop)
+    static let sectionTitle = Font.system(size: 16, weight: .semibold) // .tsec-title
+    static let cardHeading = Font.system(size: 14, weight: .semibold)
+    static let taskTitle = Font.system(size: 14, weight: .medium)
+    static let body15 = Font.system(size: 14)                          // body { font-size: 14px }
+    static let small = Font.system(size: 13)
+    static let meta = Font.system(size: 12)
+    static let statValue = Font.system(size: 16, weight: .semibold)    // .daystats b
+    static let bigNumber = Font.system(size: 24, weight: .semibold)    // .stat .big
     #else
     static let pageTitle = Font.system(size: 28, weight: .bold)        // .head h1 (Handy)
-    #endif
     static let sectionTitle = Font.system(size: 18, weight: .bold)     // „Projekt-Aufgaben“
     static let cardHeading = Font.system(size: 15, weight: .semibold)  // Überschrift in einer Karte
     static let taskTitle = Font.system(size: 15, weight: .medium)      // .tcard .t
@@ -113,6 +124,7 @@ extension Font {
     static let meta = Font.system(size: 12)                            // Chips, Labels
     static let statValue = Font.system(size: 17, weight: .semibold)    // .daystats b
     static let bigNumber = Font.system(size: 26, weight: .semibold)    // .stat .big (Handy)
+    #endif
 }
 
 /// Weiße, abgerundete Karte (wie .panel / .stat in der PWA)
@@ -150,6 +162,21 @@ struct PageHeader<Trailing: View>: View {
     let subtitle: String
     @ViewBuilder var trailing: Trailing
     var body: some View {
+        #if os(macOS)
+        // Desktop-Kopf (hero.css): Titel 20 + Untertitel 14 in einer Zeile, Knöpfe rechts, 72 hoch
+        HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(title).font(.pageTitle).lineLimit(1)
+                if !subtitle.isEmpty {
+                    Text(subtitle).font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 12)
+            trailing
+        }
+        .frame(height: 56)
+        .padding(.top, 16)
+        #else
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.pageTitle)
@@ -159,6 +186,7 @@ struct PageHeader<Trailing: View>: View {
             trailing
         }
         .padding(.top, 8)
+        #endif
     }
 }
 extension PageHeader where Trailing == EmptyView {
@@ -197,5 +225,57 @@ struct CardLabel: View {
             .kerning(0.9)
             .foregroundStyle(.secondary)
             .lineLimit(1)
+    }
+}
+
+/// Pillen-Umschalter wie .tabs in der PWA (graue Pille, gewählter Teil als Karte)
+struct PillSegment: View {
+    let options: [(String, String)]     // (Wert, Beschriftung)
+    @Binding var selection: String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options.indices, id: \.self) { i in
+                let o = options[i]
+                let on = o.0 == selection
+                Button { withAnimation(.snappy(duration: 0.2)) { selection = o.0 } } label: {
+                    Text(o.1)
+                        .font(.system(size: 13, weight: on ? .medium : .regular))
+                        .foregroundStyle(on ? Color.primary : Color.secondary)
+                        .padding(.horizontal, 12)
+                        .frame(height: 26)
+                        .background {
+                            if on {
+                                Capsule().fill(Theme.card).shadow(color: .black.opacity(0.08), radius: 2, y: 1)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(Theme.field, in: Capsule())
+    }
+}
+
+/// Knopf im Seitenkopf (.head .btn: 32 hoch, Pille; primary = blau)
+struct HeadButton: View {
+    let title: String
+    let symbol: String
+    var primary = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.system(size: 14, weight: .medium))
+                .padding(.horizontal, 12)
+                .frame(height: 32)
+                .foregroundStyle(primary ? Color.white : Color.primary)
+                .background(primary ? Theme.accent : Theme.field, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 }

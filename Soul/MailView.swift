@@ -11,6 +11,7 @@ struct MailView: View {
     @State private var icloud = ICloudMail()
     @State private var composing: Compose?
     @State private var showAccounts = false
+    @State private var selected: String?      // Mac: gewählte Mail (rechts im Lesebereich)
 
     var all: [MailItem] { (mail.items + icloud.items).sorted { $0.date > $1.date } }
 
@@ -19,7 +20,11 @@ struct MailView: View {
             if !mail.isSignedIn && !icloud.isSetUp {
                 AccountsForm(mail: mail, icloud: icloud)
             } else {
+                #if os(macOS)
+                macInbox
+                #else
                 inbox
+                #endif
             }
         }
         .navigationTitle("Mail")
@@ -35,6 +40,67 @@ struct MailView: View {
         }
     }
 
+    #if os(macOS)
+    // MARK: Mac: Liste links, Mail rechts (wie .m-list + .m-reader in der PWA)
+
+    var macInbox: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PageHeader(title: "Mail", subtitle: "\(all.filter(\.unread).count) ungelesen") {
+                HeadButton(title: "Aktualisieren", symbol: "arrow.clockwise") { Task { await reload() } }
+                HeadButton(title: "Konten", symbol: "person.crop.circle") { showAccounts = true }
+                HeadButton(title: "Neue Mail", symbol: "square.and.pencil", primary: true) {
+                    composing = Compose(account: mail.isSignedIn ? "gmail" : "icloud")
+                }
+            }
+            HStack(alignment: .top, spacing: 16) {
+                List(selection: $selected) {
+                    ForEach([mail.error, icloud.error].compactMap { $0 }, id: \.self) { e in
+                        Text(e).foregroundStyle(.red).font(.caption)
+                    }
+                    ForEach(all) { m in
+                        MailRow(item: m, showSource: mail.isSignedIn && icloud.isSetUp)
+                            .tag(m.id)
+                            .contextMenu {
+                                Button { Task { await archive(m) } } label: { Label("Archivieren", systemImage: "archivebox") }
+                                Button(role: .destructive) { Task { await trash(m) } } label: { Label("Löschen", systemImage: "trash") }
+                            }
+                    }
+                }
+                .scrollContentBackground(.hidden)
+                .overlay {
+                    if all.isEmpty && !mail.loading { ContentUnavailableView("Posteingang leer", systemImage: "tray") }
+                    if mail.loading && all.isEmpty { ProgressView() }
+                }
+                .frame(width: 380)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+
+                Group {
+                    if let m = all.first(where: { $0.id == selected }) {
+                        detail(m).id(m.id)
+                    } else {
+                        ContentUnavailableView("Keine Mail gewählt", systemImage: "envelope")
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            }
+            .padding(.bottom, 16)
+        }
+        .padding(.horizontal, Gap.page)
+        .background(Theme.background)
+        .task { if all.isEmpty { await reload() } }
+    }
+    #endif
+
+    func detail(_ m: MailItem) -> MailDetail {
+        MailDetail(item: m,
+                   loadBody: { if m.source == "icloud" { await icloud.body(m) } else { await mail.body(m) } },
+                   onRead: { if m.source == "icloud" { await icloud.markRead(m) } else { await mail.markRead(m) } },
+                   onArchive: { await archive(m) },
+                   onTrash: { await trash(m) },
+                   onReply: { composing = Compose(to: m.fromAddress, subject: reSubject(m.subject), replyTo: m, account: m.source) })
+    }
+
     // MARK: Gemeinsamer Posteingang
 
     var inbox: some View {
@@ -44,12 +110,7 @@ struct MailView: View {
             }
             ForEach(all) { m in
                 NavigationLink {
-                    MailDetail(item: m,
-                               loadBody: { if m.source == "icloud" { await icloud.body(m) } else { await mail.body(m) } },
-                               onRead: { if m.source == "icloud" { await icloud.markRead(m) } else { await mail.markRead(m) } },
-                               onArchive: { await archive(m) },
-                               onTrash: { await trash(m) },
-                               onReply: { composing = Compose(to: m.fromAddress, subject: reSubject(m.subject), replyTo: m, account: m.source) })
+                    detail(m)
                 } label: {
                     MailRow(item: m, showSource: mail.isSignedIn && icloud.isSetUp)
                 }
@@ -213,11 +274,23 @@ struct MailDetail: View {
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        #if os(macOS)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack(spacing: 8) {
+                if let onReply { HeadButton(title: "Antworten", symbol: "arrowshape.turn.up.left", action: onReply) }
+                HeadButton(title: "Archivieren", symbol: "archivebox") { Task { await onArchive() } }
+                HeadButton(title: "Löschen", symbol: "trash") { Task { await onTrash() } }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4)
+        }
+        #else
         .toolbar {
             if let onReply { Button(action: onReply) { Label("Antworten", systemImage: "arrowshape.turn.up.left") } }
             Button { Task { await onArchive(); dismiss() } } label: { Label("Archivieren", systemImage: "archivebox") }
             Button(role: .destructive) { Task { await onTrash(); dismiss() } } label: { Label("Löschen", systemImage: "trash") }
         }
+        #endif
         .task {
             text = await loadBody()
             await onRead()
