@@ -21,6 +21,7 @@
   ],
   "files": [
     { "path": "Soul-Info.plist" },
+    { "path": "Soul-mac.entitlements" },
     { "kind": "folder", "path": "Soul", "target-membership": [ "Soul" ] },
     { "kind": "group", "name": "Frameworks" },
     {
@@ -54,10 +55,12 @@
         },
       ],
       "build-settings": {
+        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": "Soul-mac.entitlements",
         "CODE_SIGN_STYLE": "Automatic",
         "CURRENT_PROJECT_VERSION": "1",
         "DEVELOPMENT_TEAM": "NAJS5U3RQD",
         "ENABLE_APP_SANDBOX": "YES",
+        "ENABLE_OUTGOING_NETWORK_CONNECTIONS": "YES",
         "ENABLE_PREVIEWS": "YES",
         "ENABLE_USER_SELECTED_FILES": "readonly",
         "GENERATE_INFOPLIST_FILE": "YES",
