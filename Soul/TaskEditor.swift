@@ -80,17 +80,7 @@ struct TaskEditor: View {
                         .submitLabel(.done)
 
                     field("Status") { pills(TaskOptions.statuses, selection: $draft.status) }
-                    if !projects.isEmpty {
-                        field("Projekt") {
-                            SelectField(title: projectName) {
-                                Picker("Projekt", selection: $draft.projectId) {
-                                    Text("Kein Projekt").tag(String?.none)
-                                    ForEach(projects) { p in Label(p.name, systemImage: p.symbol).tag(String?.some(p.id)) }
-                                }
-                            }
-                        }
-                    }
-
+                    // Aufgeräumt wie das PWA-Blatt: immer zwei Felder pro Zeile
                     HStack(alignment: .top, spacing: 12) {
                         field("Datum") { dateField }
                         field("Uhrzeit") { timeField }
@@ -104,17 +94,30 @@ struct TaskEditor: View {
                             .transition(.opacity)
                     }
                     HStack(alignment: .top, spacing: 12) {
+                        if !projects.isEmpty {
+                            field("Projekt") {
+                                SelectField(title: projectName, symbol: projectSymbol, tint: projectTint) {
+                                    Picker("Projekt", selection: $draft.projectId) {
+                                        Text("Kein Projekt").tag(String?.none)
+                                        ForEach(projects) { p in Label(p.name, systemImage: p.symbol).tag(String?.some(p.id)) }
+                                    }
+                                }
+                            }
+                        }
                         field("Wiederholen") {
-                            SelectField(title: TaskOptions.repeats.first { $0.id == repeatKind }?.label ?? "Nie") {
+                            SelectField(title: TaskOptions.repeats.first { $0.id == repeatKind }?.label ?? "Nie",
+                                        symbol: repeatKind.isEmpty ? nil : "repeat") {
                                 Picker("Wiederholen", selection: $repeatKind) {
                                     ForEach(TaskOptions.repeats, id: \.self) { Text($0.label).tag($0.id) }
                                 }
                             }
                         }
-                        // Wiederholen | Erinnerung nebeneinander (Erinnerung nur mit Uhrzeit, sonst Platz frei)
-                        if hasTime {
+                        if projects.isEmpty { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
+                    }
+                    if hasTime {
+                        HStack(alignment: .top, spacing: 12) {
                             field("Erinnerung") {
-                                SelectField(title: remindLabel) {
+                                SelectField(title: remindLabel, symbol: draft.remind == -1 ? "bell.slash" : "bell") {
                                     Picker("Erinnerung", selection: $draft.remind) {
                                         Text("Standard").tag(Int?.none)
                                         Text("Keine").tag(Int?.some(-1))
@@ -122,7 +125,6 @@ struct TaskEditor: View {
                                     }
                                 }
                             }
-                        } else {
                             Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
                         }
                     }
@@ -295,6 +297,8 @@ struct TaskEditor: View {
     }
 
     var projectName: String { projects.first { $0.id == draft.projectId }?.name ?? "Kein Projekt" }
+    var projectSymbol: String? { projects.first { $0.id == draft.projectId }?.symbol }
+    var projectTint: Color? { projects.first { $0.id == draft.projectId }?.color }
     var remindLabel: String {
         switch draft.remind {
         case nil: return "Standard"
@@ -438,26 +442,38 @@ struct FieldBox: ViewModifier {
     }
 }
 
-/// Auswahlfeld: zeigt den Wert + ⌄, tippen öffnet ein Menü (wie <select>)
+/// Auswahlfeld wie <select> in der PWA: graues Feld, (Symbol) Wert links, ⌄ rechts – öffnet ein Menü
 struct SelectField<P: View>: View {
     let title: String
+    var symbol: String? = nil
+    var tint: Color? = nil
     @ViewBuilder var picker: P
+    @State private var hover = false
     var body: some View {
         Menu {
             picker.pickerStyle(.inline)
         } label: {
-            HStack {
+            HStack(spacing: 8) {
+                if let symbol {
+                    Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(tint ?? Color.secondary)
+                }
                 Text(title).lineLimit(1).foregroundStyle(Color.primary)
                 Spacer(minLength: 4)
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
             }
             .modifier(FieldBox())
-            .contentShape(Rectangle())
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(hover ? 0.04 : 0)))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .buttonStyle(.plain)
         #if os(macOS)
-        .menuStyle(.borderlessButton)
+        // .button + .plain: das Menü zeigt unser Feld (mit .borderlessButton blieb nur „⌃⌄ Text“ übrig)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
+        .focusEffectDisabled()
+        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
+        #else
+        .buttonStyle(.plain)
         #endif
     }
 }

@@ -267,7 +267,7 @@ struct PlanCard: View {
                     .foregroundStyle(task.isDone ? .secondary : .primary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                if !preview && !task.isDone { PlayButton(store: store, task: task).padding(.top, -6).padding(.trailing, -6) }
+                if !task.isDone { PlayButton(store: store, task: task).padding(.top, -6).padding(.trailing, -6) }
             }
             HStack(spacing: 6) {
                 if preview {
@@ -299,21 +299,18 @@ struct PlanCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            if preview {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Theme.field, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
-            } else {
-                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.fieldBox)
-            }
-        }
-        .hoverTint(RoundedRectangle(cornerRadius: 12, style: .continuous), preview ? 0.02 : 0.04)
-        .opacity(preview ? 0.8 : (task.isDone ? 0.6 : 1))
+        // Wiederholungen sehen aus wie normale Aufgaben (nicht mehr ausgegraut) – antippen öffnet die Serie
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.fieldBox))
+        .hoverTint(RoundedRectangle(cornerRadius: 12, style: .continuous), 0.04)
+        .opacity(task.isDone ? 0.6 : 1)
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpen)
         .modifier(DraggableIf(enabled: !preview && !task.isDone, id: task.id))
         .contextMenu {
-            if !preview {
+            if preview {
+                Button(action: onOpen) { Label("Bearbeiten", systemImage: "pencil") }
+                Button(role: .destructive) { store.delete(task) } label: { Label("Serie löschen", systemImage: "trash") }
+            } else {
                 Button { store.move(task.id, to: DateText.today(), manual: false) } label: { Label("Heute", systemImage: "sun.max") }
                 Button { store.move(task.id, to: DateText.addDays(DateText.today(), 1), manual: false) } label: { Label("Morgen", systemImage: "arrow.right") }
                 Button { store.move(task.id, to: DateText.addDays(task.date ?? DateText.today(), 7), manual: false) } label: { Label("Eine Woche später", systemImage: "calendar.badge.plus") }
