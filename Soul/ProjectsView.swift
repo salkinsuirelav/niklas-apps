@@ -296,21 +296,25 @@ struct ProjectDetailView: View {
         let done = ts.filter(\.isDone).sorted { ($0.doneAt ?? 0) > ($1.doneAt ?? 0) }
         let ws = TaskStore.weekStart(DateText.today())
         #if os(macOS)
-        // Mac: Kopf wie die PWA (zurück zu Projekte · Name · Menü), darunter die Liste
+        // Mac wie viewProject() der PWA: Kopf (← Projekte · Name · Abschließen · Löschen),
+        // 3 Kennzahlen, links Eingabe + Offen/Erledigt als Karten, rechts Panel Name/Ziel/Notizen/Symbol/Farbe
         let page = VStack(alignment: .leading, spacing: 0) {
-            PageHeader(title: p.name, subtitle: p.goal) {
+            PageHeader(title: p.name, subtitle: "") {
                 HeadButton(title: "Projekte", symbol: "chevron.left") { router?.open("projects") }
-                Menu { projectActions(p) } label: { Image(systemName: "ellipsis") }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .padding(.horizontal, 10).frame(height: 32)
-                    .background(Theme.field, in: Capsule())
+                if p.archived {
+                    HeadButton(title: "Wieder aktivieren", symbol: "arrow.uturn.backward") { store.patchProject(p.id, ["archived": false]) }
+                } else {
+                    HeadButton(title: "Abschließen", symbol: "checkmark") { store.patchProject(p.id, ["archived": true]) }
+                }
+                Button { confirmDelete = true } label: {
+                    Label("Löschen", systemImage: "trash").font(.system(size: 13, weight: .medium)).foregroundStyle(.red)
+                        .padding(.horizontal, 14).frame(height: 32)
+                        .background(Color.red.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(.plain)
             }
             .padding(.horizontal, Gap.page)
-            detailList(p, open: open, done: done, ws: ws)
-                .scrollContentBackground(.hidden)
+            ScrollView { macDetail(p, open: open, done: done, ws: ws) }
         }
         .background(Theme.background)
         return sheets(page, p)
@@ -346,6 +350,69 @@ struct ProjectDetailView: View {
         }
         Button(role: .destructive) { confirmDelete = true } label: { Label("Löschen", systemImage: "trash") }
     }
+
+    #if os(macOS)
+    func macDetail(_ p: Project, open: [TaskItem], done: [TaskItem], ws: String) -> some View {
+        VStack(alignment: .leading, spacing: 20) {
+            HStack(spacing: 12) {
+                statBox("Stunden gesamt", Fmt.hours(store.projectMs(p.id)))
+                statBox("Diese Woche", Fmt.hours(store.projectMs(p.id, from: ws, to: DateText.addDays(ws, 7))))
+                statBox("Aufgaben", "\(open.count)", small: "offen · \(done.count) erledigt")
+            }
+            HStack(alignment: .top, spacing: 20) {
+                VStack(alignment: .leading, spacing: Gap.item) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+                        TextField("Aufgabe für dieses Projekt… Enter", text: $newTitle)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 14))
+                            .onSubmit {
+                                let t = newTitle.trimmingCharacters(in: .whitespaces)
+                                guard !t.isEmpty else { return }
+                                store.add(title: t, date: nil, time: nil, projectId: p.id)
+                                newTitle = ""
+                            }
+                    }
+                    .padding(.horizontal, 16).frame(height: 40)
+                    .background(Theme.card, in: Capsule())
+                    .shadow(color: .black.opacity(0.04), radius: 1, y: 1)
+                    .padding(.bottom, 12)
+
+                    GroupTitle("Offen  \(open.count)")
+                    if open.isEmpty {
+                        Text("Keine offenen Aufgaben.").font(.small).foregroundStyle(.secondary).padding(.vertical, 6)
+                    }
+                    ForEach(open) { t in
+                        TaskCard(store: store, task: t, onOpen: { editing = t }, onFocus: { store.focusTaskId = t.id })
+                    }
+                    if !done.isEmpty {
+                        GroupTitle("Erledigt  \(done.count)").padding(.top, 14)
+                        ForEach(done.prefix(30)) { t in
+                            TaskCard(store: store, task: t, onOpen: { editing = t }).opacity(0.6)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                ProjectSidePanel(store: store, project: p)
+                    .frame(width: 320)
+            }
+        }
+        .padding(.horizontal, Gap.page).padding(.bottom, Gap.page)
+    }
+
+    func statBox(_ label: String, _ value: String, small: String = "") -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            PanelLabel(label)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(value).font(.system(size: 22, weight: .semibold))
+                if !small.isEmpty { Text(small).font(.small).foregroundStyle(.secondary) }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+    }
+    #endif
 
     func detailList(_ p: Project, open: [TaskItem], done: [TaskItem], ws: String) -> some View {
         List {
@@ -393,6 +460,80 @@ struct ProjectDetailView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+
+#if os(macOS)
+/// Rechtes Panel der Projektseite (wie .panel in viewProject): direkt bearbeiten, speichert von selbst
+struct ProjectSidePanel: View {
+    let store: TaskStore
+    let project: Project
+    @State private var name = ""
+    @State private var goal = ""
+    @State private var notes = ""
+    @State private var loaded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            PanelLabel("Name")
+            TextField("Projektname", text: $name).textFieldStyle(.plain).modifier(FieldBox()).padding(.bottom, 12)
+            PanelLabel("Ziel")
+            TextField("Woran merkst du, dass das Projekt fertig ist?", text: $goal, axis: .vertical)
+                .textFieldStyle(.plain).lineLimit(1...4).modifier(FieldBox()).padding(.bottom, 12)
+            PanelLabel("Notizen")
+            TextField("Worum geht's? Links, Ideen…", text: $notes, axis: .vertical)
+                .textFieldStyle(.plain).lineLimit(7...20).modifier(FieldBox()).padding(.bottom, 12)
+            PanelLabel("Symbol")
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 6) {
+                ForEach(Project.icons, id: \.self) { i in
+                    let on = (project.icon ?? "folder") == i
+                    Button { store.patchProject(project.id, ["icon": i]) } label: {
+                        Image(systemName: Project.symbol(for: i)).font(.system(size: 15))
+                            .frame(maxWidth: .infinity).frame(height: 38)
+                            .foregroundStyle(on ? Color.white : project.color)
+                            .background(on ? project.color : Theme.field, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.bottom, 12)
+            PanelLabel("Farbe")
+            HStack(spacing: 8) {
+                ForEach(Project.colors, id: \.self) { c in
+                    Button { store.patchProject(project.id, ["color": c]) } label: {
+                        Circle().fill(Color(hex: c)).frame(width: 24, height: 24)
+                            .overlay(Circle().strokeBorder(Color.primary.opacity(c == project.colorHex ? 0.8 : 0), lineWidth: 2).padding(-3))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.top, 4)
+        }
+        .font(.system(size: 14))
+        .padding(16)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        .onAppear {
+            guard !loaded else { return }
+            loaded = true
+            name = project.name; goal = project.goal; notes = project.notes
+        }
+        // Tippen → nach kurzer Pause speichern (nicht bei jedem Buchstaben schreiben)
+        .task(id: name + "\u{1}" + goal + "\u{1}" + notes) {
+            try? await Task.sleep(for: .milliseconds(700))
+            if !Task.isCancelled { save() }
+        }
+        .onDisappear(perform: save)
+    }
+
+    func save() {
+        guard loaded else { return }
+        var patch: [String: Any] = [:]
+        let n = name.trimmingCharacters(in: .whitespaces)
+        if !n.isEmpty, n != project.name { patch["name"] = n }
+        if goal != project.goal { patch["goal"] = goal }
+        if notes != project.notes { patch["notes"] = notes }
+        if !patch.isEmpty { store.patchProject(project.id, patch) }
+    }
+}
+#endif
 
 // MARK: - Anlegen / Bearbeiten
 
