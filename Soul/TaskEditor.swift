@@ -3,7 +3,7 @@
 // Aufbau wie in der PWA:
 //   Kopf: ◯ Haken · "Aufgabe" · ✕
 //   Titel groß · Status (Pillen) · Projekt
-//   Datum | Uhrzeit · Dauer | Wiederholen · (Wochentage) · (Erinnerung) · Datum entfernen
+//   Datum | Uhrzeit · Wiederholen · (Wochentage) · (Erinnerung) · Datum entfernen
 //   Notizen · Zeiterfassung · Erstellt … / Löschen
 //
 // Speichern: wie in der PWA automatisch – beim Schließen (✕ oder nach unten wischen).
@@ -19,7 +19,6 @@ enum TaskOptions {
     struct Lead: Hashable { let min: Int; let label: String }
     // „Wartet“ und Prioritäten gibt es nicht mehr (Niklas, 06.12.). Alte „waiting“-Aufgaben zählen als offen.
     static let statuses = [Opt(id: "todo", label: "Offen"), Opt(id: "doing", label: "In Arbeit"), Opt(id: "done", label: "Erledigt")]
-    static let durations = [15, 30, 45, 60, 90, 120, 180, 240]
     static let leads = [Lead(min: 0, label: "Zur Startzeit"), Lead(min: 5, label: "5 Min vorher"), Lead(min: 10, label: "10 Min vorher"),
                         Lead(min: 15, label: "15 Min vorher"), Lead(min: 30, label: "30 Min vorher"), Lead(min: 60, label: "1 Std vorher")]
     static let repeats = [Opt(id: "", label: "Nie"), Opt(id: "daily", label: "Täglich"), Opt(id: "weekdays", label: "Werktags (Mo–Fr)"),
@@ -105,13 +104,6 @@ struct TaskEditor: View {
                             .transition(.opacity)
                     }
                     HStack(alignment: .top, spacing: 12) {
-                        field("Geschätzte Dauer") {
-                            SelectField(title: Fmt.minutes(draft.duration)) {
-                                Picker("Dauer", selection: $draft.duration) {
-                                    ForEach(durationOptions, id: \.self) { Text(Fmt.minutes($0)).tag($0) }
-                                }
-                            }
-                        }
                         field("Wiederholen") {
                             SelectField(title: TaskOptions.repeats.first { $0.id == repeatKind }?.label ?? "Nie") {
                                 Picker("Wiederholen", selection: $repeatKind) {
@@ -119,19 +111,22 @@ struct TaskEditor: View {
                                 }
                             }
                         }
-                    }
-                    if repeatKind == "days" { field("An diesen Tagen") { weekdayPicker } }
-                    if hasTime {
-                        field("Erinnerung") {
-                            SelectField(title: remindLabel) {
-                                Picker("Erinnerung", selection: $draft.remind) {
-                                    Text("Standard").tag(Int?.none)
-                                    Text("Keine").tag(Int?.some(-1))
-                                    ForEach(TaskOptions.leads, id: \.self) { Text($0.label).tag(Int?.some($0.min)) }
+                        // Wiederholen | Erinnerung nebeneinander (Erinnerung nur mit Uhrzeit, sonst Platz frei)
+                        if hasTime {
+                            field("Erinnerung") {
+                                SelectField(title: remindLabel) {
+                                    Picker("Erinnerung", selection: $draft.remind) {
+                                        Text("Standard").tag(Int?.none)
+                                        Text("Keine").tag(Int?.some(-1))
+                                        ForEach(TaskOptions.leads, id: \.self) { Text($0.label).tag(Int?.some($0.min)) }
+                                    }
                                 }
                             }
+                        } else {
+                            Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
                         }
                     }
+                    if repeatKind == "days" { field("An diesen Tagen") { weekdayPicker } }
                     if hasDate || hasTime {
                         Button("Datum entfernen") { withAnimation(.snappy(duration: 0.2)) { hasDate = false; hasTime = false; openPicker = nil } }
                             .font(.small).foregroundStyle(.secondary).buttonStyle(.plain)
@@ -309,9 +304,6 @@ struct TaskEditor: View {
     }
     var titleEmpty: Bool { draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    var durationOptions: [Int] {
-        TaskOptions.durations.contains(draft.duration) ? TaskOptions.durations : (TaskOptions.durations + [draft.duration]).sorted()
-    }
 
     /// Mo–So als kleine Knöpfe (wie wdPick in der PWA)
     var weekdayPicker: some View {
