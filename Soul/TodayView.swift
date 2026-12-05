@@ -19,7 +19,6 @@ struct TodayView: View {
     @State private var otherTitle = ""
     @State private var editing: TaskItem?
     @State private var creating: TaskItem?
-    @State private var focusing: TaskItem?
     @State private var showSettings = false
     @State private var showPull = false
 
@@ -44,11 +43,6 @@ struct TodayView: View {
                     .frame(minWidth: 460, minHeight: 520)
                     #endif
                 }
-                #if os(iOS)
-                .fullScreenCover(item: $focusing) { t in focusCover(t) }
-                #else
-                .sheet(item: $focusing) { t in focusCover(t).frame(minWidth: 480, minHeight: 420) }
-                #endif
         }
     }
 
@@ -151,20 +145,13 @@ struct TodayView: View {
     // MARK: Teile
 
     func card(_ t: TaskItem) -> some View {
-        TaskCard(store: store, task: t, onOpen: { editing = t }, onFocus: { focusing = t })
+        TaskCard(store: store, task: t, onOpen: { editing = t }, onFocus: { store.focusTaskId = t.id })
             .draggable(t.id)
             .dropDestination(for: String.self) { ids, _ in
                 guard let id = ids.first, id != t.id else { return false }
                 store.reorderToday(id, before: t.id)
                 return true
             }
-    }
-
-    func focusCover(_ t: TaskItem) -> some View {
-        NavigationStack {
-            FocusView(store: store, taskId: t.id)
-                .toolbar { Button("Schließen", systemImage: "xmark") { focusing = nil } }
-        }
     }
 
     /// "2,2h heute   16h / 20h diese Woche" + Balken (wie .daystats). Läuft der Timer, alle 30 s neu.
@@ -361,13 +348,20 @@ struct CountBadge: View {
 struct CheckButton: View {
     let done: Bool
     let action: () -> Void
+    @State private var hover = false
     var body: some View {
         Button(action: action) {
-            Image(systemName: done ? "checkmark.circle.fill" : "circle")
+            // Drüberfahren: Kreis wird blau (wie .check:hover in der PWA)
+            Image(systemName: done ? "checkmark.circle.fill" : (hover ? "circle.inset.filled" : "circle"))
                 .font(.system(size: 22, weight: .light))
-                .foregroundStyle(done ? Theme.accent : .secondary)
+                .foregroundStyle(done || hover ? Theme.accent : .secondary)
+                .symbolRenderingMode(.hierarchical)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()      // kein blauer Rahmen, wenn das Blatt aufgeht
+        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
+        .help(done ? "Wieder öffnen" : "Erledigt")
     }
 }
 
@@ -375,37 +369,25 @@ struct CheckButton: View {
 struct PlayButton: View {
     let store: TaskStore
     let task: TaskItem
+    @State private var hover = false
     var body: some View {
         let isLive = store.running?.taskId == task.id
         Button { isLive ? store.stopTimer() : store.startTimer(task) } label: {
-            Image(systemName: isLive ? "stop.fill" : "play")
+            // Drüberfahren: ▶ wird blau (wie .play:hover in der PWA)
+            Image(systemName: isLive ? "stop.fill" : (hover ? "play.fill" : "play"))
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(isLive ? .white : .secondary)
+                .foregroundStyle(isLive ? .white : (hover ? Theme.accent : .secondary))
                 .frame(width: 30, height: 30)
-                .background(isLive ? Theme.accent : .clear, in: Circle())
+                .background(isLive ? Theme.accent : (hover ? Theme.accent.opacity(0.12) : .clear), in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
+        .help(isLive ? "Timer stoppen" : "Timer starten")
     }
 }
 
-/// Priorität als farbiger Chip (wie .chip.p-frog/high/medium/low)
-struct PrioChip: View {
-    let priority: String
-    var body: some View {
-        if let s = Self.style[priority] {
-            Text(s.0).font(.meta.weight(.medium)).foregroundStyle(s.1)
-                .padding(.horizontal, 7).padding(.vertical, 2)
-                .background(s.1.opacity(0.14), in: Capsule())
-        }
-    }
-    static let style: [String: (String, Color)] = [
-        "frog": ("🐸 Frosch", Color(light: "#2c7a3f", dark: "#7fd08f")), "high": ("Hoch", Color(light: "#c2362f", dark: "#f08a83")),
-        "medium": ("Mittel", Color(light: "#a8650a", dark: "#e6b15c")), "low": ("Niedrig", Color(light: "#2e6cb5", dark: "#8ab8ee")),
-    ]
-}
-
-/// Projekt · Priorität · (überfällig) · Wiederholung
+/// Projekt · (überfällig) · Wiederholung
 struct TaskChips: View {
     let store: TaskStore
     let task: TaskItem
@@ -413,7 +395,6 @@ struct TaskChips: View {
     var body: some View {
         HStack(spacing: 5) {
             if let p = store.project(task.projectId) { ProjectChip(project: p) }
-            PrioChip(priority: task.priority)
             if let when = task.whenText, showWhen || task.isOverdue {
                 Text(when).font(.meta.monospacedDigit()).foregroundStyle(task.isOverdue ? .red : .secondary)
                     .padding(.horizontal, 7).padding(.vertical, 2)
@@ -585,6 +566,7 @@ struct TaskCard: View {
         .padding(.vertical, 12).padding(.leading, 12).padding(.trailing, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        .hoverTint(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous), 0.025)
         .shadow(color: .black.opacity(0.04), radius: 6, y: 1)
         .overlay {
             if isLive {

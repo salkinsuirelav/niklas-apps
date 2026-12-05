@@ -222,20 +222,6 @@ struct PWAIcon: View {
     }
 }
 
-extension AppSection {
-    /// Name des PWA-Symbols (NAV in js/nav.js)
-    var pwaIcon: String {
-        switch self {
-        case .today: "sun"
-        case .mail: "mail"
-        case .plan: "board"
-        case .calendar: "calendar"
-        case .projects: "folder"
-        case .review: "chart"
-        case .finance: "wallet"
-        }
-    }
-}
 
 /// Symbol einer Seite (Projekte in ihrer Farbe)
 struct RouteIcon: View {
@@ -263,8 +249,10 @@ struct MacRootView: View {
         HStack(spacing: 0) {
             MacSidebar(store: store, router: router, collapsed: collapsed)
                 .frame(width: collapsed ? 64 : 224)
+                .focusEffectDisabled()
             VStack(spacing: 0) {
                 MacTabStrip(store: store, router: router, collapsed: $collapsed)
+                    .focusEffectDisabled()
                 page
                     .id(router.activeID + "|" + router.route)   // jeder Tab/jede Seite fängt frisch an
                     .environment(\.inMore, true)                // kein eigener NavigationStack pro Seite
@@ -280,6 +268,8 @@ struct MacRootView: View {
         }
         .background(GlassBackground())
         .background(WindowLock())
+        .focusEffectDisabled()             // keine blauen Fokus-Rahmen um Knöpfe (Mac-Standard, passt nicht zum PWA-Look)
+        .focusLayer(store)                 // Fokus-Modus über das ganze Fenster + Timer unten rechts
         .ignoresSafeArea()                 // bis ganz oben – die Titelleiste ist ausgeblendet (SoulApp)
         .frame(minWidth: 900, minHeight: 560)
         .animation(.snappy(duration: 0.2), value: collapsed)
@@ -532,6 +522,8 @@ struct StripButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focusable(false)            // kein blauer Fokus-Rahmen (der erste Knopf im Fenster bekam ihn sonst immer)
+        .focusEffectDisabled()
         .foregroundStyle(.primary)
         .opacity(disabled ? 0.35 : 1)
         .disabled(disabled)

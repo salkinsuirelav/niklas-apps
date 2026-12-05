@@ -2,7 +2,7 @@
 //
 // Aufbau wie in der PWA:
 //   Kopf: ◯ Haken · "Aufgabe" · ✕
-//   Titel groß · Status (Pillen) · Priorität (Pillen) · Projekt
+//   Titel groß · Status (Pillen) · Projekt
 //   Datum | Uhrzeit · Dauer | Wiederholen · (Wochentage) · (Erinnerung) · Datum entfernen
 //   Notizen · Zeiterfassung · Erstellt … / Löschen
 //
@@ -10,14 +10,15 @@
 // Neue Aufgaben haben stattdessen oben einen Knopf „Anlegen“.
 
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 enum TaskOptions {
     struct Opt: Hashable { let id: String; let label: String }
     struct Lead: Hashable { let min: Int; let label: String }
-    static let statuses = [Opt(id: "todo", label: "Offen"), Opt(id: "doing", label: "In Arbeit"),
-                           Opt(id: "waiting", label: "Wartet"), Opt(id: "done", label: "Erledigt")]
-    static let prios = [Opt(id: "frog", label: "🐸 Frosch"), Opt(id: "high", label: "Hoch"), Opt(id: "medium", label: "Mittel"),
-                        Opt(id: "low", label: "Niedrig"), Opt(id: "", label: "–")]
+    // „Wartet“ und Prioritäten gibt es nicht mehr (Niklas, 06.12.). Alte „waiting“-Aufgaben zählen als offen.
+    static let statuses = [Opt(id: "todo", label: "Offen"), Opt(id: "doing", label: "In Arbeit"), Opt(id: "done", label: "Erledigt")]
     static let durations = [15, 30, 45, 60, 90, 120, 180, 240]
     static let leads = [Lead(min: 0, label: "Zur Startzeit"), Lead(min: 5, label: "5 Min vorher"), Lead(min: 10, label: "10 Min vorher"),
                         Lead(min: 15, label: "15 Min vorher"), Lead(min: 30, label: "30 Min vorher"), Lead(min: 60, label: "1 Std vorher")]
@@ -37,9 +38,9 @@ struct TaskEditor: View {
     @State private var repeatKind: String      // "", daily, weekdays, weekly, monthly, days
     @State private var repeatDays: [Int]
     @State private var finished = false        // schon gespeichert/gelöscht → beim Schließen nichts mehr tun
-    @State private var focusing = false
-    @State private var openPicker: OpenPicker? = nil   // welcher Kalender/Uhrzeit-Wähler gerade aufgeklappt ist
-    enum OpenPicker { case date, time }
+    @State private var openPicker: OpenPicker? = nil   // ob der Kalender gerade aufgeklappt ist
+    @State private var focusTime = false               // Uhrzeit gerade hinzugefügt → Feld gleich zum Tippen fokussieren
+    enum OpenPicker { case date }
     var projects: [Project] = []
     let onSave: (TaskItem) -> Void
     var onDelete: (() -> Void)? = nil
@@ -47,6 +48,8 @@ struct TaskEditor: View {
 
     init(store: TaskStore? = nil, task: TaskItem, projects: [Project] = [], onSave: @escaping (TaskItem) -> Void, onDelete: (() -> Void)? = nil) {
         self.store = store
+        var task = task
+        if task.status == "waiting" { task.status = "todo" }
         _lastSaved = State(initialValue: task)
         _draft = State(initialValue: task)
         _hasDate = State(initialValue: task.date != nil)
@@ -78,7 +81,6 @@ struct TaskEditor: View {
                         .submitLabel(.done)
 
                     field("Status") { pills(TaskOptions.statuses, selection: $draft.status) }
-                    field("Priorität · Eat the Frog first") { pills(TaskOptions.prios, selection: $draft.priority) }
                     if !projects.isEmpty {
                         field("Projekt") {
                             SelectField(title: projectName) {
@@ -99,18 +101,6 @@ struct TaskEditor: View {
                             .datePickerStyle(.graphical)
                             .labelsHidden()
                             .padding(8)
-                            .background(Theme.fieldBox, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .transition(.opacity)
-                    }
-                    if openPicker == .time {
-                        DatePicker("Uhrzeit", selection: timeBinding, displayedComponents: .hourAndMinute)
-                            #if os(iOS)
-                            .datePickerStyle(.wheel)
-                            #else
-                            .datePickerStyle(.stepperField)
-                            #endif
-                            .labelsHidden()
-                            .frame(maxWidth: .infinity)
                             .background(Theme.fieldBox, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .transition(.opacity)
                     }
@@ -165,14 +155,12 @@ struct TaskEditor: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .background(Theme.card)
+        .focusEffectDisabled()          // Mac: kein blauer Fokus-Rahmen um den ersten Knopf (◯) beim Öffnen
         .onDisappear(perform: autosave)
         #if os(iOS)
         .presentationDragIndicator(.visible)
         #endif
-        #if os(iOS)
-        .fullScreenCover(isPresented: $focusing) { focusCover }
-        #else
-        .sheet(isPresented: $focusing) { focusCover.frame(minWidth: 480, minHeight: 420) }
+        #if os(macOS)
         .frame(minWidth: 460, minHeight: 620)
         #endif
     }
@@ -268,10 +256,37 @@ struct TaskEditor: View {
         PickerField(text: hasDate ? DateText.label(DateText.string(from: day)) : "Kein Datum",
                     empty: !hasDate, active: openPicker == .date, onTap: { toggle(.date) })
     }
-    var timeField: some View {
-        PickerField(text: hasTime ? DateText.timeString(from: clock) : "Keine Uhrzeit",
-                    empty: !hasTime, active: openPicker == .time, onTap: { toggle(.time) },
-                    onClear: hasTime ? { withAnimation(.snappy(duration: 0.2)) { hasTime = false; openPicker = nil } } : nil)
+    /// Uhrzeit direkt im Feld eintippen (Mac) bzw. antippen (iPhone) – kein Wähler darunter.
+    /// Ohne Uhrzeit: Feld antippen → nächste volle Stunde wird eingetragen und das Feld ist bereit zum Tippen.
+    @ViewBuilder var timeField: some View {
+        if hasTime {
+            HStack(spacing: 6) {
+                #if os(macOS)
+                ClockField(date: timeBinding, autoFocus: focusTime)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                #else
+                DatePicker("Uhrzeit", selection: timeBinding, displayedComponents: .hourAndMinute)
+                    .labelsHidden()
+                    .datePickerStyle(.compact)
+                Spacer(minLength: 0)
+                #endif
+                Button { withAnimation(.snappy(duration: 0.2)) { hasTime = false; focusTime = false } } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 15)).foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+            #if os(macOS)
+            .modifier(FieldBox())
+            #else
+            .padding(.leading, 4).padding(.trailing, 12).padding(.vertical, 3)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(Theme.fieldBox, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            #endif
+        } else {
+            PickerField(text: "Keine Uhrzeit", empty: true, onTap: {
+                withAnimation(.snappy(duration: 0.2)) { hasTime = true; hasDate = true; focusTime = true; openPicker = nil }
+            })
+        }
     }
 
     /// Feld antippen: Wähler auf-/zuklappen. Beim Öffnen wird der vorgeschlagene Wert gleich übernommen
@@ -281,7 +296,6 @@ struct TaskEditor: View {
             if openPicker == p { openPicker = nil; return }
             openPicker = p
             hasDate = true
-            if p == .time { hasTime = true }
         }
     }
 
@@ -338,7 +352,7 @@ struct TaskEditor: View {
                     .background(isLive ? Theme.field : Theme.accent, in: Capsule())
             }
             .buttonStyle(.plain)
-            Button { focusing = true } label: {
+            Button { store.focusTaskId = draft.id; dismiss() } label: {   // Blatt zu, Fokus über die ganze App
                 Text("Fokus").font(.small.weight(.medium))
                     .padding(.horizontal, 12).frame(height: 32)
                     .background(Theme.field, in: Capsule())
@@ -347,15 +361,6 @@ struct TaskEditor: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .background(Theme.fieldBox, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-    }
-
-    var focusCover: some View {
-        NavigationStack {
-            if let store {
-                FocusView(store: store, taskId: draft.id)
-                    .toolbar { Button("Schließen", systemImage: "xmark") { focusing = false } }
-            }
-        }
     }
 
     // MARK: Speichern
@@ -393,6 +398,43 @@ struct TaskEditor: View {
 }
 
 // MARK: - Eingabefelder im Look der PWA
+
+#if os(macOS)
+/// Uhrzeit-Feld zum direkten Eintippen (Stunden/Minuten wie im Systemfeld, aber randlos im PWA-Look)
+struct ClockField: NSViewRepresentable {
+    @Binding var date: Date
+    var autoFocus = false
+
+    func makeNSView(context: Context) -> NSDatePicker {
+        let p = NSDatePicker()
+        p.datePickerStyle = .textField
+        p.datePickerElements = .hourMinute
+        p.isBezeled = false
+        p.isBordered = false
+        p.drawsBackground = false
+        p.focusRingType = .none
+        p.font = .systemFont(ofSize: 14)
+        p.locale = Locale(identifier: "de_DE")
+        p.dateValue = date
+        p.target = context.coordinator
+        p.action = #selector(Coordinator.changed(_:))
+        p.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        if autoFocus { DispatchQueue.main.async { p.window?.makeFirstResponder(p) } }
+        return p
+    }
+    func updateNSView(_ p: NSDatePicker, context: Context) {
+        context.coordinator.parent = self
+        if p.dateValue != date { p.dateValue = date }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject {
+        var parent: ClockField
+        init(_ parent: ClockField) { self.parent = parent }
+        @objc func changed(_ sender: NSDatePicker) { parent.date = sender.dateValue }
+    }
+}
+#endif
 
 /// Hintergrund eines Eingabefelds (randlos, leicht grau, abgerundet)
 struct FieldBox: ViewModifier {
@@ -477,50 +519,5 @@ struct FlowRow: Layout {
             x += s.width + spacing
             rowH = max(rowH, s.height)
         }
-    }
-}
-
-// MARK: - Fokus: große Uhr, eine Aufgabe (wie focusHTML() in der PWA)
-
-struct FocusView: View {
-    let store: TaskStore
-    let taskId: String
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        let task = store.task(taskId)
-        let live = store.running?.taskId == taskId ? store.running : nil
-        VStack(spacing: 14) {
-            Spacer()
-            if let p = store.project(task?.projectId) { ProjectChip(project: p) }
-            Text(task?.title ?? "").font(.system(size: 24, weight: .medium)).multilineTextAlignment(.center)
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                let now = Clock.nowMs()
-                VStack(spacing: 10) {
-                    Text(Fmt.clock(live.map { now - $0.start } ?? 0))
-                        .font(.system(size: 72, weight: .semibold).monospacedDigit())
-                        .minimumScaleFactor(0.5).lineLimit(1)
-                    Text("\(live == nil ? "PAUSIERT" : "LÄUFT") · \(Fmt.dur(store.tracked(task: taskId))) gesamt")
-                        .font(.meta).kerning(1.2).foregroundStyle(.secondary)
-                }
-            }
-            HStack(spacing: 12) {
-                Button(live == nil ? "Fortsetzen" : "Pausieren", systemImage: live == nil ? "play.fill" : "pause.fill") {
-                    if live != nil { store.stopTimer() } else if let task { store.startTimer(task) }
-                }
-                .buttonStyle(.borderedProminent).tint(Theme.accent)
-                Button("Abschließen", systemImage: "checkmark") {
-                    if let task, !task.isDone { store.toggleDone(task) }
-                    dismiss()
-                }
-                .buttonStyle(.bordered)
-            }
-            .controlSize(.large)
-            .padding(.top, 10)
-            Spacer()
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity)
-        .background(Theme.background)
     }
 }

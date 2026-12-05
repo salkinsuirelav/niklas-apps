@@ -27,7 +27,8 @@ struct DayLoad {
 
 nonisolated enum Prio {
     /// frog = 0 (zuerst), high, medium, low, keine = 4
-    static func rank(_ p: String) -> Int { ["frog": 0, "high": 1, "medium": 2, "low": 3][p] ?? 4 }
+    /// Prioritäten gibt es nicht mehr – alte gespeicherte Werte beeinflussen die Sortierung nicht.
+    static func rank(_ p: String) -> Int { 0 }
 
     static func byPrio(_ a: TaskItem, _ b: TaskItem) -> Bool {
         (rank(a.priority), a.time ?? "99", a.createdAt) < (rank(b.priority), b.time ?? "99", b.createdAt)

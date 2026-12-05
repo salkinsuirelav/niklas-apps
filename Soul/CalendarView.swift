@@ -84,9 +84,11 @@ struct CalendarView: View {
                 .buttonStyle(.plain)
                 .font(.small).padding(.horizontal, 12).padding(.vertical, 7)
                 .background(Theme.card, in: Capsule())
+                .hoverTint(Capsule())
             navButton("chevron.right") { anchor = DateText.addDays(anchor, step) }
             Button { blockEdit = BlockDraft(date: anchor) } label: {
                 Image(systemName: "lock").font(.system(size: 13, weight: .semibold)).frame(width: 32, height: 32).background(Theme.card, in: Circle())
+                    .hoverTint(Circle())
             }
             .buttonStyle(.plain)
         }
@@ -96,6 +98,7 @@ struct CalendarView: View {
     func navButton(_ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).frame(width: 32, height: 32).background(navFill, in: Circle())
+                .hoverTint(Circle())
         }
         .buttonStyle(.plain)
     }
