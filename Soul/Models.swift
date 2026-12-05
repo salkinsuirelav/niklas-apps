@@ -69,6 +69,38 @@ nonisolated struct TimeEntry: Identifiable, Sendable, Equatable {
     }
 }
 
+/// Gesperrte Zeit (z. B. Schlaf, Arbeit), Firestore users/<ID>/blocks: { label, start "HH:MM", end "HH:MM", date, repeat }
+nonisolated struct TimeBlock: Identifiable, Sendable, Equatable {
+    let id: String
+    var label: String
+    var start: String
+    var end: String
+    var date: String
+    var repeatRule: String
+
+    init(id: String, data d: [String: Any]) {
+        self.id = id
+        label = d["label"] as? String ?? ""
+        start = d["start"] as? String ?? "00:00"
+        end = d["end"] as? String ?? "00:00"
+        date = d["date"] as? String ?? ""
+        repeatRule = d["repeat"] as? String ?? ""
+    }
+
+    /// Gilt die Sperrzeit an diesem Tag? (wie blocksOn() in model.js)
+    func applies(on day: String) -> Bool {
+        if date == day { return true }
+        if repeatRule.isEmpty || day < date { return false }
+        if let days = RepeatRule.days(repeatRule) { return days.contains(DateText.weekday(day)) }
+        switch repeatRule {
+        case "daily": return true
+        case "weekdays": return DateText.weekday(day) < 5
+        case "weekly": return DateText.weekday(day) == DateText.weekday(date)
+        default: return false
+        }
+    }
+}
+
 nonisolated enum Clock {
     static func nowMs() -> Double { (Date().timeIntervalSince1970 * 1000).rounded() }
     /// Mitternacht eines "YYYY-MM-DD" in Millisekunden

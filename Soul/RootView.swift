@@ -9,7 +9,7 @@ struct RootView: View {
         TabView {
             Tab("Heute", systemImage: "sun.max") { TodayView(store: store) }
             Tab("Plan", systemImage: "rectangle.split.3x1") { PlanView(store: store) }
-            Tab("Kalender", systemImage: "calendar") { ComingSoonView(title: "Kalender", text: "Kommt nach dem Plan.") }
+            Tab("Kalender", systemImage: "calendar") { CalendarView(store: store) }
             Tab("Rückblick", systemImage: "chart.bar") { ReviewView(store: store) }
             Tab("Mehr", systemImage: "square.grid.2x2") { MoreView(store: store) }
         }
