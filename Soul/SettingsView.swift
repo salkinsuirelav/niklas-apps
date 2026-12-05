@@ -23,7 +23,7 @@ struct SettingsView: View {
     @AppStorage("workEnd") private var workEnd = 17
     @AppStorage("dayStart") private var dayStart = 7
     @AppStorage("dayEnd") private var dayEnd = 23
-    @AppStorage("sortMode") private var sortRaw = PlanSort.prio.rawValue
+    @AppStorage("sortMode") private var sortRaw = PlanSort.time.rawValue
     @AppStorage("appearance") private var appearance = Appearance.system.rawValue
     @State private var remindOn = true
     @State private var lead = 10
@@ -52,6 +52,10 @@ struct SettingsView: View {
             } header: { Text("Darstellung") } footer: { Text("„Auto“ folgt der Einstellung deines iPhones bzw. Macs.") }
             .onChange(of: appearance) { (Appearance(rawValue: appearance) ?? .system).apply() }
 
+            Section {
+                NavigationLink { TabBarEditor() } label: { Label("Leiste anpassen", systemImage: "list.bullet") }
+            } header: { Text("Leiste") } footer: { Text("Welche Bereiche unten in der Leiste stehen. Der Rest ist unter „Mehr“.") }
+
             Section("Zeit") {
                 Stepper("Wochenziel: \(weeklyGoal) h", value: $weeklyGoal, in: 1...80)
                 Stepper("Arbeitsbeginn: \(hour(workStart))", value: $workStart, in: 0...(workEnd - 1))
@@ -62,7 +66,7 @@ struct SettingsView: View {
                 Stepper("Tag endet: \(hour(dayEnd))", value: $dayEnd, in: (dayStart + 1)...30)
             } header: { Text("Kalender") } footer: { Text("Über 24 = bis in die Nacht (z. B. 26 = 02:00).") }
             Section("Plan") {
-                Picker("Sortierung", selection: $sortRaw) {
+                Picker("Sortierung", selection: Binding(get: { PlanSort.from(sortRaw).rawValue }, set: { sortRaw = $0 })) {
                     ForEach(PlanSort.allCases) { Text($0.label).tag($0.rawValue) }
                 }
             }

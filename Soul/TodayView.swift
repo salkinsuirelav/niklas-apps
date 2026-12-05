@@ -23,7 +23,7 @@ struct TodayView: View {
     @State private var showPull = false
 
     var body: some View {
-        NavigationStack {
+        MaybeStack {
             ScrollView {
                 // Abstände – überall gleich:
                 //   Layout.section (20) zwischen Blöcken (Kopf, Stunden-Karte, jeder Abschnitt)
@@ -89,9 +89,7 @@ struct TodayView: View {
                 .frame(maxWidth: .infinity)
             }
             .background(Theme.background)
-            #if os(iOS)
-            .toolbar(.hidden, for: .navigationBar)
-            #endif
+            .hideBarUnlessPushed()
             .sheet(item: $editing) { t in
                 TaskEditor(store: store, task: t, projects: store.activeProjects,
                            onSave: { store.update($0) }, onDelete: { store.delete(t) })

@@ -8,7 +8,7 @@ struct ReviewView: View {
     @State private var weekStart = TaskStore.weekStart(DateText.today())
 
     var body: some View {
-        NavigationStack {
+        MaybeStack {
             ScrollView {
                 let days = (0..<7).map { DateText.addDays(weekStart, $0) }
                 let perDay = days.map { store.tracked(from: $0, to: DateText.addDays($0, 1)) }
@@ -90,9 +90,7 @@ struct ReviewView: View {
                 .frame(maxWidth: .infinity)
             }
             .background(Theme.background)
-            #if os(iOS)
-            .toolbar(.hidden, for: .navigationBar)
-            #endif
+            .hideBarUnlessPushed()
         }
     }
 

@@ -28,7 +28,7 @@ struct CalendarView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        MaybeStack {
             VStack(alignment: .leading, spacing: 14) {
                 PageHeader(title: "Kalender", subtitle: subtitle) { nav }
                 goalBar
@@ -55,9 +55,7 @@ struct CalendarView: View {
             .frame(maxWidth: dayCount == 1 ? 760 : .infinity)
             .frame(maxWidth: .infinity)
             .background(Theme.background)
-            #if os(iOS)
-            .toolbar(.hidden, for: .navigationBar)
-            #endif
+            .hideBarUnlessPushed()
             .sheet(item: $editing) { t in
                 TaskEditor(store: store, task: t, projects: store.activeProjects,
                            onSave: { store.update($0) }, onDelete: { store.delete(t) })
