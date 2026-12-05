@@ -13,6 +13,10 @@ struct RootView: View {
             Tab("Rückblick", systemImage: "chart.bar") { ReviewView(store: store) }
             Tab("Mehr", systemImage: "square.grid.2x2") { MoreView(store: store) }
         }
+        // Grundschrift wie die PWA (15 pt) und nicht größer als "Standard", auch wenn
+        // am iPhone eine größere Textgröße eingestellt ist – sonst wird alles riesig.
+        .font(.body15)
+        .dynamicTypeSize(...DynamicTypeSize.large)
     }
 }
 

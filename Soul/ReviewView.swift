@@ -16,53 +16,75 @@ struct ReviewView: View {
                 let t0 = DateText.today()
                 let daysPassed = max(1, days.filter { $0 <= t0 }.count)
 
-                VStack(alignment: .leading, spacing: 16) {
-                    PageHeader(title: "Rückblick", subtitle: "Woche \(rangeLabel)")
-                    weekNav
+                VStack(alignment: .leading, spacing: 12) {
+                    PageHeader(title: "Rückblick", subtitle: "Woche \(rangeLabel)") { weekNav }
 
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("Fokus-Stunden").foregroundStyle(.secondary)
-                        (Text(Fmt.hours(total)).font(.system(size: 44, weight: .semibold)).foregroundColor(Theme.accent)
-                         + Text("  / \(weeklyGoal)h Ziel").font(.title3).foregroundColor(.secondary))
+                    VStack(alignment: .leading, spacing: 8) {
+                        CardLabel("Fokus-Stunden")
+                        (Text(Fmt.hours(total)).font(.bigNumber).foregroundColor(Theme.accent)
+                         + Text("  / \(weeklyGoal)h Ziel").font(.body15).foregroundColor(.secondary))
                         ProgressBar(value: total / 3_600_000 / Double(max(1, weeklyGoal)))
                     }
                     .card()
 
-                    HStack(spacing: 14) {
+                    HStack(spacing: 10) {
                         stat("Tagesdurchschnitt", Fmt.hours(total / Double(daysPassed)))
                         stat("Erledigte Aufgaben", "\(doneCount)")
                     }
 
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text("Stunden pro Tag").font(.title3.weight(.semibold))
+                    VStack(alignment: .leading, spacing: 12) {
+                        CardLabel("Stunden pro Tag")
                         Bars(values: perDay, labels: days.map(weekdayShort), highlight: days.firstIndex(of: t0))
-                            .frame(height: 220)
+                            .frame(height: 170)
                     }
                     .card()
 
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("Stunden nach Projekt").font(.title3.weight(.semibold))
+                    VStack(alignment: .leading, spacing: 10) {
+                        CardLabel("Stunden nach Projekt")
                         let rows = byProject
                         if rows.isEmpty {
-                            Text("Noch keine Zeit erfasst. Starte den Timer (▶) an einer Aufgabe.").foregroundStyle(.secondary)
+                            Text("Noch keine Zeit erfasst. Starte den Timer (▶) an einer Aufgabe.").font(.small).foregroundStyle(.secondary)
                         }
                         let maxMs = rows.map(\.ms).max() ?? 1
                         ForEach(rows, id: \.key) { row in
                             let p = store.project(row.key)
-                            HStack(spacing: 12) {
+                            HStack(spacing: 10) {
                                 Label(p?.name ?? "Ohne Projekt", systemImage: p?.symbol ?? "circle.fill")
                                     .labelStyle(ChipLabelStyle(color: p?.color ?? .secondary))
+                                    .font(.small)
                                     .lineLimit(1)
-                                    .frame(width: 130, alignment: .leading)
+                                    .frame(width: 120, alignment: .leading)
                                 ProgressBar(value: row.ms / maxMs, color: p?.color ?? .secondary)
-                                Text(Fmt.hours(row.ms)).monospacedDigit().foregroundStyle(.secondary)
+                                Text(Fmt.hours(row.ms)).font(.meta.monospacedDigit()).foregroundStyle(.secondary)
                                     .frame(width: 44, alignment: .trailing)
                             }
                         }
                     }
                     .card()
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        CardLabel("Letzte 8 Wochen")
+                        let weeks = (0..<8).map { DateText.addDays(TaskStore.weekStart(t0), -7 * (7 - $0)) }
+                        Bars(values: weeks.map { store.tracked(from: $0, to: DateText.addDays($0, 7)) },
+                             labels: weeks.map { "\(Int($0.suffix(2)) ?? 0)." }, highlight: weeks.firstIndex(of: weekStart))
+                            .frame(height: 120)
+                    }
+                    .card()
+
+                    let list = weekEntries
+                    if !list.isEmpty {
+                        Text("Einträge dieser Woche").font(.sectionTitle).padding(.top, 10)
+                        VStack(spacing: 0) {
+                            ForEach(Array(list.enumerated()), id: \.element.id) { i, e in
+                                if i > 0 { Divider() }
+                                entryRow(e)
+                            }
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 4)
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                    }
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 16)
                 .padding(.bottom, 40)
                 .frame(maxWidth: 760)
                 .frame(maxWidth: .infinity)
@@ -77,27 +99,57 @@ struct ReviewView: View {
     // MARK: Teile
 
     var weekNav: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 6) {
             navButton("chevron.left") { weekStart = DateText.addDays(weekStart, -7) }
             Button("Diese Woche") { weekStart = TaskStore.weekStart(DateText.today()) }
                 .buttonStyle(.plain)
-                .padding(.horizontal, 18).padding(.vertical, 10)
-                .background(Theme.field, in: Capsule())
+                .font(.small).padding(.horizontal, 12).padding(.vertical, 7)
+                .background(Theme.card, in: Capsule())
             navButton("chevron.right") { weekStart = DateText.addDays(weekStart, 7) }
         }
     }
 
+    var weekEntries: [TimeEntry] {
+        let a = Clock.ms(of: weekStart), b = Clock.ms(of: DateText.addDays(weekStart, 7))
+        return store.entries.filter { e in e.ms(from: a, to: b) > 0 }.sorted { $0.start > $1.start }
+    }
+
+    /// "Titel · Projekt · Mo., 1. Dez. · 09:00–10:15   1h 15m  ×"
+    func entryRow(_ e: TimeEntry) -> some View {
+        let t = store.task(e.taskId)
+        let st = Date(timeIntervalSince1970: e.start / 1000)
+        let span = DateText.label(DateText.string(from: st)) + " · " + DateText.timeString(from: st) + "–"
+            + (e.end.map { DateText.timeString(from: Date(timeIntervalSince1970: $0 / 1000)) } ?? "läuft")
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(t?.title ?? "Gelöschte Aufgabe").font(.body15).lineLimit(1)
+                HStack(spacing: 5) {
+                    if let p = store.project(store.entryProject(e)) { ProjectChip(project: p) }
+                    Text(span).font(.meta.monospacedDigit()).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            Text(Fmt.dur(e.ms(from: 0, to: .infinity))).font(.small.monospacedDigit())
+            Button { store.deleteEntry(e) } label: {
+                Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    .frame(width: 26, height: 26)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.vertical, 8)
+    }
+
     func navButton(_ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).frame(width: 40, height: 40).background(Theme.card, in: Circle())
+            Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).frame(width: 32, height: 32).background(Theme.card, in: Circle())
         }
         .buttonStyle(.plain)
     }
 
     func stat(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(label).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
-            Text(value).font(.system(size: 36, weight: .semibold))
+        VStack(alignment: .leading, spacing: 8) {
+            CardLabel(label).minimumScaleFactor(0.8)
+            Text(value).font(.bigNumber)
         }
         .card()
     }
@@ -149,7 +201,7 @@ struct Bars: View {
                         RoundedRectangle(cornerRadius: 6)
                             .fill(Theme.accent.opacity(highlight == nil || highlight == i ? 1 : 0.85))
                             .frame(height: max(4, (g.size.height - 44) * values[i] / maxV))
-                        Text(labels[i]).font(.callout).foregroundStyle(.secondary)
+                        Text(labels[i]).font(.small).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity)
                 }

@@ -23,7 +23,7 @@ struct FinanceView: View {
                 default: SubsSection(fin: fin)
                 }
             }
-            .padding(20)
+            .padding(16)
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
         }
@@ -59,7 +59,7 @@ struct SubsSection: View {
             }
 
             VStack(alignment: .leading, spacing: 10) {
-                Text("Nächste 30 Tage").font(.title3.weight(.semibold))
+                Text("Nächste 30 Tage").font(.cardHeading)
                 if soon.isEmpty { Text("Keine Abbuchungen.").foregroundStyle(.secondary) }
                 ForEach(soon) { c in
                     HStack {
@@ -74,7 +74,7 @@ struct SubsSection: View {
             .card()
 
             HStack {
-                Text("Abos").font(.title3.weight(.semibold))
+                Text("Abos").font(.cardHeading)
                 Text("\(fin.subs.count)").foregroundStyle(.secondary)
                 Spacer()
                 Button { creating = true } label: { Label("Neu", systemImage: "plus") }
@@ -83,7 +83,7 @@ struct SubsSection: View {
                 ForEach(fin.subs.sorted { ($0.isEnded ? 1 : 0, $0.name) < ($1.isEnded ? 1 : 0, $1.name) }) { s in
                     HStack(spacing: 12) {
                         Text(String(s.name.prefix(1)).uppercased())
-                            .font(.headline).foregroundStyle(.white)
+                            .font(.cardHeading).foregroundStyle(.white)
                             .frame(width: 34, height: 34)
                             .background(Color(hex: Project.colors[s.name.unicodeScalars.reduce(0) { $0 + Int($1.value) } % Project.colors.count]), in: RoundedRectangle(cornerRadius: 9))
                         VStack(alignment: .leading, spacing: 2) {
@@ -113,7 +113,7 @@ struct SubsSection: View {
 func finStat(_ label: String, _ value: String) -> some View {
     VStack(alignment: .leading, spacing: 10) {
         Text(label).foregroundStyle(.secondary).lineLimit(1)
-        Text(value).font(.title2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.6)
+        Text(value).font(.system(size: 20, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.6)
     }
     .card()
 }
@@ -218,7 +218,7 @@ struct PortfolioSection: View {
                 }
             }
             HStack {
-                Text("Positionen").font(.title3.weight(.semibold))
+                Text("Positionen").font(.cardHeading)
                 Spacer()
                 Button { creating = true } label: { Label("Neu", systemImage: "plus") }
             }
@@ -326,13 +326,13 @@ struct LoansSection: View {
             ForEach(fin.loans) { l in
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Text(l.name).font(.title3.weight(.semibold))
+                        Text(l.name).font(.cardHeading)
                         Spacer()
                         Text("\(l.interest.formatted()) %").foregroundStyle(.secondary)
                     }
                     if let s = l.stats() {
                         HStack(alignment: .firstTextBaseline) {
-                            Text(Money.format(s.balance, l.currency)).font(.title.weight(.semibold))
+                            Text(Money.format(s.balance, l.currency)).font(.bigNumber)
                             Text("Restschuld von \(Money.format(l.principal, l.currency))").foregroundStyle(.secondary)
                         }
                         ProgressBar(value: s.pct, color: .green)
@@ -343,7 +343,7 @@ struct LoansSection: View {
                             Spacer()
                             Text("\(s.done) / \(s.count) Raten").foregroundStyle(.secondary)
                         }
-                        .font(.callout)
+                        .font(.small)
                         if let end = s.end {
                             Text("Fertig am \(Money.short(end)) \(end.prefix(4)) · noch \(Money.format(s.leftInterest, l.currency)) Zinsen")
                                 .font(.caption).foregroundStyle(.secondary)

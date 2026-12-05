@@ -1,7 +1,9 @@
 // TodayView.swift – "Heute": Liste abarbeiten statt Zeiten planen (wie viewToday() in views.js)
 //
 // Aufbau von oben nach unten:
-//   Kopf · Stunden heute / Woche · Projekt-Aufgaben · Sonstiges · Termine heute · Erledigt heute
+//   Kopf (+ Zahnrad) · Stunden heute / Woche · Projekt-Aufgaben · Sonstiges · Termine heute ·
+//   Erledigt heute · Ohne Datum
+// Karten lassen sich lange drücken und ziehen: auf eine andere Karte fallen lassen = davor einsortieren.
 
 import SwiftUI
 
@@ -11,78 +13,69 @@ struct TodayView: View {
     @AppStorage("todayDur") private var newDuration = 60
     @AppStorage("todayProj") private var newProjectId = ""
     @AppStorage("hideOther") private var hideOther = false
+    @AppStorage("hideApps") private var hideApps = false
     @AppStorage("hideDone") private var hideDone = false
     @State private var projectTitle = ""
     @State private var otherTitle = ""
     @State private var editing: TaskItem?
+    @State private var focusing: TaskItem?
+    @State private var showSettings = false
+    @State private var showPull = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    PageHeader(title: "Heute", subtitle: "\(longDate) · \(store.doneToday.count) erledigt")
-                    statsCard
-                    if let live = liveOutsideList { TaskCard(store: store, task: live) { editing = live } }
+                VStack(alignment: .leading, spacing: 10) {
+                    PageHeader(title: "Heute", subtitle: "\(longDate) · \(store.doneToday.count) erledigt") {
+                        Button { showSettings = true } label: {
+                            Image(systemName: "gearshape").font(.system(size: 17)).foregroundStyle(.secondary)
+                                .frame(width: 36, height: 36)
+                                .background(Theme.card, in: Circle())
+                                .shadow(color: .black.opacity(0.06), radius: 4, y: 1)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    statsCard.padding(.bottom, 6)
+                    if let live = liveOutsideList { card(live) }
 
                     sectionHead("Projekt-Aufgaben", count: store.todayProjectTasks.count)
                     if store.activeProjects.isEmpty {
-                        Text("Noch kein Projekt. Leg eins in der Web-App an, dann landen hier deine Projekt-Aufgaben.")
-                            .font(.callout).foregroundStyle(.secondary).card()
+                        Text("Noch kein Projekt. Leg eins unter Mehr → Projekte an, dann landen hier deine Projekt-Aufgaben.")
+                            .font(.small).foregroundStyle(.secondary).card()
                     } else {
                         CaptureCard(placeholder: "Aufgabe für ein Projekt…", title: $projectTitle,
                                     duration: $newDuration, projects: store.activeProjects,
                                     projectId: selectedProjectBinding) { addProjectTask() }
                     }
-                    ForEach(store.todayProjectTasks) { t in TaskCard(store: store, task: t) { editing = t } }
+                    ForEach(store.todayProjectTasks) { t in card(t) }
 
-                    sectionHead("Sonstiges", count: store.todayOtherTasks.count) {
-                        Button { hideOther.toggle() } label: { Image(systemName: hideOther ? "eye.slash" : "eye") }
-                            .buttonStyle(.plain).foregroundStyle(.secondary)
-                    }
-                    if !hideOther {
+                    sectionHead("Sonstiges", count: store.todayOtherTasks.count) { eye($hideOther) }
+                    if hideOther {
+                        Text(store.todayOtherTasks.isEmpty ? "Ausgeblendet" : "\(store.todayOtherTasks.count) ausgeblendet")
+                            .font(.small).foregroundStyle(.secondary).padding(.horizontal, 4)
+                    } else {
                         CaptureCard(placeholder: "Sonstiges: Einkaufen, Mails, Haushalt…", title: $otherTitle,
                                     duration: $newDuration, projects: [], projectId: .constant(nil)) {
                             store.addToday(title: otherTitle, projectId: nil, duration: newDuration)
                             otherTitle = ""
                         }
-                        ForEach(store.todayOtherTasks) { t in TaskCard(store: store, task: t) { editing = t } }
+                        ForEach(store.todayOtherTasks) { t in card(t) }
                     }
 
                     if !store.appointmentsToday.isEmpty {
-                        sectionHead("Termine heute", count: store.appointmentsToday.count)
-                        VStack(spacing: 0) {
-                            ForEach(store.appointmentsToday) { t in
-                                HStack {
-                                    Text(t.time ?? "").monospacedDigit().foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
-                                    Text(t.title).strikethrough(t.isDone)
-                                    Spacer()
-                                }
-                                .padding(.vertical, 8)
-                                .contentShape(Rectangle())
-                                .onTapGesture { editing = t }
-                            }
-                        }
-                        .card()
+                        sectionHead("Termine heute", count: store.appointmentsToday.count) { eye($hideApps) }
+                        if !hideApps { appointments }
                     }
 
                     if !store.doneToday.isEmpty {
-                        sectionHead("Erledigt heute", count: store.doneToday.count) {
-                            Button { hideDone.toggle() } label: { Image(systemName: hideDone ? "eye.slash" : "eye") }
-                                .buttonStyle(.plain).foregroundStyle(.secondary)
-                        }
-                        if !hideDone {
-                            VStack(spacing: 0) {
-                                ForEach(store.doneToday) { t in
-                                    TaskRow(task: t) { store.toggleDone(t) }
-                                        .padding(.vertical, 6)
-                                        .opacity(0.6)
-                                }
-                            }
-                            .card()
-                        }
+                        sectionHead("Erledigt heute", count: store.doneToday.count) { eye($hideDone) }
+                        if !hideDone { doneList }
                     }
+
+                    let undated = store.inbox.sorted(by: Prio.byPrio)
+                    if !undated.isEmpty { pullSection(undated) }
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 16)
                 .padding(.bottom, 40)
                 .frame(maxWidth: 760)
                 .frame(maxWidth: .infinity)
@@ -92,30 +85,162 @@ struct TodayView: View {
             .toolbar(.hidden, for: .navigationBar)
             #endif
             .sheet(item: $editing) { t in
-                TaskEditor(task: t, projects: store.activeProjects,
+                TaskEditor(store: store, task: t, projects: store.activeProjects,
                            onSave: { store.update($0) }, onDelete: { store.delete(t) })
             }
+            .sheet(isPresented: $showSettings) {
+                NavigationStack {
+                    SettingsView(store: store)
+                        .toolbar { Button("Fertig") { showSettings = false } }
+                }
+                #if os(macOS)
+                .frame(minWidth: 460, minHeight: 520)
+                #endif
+            }
+            #if os(iOS)
+            .fullScreenCover(item: $focusing) { t in focusCover(t) }
+            #else
+            .sheet(item: $focusing) { t in focusCover(t).frame(minWidth: 480, minHeight: 420) }
+            #endif
         }
     }
 
     // MARK: Teile
 
-    /// "2,2h heute   16h / 20h diese Woche" + Balken. TimelineView = jede Minute neu zeichnen (Timer läuft weiter).
+    func card(_ t: TaskItem) -> some View {
+        TaskCard(store: store, task: t, onOpen: { editing = t }, onFocus: { focusing = t })
+            .draggable(t.id)
+            .dropDestination(for: String.self) { ids, _ in
+                guard let id = ids.first, id != t.id else { return false }
+                store.reorderToday(id, before: t.id)
+                return true
+            }
+    }
+
+    func focusCover(_ t: TaskItem) -> some View {
+        NavigationStack {
+            FocusView(store: store, taskId: t.id)
+                .toolbar { Button("Schließen", systemImage: "xmark") { focusing = nil } }
+        }
+    }
+
+    /// "2,2h heute   16h / 20h diese Woche" + Balken (wie .daystats). Läuft der Timer, alle 30 s neu.
     var statsCard: some View {
         TimelineView(.periodic(from: .now, by: 30)) { _ in
             let t0 = DateText.today(), ws = TaskStore.weekStart(t0)
             let todayMs = store.tracked(from: t0, to: DateText.addDays(t0, 1))
             let weekMs = store.tracked(from: ws, to: DateText.addDays(ws, 7))
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 28) {
-                    (Text(Fmt.hours(todayMs)).bold() + Text(" heute").foregroundColor(.secondary))
-                    (Text(Fmt.hours(weekMs)).bold() + Text(" / \(weeklyGoal)h diese Woche").foregroundColor(.secondary))
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 22) {
+                    (Text(Fmt.hours(todayMs)).font(.statValue).monospacedDigit() + Text(" heute").foregroundColor(.secondary))
+                    (Text(Fmt.hours(weekMs)).font(.statValue).monospacedDigit() + Text(" / \(weeklyGoal)h diese Woche").foregroundColor(.secondary))
                 }
-                .font(.title3)
+                .font(.body15)
                 ProgressBar(value: weekMs / 3_600_000 / Double(max(1, weeklyGoal)))
             }
             .card()
         }
+    }
+
+    var appointments: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(store.appointmentsToday.enumerated()), id: \.element.id) { i, t in
+                if i > 0 { Divider() }
+                HStack(spacing: 10) {
+                    Text(t.time ?? "").font(.small.monospacedDigit()).foregroundStyle(.secondary).frame(width: 44, alignment: .leading)
+                    Text(t.title).font(.body15).strikethrough(t.isDone).foregroundStyle(t.isDone ? .secondary : .primary)
+                    Spacer()
+                    if !t.isDone { PlayButton(store: store, task: t) }
+                }
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
+                .onTapGesture { editing = t }
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 4)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+    }
+
+    var doneList: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(store.doneToday.enumerated()), id: \.element.id) { i, t in
+                if i > 0 { Divider() }
+                HStack(spacing: 10) {
+                    CheckButton(done: true) { store.toggleDone(t) }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(t.title).font(.body15).strikethrough().foregroundStyle(.secondary)
+                        if let p = store.project(t.projectId) { ProjectChip(project: p) }
+                    }
+                    Spacer()
+                    Text(doneInfo(t)).font(.meta.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
+                .onTapGesture { editing = t }
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 4)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+    }
+
+    /// "45m · 14:20" – erfasste Zeit + wann erledigt
+    func doneInfo(_ t: TaskItem) -> String {
+        let ms = store.tracked(task: t.id)
+        var parts: [String] = []
+        if ms > 0 { parts.append(Fmt.dur(ms)) }
+        if let d = t.doneAt { parts.append(DateText.timeString(from: Date(timeIntervalSince1970: d / 1000))) }
+        return parts.joined(separator: " · ")
+    }
+
+    /// "Ohne Datum": aufklappbar, mit "+ Heute" (wie details.pull)
+    func pullSection(_ items: [TaskItem]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { withAnimation { showPull.toggle() } } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+                        .rotationEffect(.degrees(showPull ? 90 : 0)).foregroundStyle(.secondary)
+                    Text("Ohne Datum").font(.sectionTitle)
+                    CountBadge(count: items.count)
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 12)
+            if showPull {
+                VStack(spacing: 0) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { i, t in
+                        if i > 0 { Divider() }
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(t.title).font(.body15)
+                                TaskChips(store: store, task: t, showWhen: false)
+                            }
+                            Spacer()
+                            Button { store.pullToday(t) } label: {
+                                Label("Heute", systemImage: "plus").font(.small)
+                                    .padding(.horizontal, 10).padding(.vertical, 5)
+                                    .background(Theme.field, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                        .onTapGesture { editing = t }
+                    }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 4)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            }
+        }
+    }
+
+    func eye(_ hidden: Binding<Bool>) -> some View {
+        Button { hidden.wrappedValue.toggle() } label: {
+            Image(systemName: hidden.wrappedValue ? "eye.slash" : "eye").font(.system(size: 15))
+                .frame(width: 30, height: 30)
+        }
+        .buttonStyle(.plain).foregroundStyle(.secondary)
     }
 
     func sectionHead(_ title: String, count: Int) -> some View {
@@ -123,15 +248,14 @@ struct TodayView: View {
     }
 
     func sectionHead<Extra: View>(_ title: String, count: Int, @ViewBuilder extra: () -> Extra) -> some View {
-        HStack(spacing: 10) {
-            Text(title).font(.title2.bold())
-            Text("\(count)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-                .padding(.horizontal, 9).padding(.vertical, 3)
-                .background(Theme.field, in: Capsule())
+        HStack(spacing: 8) {
+            Text(title).font(.sectionTitle)
+            CountBadge(count: count)
             Spacer()
             extra()
         }
-        .padding(.top, 8)
+        .frame(minHeight: 30)
+        .padding(.top, 12)
     }
 
     /// Läuft ein Timer für etwas, das nicht in der Heute-Liste steht? Dann oben extra anzeigen.
@@ -152,11 +276,97 @@ struct TodayView: View {
         projectTitle = ""
     }
 
-    var longDate: String {
+    static let longDateFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "de_DE")
         f.setLocalizedDateFormatFromTemplate("EEEE d MMMM")
-        return f.string(from: Date())
+        return f
+    }()
+    var longDate: String { Self.longDateFormatter.string(from: Date()) }
+}
+
+// MARK: - Kleine Bausteine (auch in anderen Ansichten nutzbar)
+
+/// Grauer Zähler neben Überschriften
+struct CountBadge: View {
+    let count: Int
+    var body: some View {
+        Text("\(count)").font(.meta.monospacedDigit()).foregroundStyle(.secondary)
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .background(Theme.field, in: Capsule())
+    }
+}
+
+/// Runder Haken zum Abhaken
+struct CheckButton: View {
+    let done: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: done ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 22, weight: .light))
+                .foregroundStyle(done ? Theme.accent : .secondary)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// ▶ / ■ für den Timer
+struct PlayButton: View {
+    let store: TaskStore
+    let task: TaskItem
+    var body: some View {
+        let isLive = store.running?.taskId == task.id
+        Button { isLive ? store.stopTimer() : store.startTimer(task) } label: {
+            Image(systemName: isLive ? "stop.fill" : "play")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(isLive ? .white : .secondary)
+                .frame(width: 30, height: 30)
+                .background(isLive ? Theme.accent : .clear, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Priorität als farbiger Chip (wie .chip.p-frog/high/medium/low)
+struct PrioChip: View {
+    let priority: String
+    var body: some View {
+        if let s = Self.style[priority] {
+            Text(s.0).font(.meta.weight(.medium)).foregroundStyle(s.1)
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(s.1.opacity(0.14), in: Capsule())
+        }
+    }
+    static let style: [String: (String, Color)] = [
+        "frog": ("🐸 Frosch", Color(hex: "#2c7a3f")), "high": ("Hoch", Color(hex: "#c2362f")),
+        "medium": ("Mittel", Color(hex: "#a8650a")), "low": ("Niedrig", Color(hex: "#2e6cb5")),
+    ]
+}
+
+/// Projekt · Priorität · (überfällig) · Wiederholung
+struct TaskChips: View {
+    let store: TaskStore
+    let task: TaskItem
+    var showWhen = true
+    var body: some View {
+        HStack(spacing: 5) {
+            if let p = store.project(task.projectId) { ProjectChip(project: p) }
+            PrioChip(priority: task.priority)
+            if let when = task.whenText, showWhen || task.isOverdue {
+                Text(when).font(.meta.monospacedDigit()).foregroundStyle(task.isOverdue ? .red : .secondary)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background((task.isOverdue ? Color.red.opacity(0.1) : Theme.field), in: Capsule())
+            }
+            if !task.repeatRule.isEmpty {
+                Image(systemName: "repeat").font(.system(size: 10, weight: .semibold))
+                    .padding(.horizontal, 7).padding(.vertical, 4)
+                    .background(Theme.field, in: Capsule())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .lineLimit(1)
     }
 }
 
@@ -171,20 +381,21 @@ struct CaptureCard: View {
     let onAdd: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 10) {
             TextField(placeholder, text: $title)
                 .textFieldStyle(.plain)
-                .font(.title3)
+                .font(.system(size: 16))
                 .onSubmit(add)
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Picker("Dauer", selection: $duration) {
                     Text("30m").tag(30)
                     Text("1h").tag(60)
                     Text("1,5h").tag(90)
                 }
                 .pickerStyle(.segmented)
-                .frame(maxWidth: 200)
+                .frame(maxWidth: 150)
                 .labelsHidden()
+                .controlSize(.small)
 
                 if !projects.isEmpty {
                     Menu {
@@ -192,68 +403,65 @@ struct CaptureCard: View {
                             Button { projectId = p.id } label: { Label(p.name, systemImage: p.symbol) }
                         }
                     } label: {
-                        HStack {
+                        HStack(spacing: 4) {
                             Text(projects.first { $0.id == projectId }?.name ?? "Projekt").lineLimit(1)
-                            Spacer(minLength: 4)
-                            Image(systemName: "chevron.down").font(.caption)
+                            Spacer(minLength: 2)
+                            Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
                         }
-                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .font(.small)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
                         .background(Theme.field, in: Capsule())
                     }
                     .buttonStyle(.plain)
+                    .frame(maxWidth: 150)
                 }
                 Spacer(minLength: 0)
                 Button(action: add) {
                     Image(systemName: "plus")
-                        .font(.title3.bold())
+                        .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(.white)
-                        .frame(width: 46, height: 46)
-                        .background(Theme.accent, in: Circle())
+                        .frame(width: 32, height: 32)
+                        .background(Theme.accent.opacity(isEmpty ? 0.45 : 1), in: Circle())
                 }
                 .buttonStyle(.plain)
-                .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(isEmpty)
             }
         }
         .card()
     }
 
+    var isEmpty: Bool { title.trimmingCharacters(in: .whitespaces).isEmpty }
+
     func add() {
-        guard !title.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        guard !isEmpty else { return }
         onAdd()
     }
 }
 
-// MARK: - Aufgaben-Karte: Farbbalken · Kreis · Titel + Chips · Zeit · ▶/■
+// MARK: - Aufgaben-Karte: Farbbalken · Kreis · Titel + Chips · Zeit · ▶/■ · Griff
 
 struct TaskCard: View {
     let store: TaskStore
     let task: TaskItem
     let onOpen: () -> Void
+    var onFocus: (() -> Void)? = nil
 
     var body: some View {
         let p = store.project(task.projectId)
         let isLive = store.running?.taskId == task.id
-        HStack(alignment: .center, spacing: 14) {
-            RoundedRectangle(cornerRadius: 2).fill(p?.color ?? Color.secondary.opacity(0.4)).frame(width: 4)
-            Button { store.toggleDone(task) } label: {
-                Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 28, weight: .light))
-                    .foregroundStyle(task.isDone ? Theme.accent : .secondary)
-            }
-            .buttonStyle(.plain)
+        HStack(alignment: .center, spacing: 10) {
+            RoundedRectangle(cornerRadius: 1.5).fill(p?.color ?? Color.secondary.opacity(0.35)).frame(width: 3)
+            CheckButton(done: task.isDone) { store.toggleDone(task) }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text(task.title).font(.title3)
-                HStack(spacing: 6) {
-                    if let p { ProjectChip(project: p) }
-                    if task.isOverdue, let when = task.whenText {
-                        Text(when).font(.caption).foregroundStyle(.red)
-                    }
-                    if !task.repeatRule.isEmpty {
-                        Image(systemName: "repeat").font(.caption)
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(Theme.field, in: Capsule())
-                            .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(task.title).font(.taskTitle).lineLimit(3)
+                HStack(spacing: 5) {
+                    TaskChips(store: store, task: task, showWhen: false)
+                    if isLive, let onFocus {
+                        Button("Fokus", action: onFocus).font(.meta.weight(.medium)).foregroundStyle(Theme.accent)
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .overlay(Capsule().stroke(Theme.accent, lineWidth: 1))
+                            .buttonStyle(.plain)
                     }
                 }
             }
@@ -263,29 +471,29 @@ struct TaskCard: View {
             TimelineView(.periodic(from: .now, by: isLive ? 1 : 60)) { _ in
                 let ms = store.tracked(task: task.id)
                 Text(isLive ? Fmt.clock(ms) : Fmt.dur(ms))
-                    .font(.callout.monospacedDigit())
-                    .foregroundStyle(isLive ? Theme.accent : (ms > 0 ? .primary : .secondary))
+                    .font(.small.monospacedDigit().weight(isLive ? .semibold : .regular))
+                    .foregroundStyle(isLive ? Color.primary : (ms > 0 ? Color.secondary : Color.secondary.opacity(0.5)))
             }
-            Button { isLive ? store.stopTimer() : store.startTimer(task) } label: {
-                Image(systemName: isLive ? "stop.fill" : "play")
-                    .font(.title3)
-                    .foregroundStyle(isLive ? .white : .secondary)
-                    .frame(width: 38, height: 38)
-                    .background(isLive ? Theme.accent : .clear, in: Circle())
-            }
-            .buttonStyle(.plain)
+            PlayButton(store: store, task: task)
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.tertiary)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .card()
+        .padding(.vertical, 12).padding(.leading, 12).padding(.trailing, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        .shadow(color: .black.opacity(0.04), radius: 6, y: 1)
         .overlay {
             if isLive {
-                RoundedRectangle(cornerRadius: Theme.radius, style: .continuous).stroke(Theme.accent, lineWidth: 2)
+                RoundedRectangle(cornerRadius: Theme.radius, style: .continuous).stroke(p?.color ?? Theme.accent, lineWidth: 1.5)
             }
         }
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpen)
         .contextMenu {
             Button { store.toggleDone(task) } label: { Label("Erledigt", systemImage: "checkmark") }
+            if let onFocus { Button(action: onFocus) { Label("Fokus", systemImage: "scope") } }
             Button(role: .destructive) { store.delete(task) } label: { Label("Löschen", systemImage: "trash") }
         }
     }

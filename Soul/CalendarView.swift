@@ -51,7 +51,7 @@ struct CalendarView: View {
                 }
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 16)
             .frame(maxWidth: dayCount == 1 ? 760 : .infinity)
             .frame(maxWidth: .infinity)
             .background(Theme.background)
@@ -59,12 +59,12 @@ struct CalendarView: View {
             .toolbar(.hidden, for: .navigationBar)
             #endif
             .sheet(item: $editing) { t in
-                TaskEditor(task: t, projects: store.activeProjects,
+                TaskEditor(store: store, task: t, projects: store.activeProjects,
                            onSave: { store.update($0) }, onDelete: { store.delete(t) })
             }
             .sheet(item: $creating) { t in
-                TaskEditor(task: t, projects: store.activeProjects) { new in
-                    store.add(title: new.title, date: new.date, time: new.time, repeatRule: new.repeatRule, projectId: new.projectId)
+                TaskEditor(store: store, task: t, projects: store.activeProjects) { new in
+                    store.add(new)
                 }
             }
         }
@@ -77,7 +77,7 @@ struct CalendarView: View {
             navButton("chevron.left") { anchor = DateText.addDays(anchor, -dayCount) }
             Button("Heute") { anchor = DateText.today() }
                 .buttonStyle(.plain)
-                .padding(.horizontal, 14).padding(.vertical, 9)
+                .font(.small).padding(.horizontal, 12).padding(.vertical, 7)
                 .background(Theme.card, in: Capsule())
             navButton("chevron.right") { anchor = DateText.addDays(anchor, dayCount) }
         }
@@ -85,7 +85,7 @@ struct CalendarView: View {
 
     func navButton(_ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).frame(width: 38, height: 38).background(Theme.card, in: Circle())
+            Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).frame(width: 32, height: 32).background(Theme.card, in: Circle())
         }
         .buttonStyle(.plain)
     }

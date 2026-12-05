@@ -84,7 +84,7 @@ struct ProjectsView: View {
                     }
                 }
             }
-            .padding(20)
+            .padding(16)
         }
         .background(Theme.background)
         .navigationTitle("Projekte")
@@ -109,7 +109,7 @@ struct ProjectCard: View {
         }
         VStack(alignment: .leading, spacing: 10) {
             Label(project.name, systemImage: project.symbol)
-                .font(.headline)
+                .font(.cardHeading)
                 .labelStyle(ChipLabelStyle(color: project.color))
                 .lineLimit(1)
             if !project.goal.isEmpty {
@@ -117,7 +117,7 @@ struct ProjectCard: View {
             }
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading) {
-                    Text(Fmt.hours(weeks.last! * 3_600_000)).font(.title.weight(.semibold))
+                    Text(Fmt.hours(weeks.last! * 3_600_000)).font(.bigNumber)
                     Text("diese Woche").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -235,7 +235,7 @@ struct ProjectDetailView: View {
             Button("Löschen", role: .destructive) { store.deleteProject(p.id); dismiss() }
         }
         .sheet(item: $editing) { t in
-            TaskEditor(task: t, projects: store.activeProjects, onSave: { store.update($0) }, onDelete: { store.delete(t) })
+            TaskEditor(store: store, task: t, projects: store.activeProjects, onSave: { store.update($0) }, onDelete: { store.delete(t) })
         }
         .sheet(isPresented: $editingProject) { ProjectEditor(store: store, project: p) }
     }
@@ -243,7 +243,7 @@ struct ProjectDetailView: View {
     func stat(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.title3.weight(.semibold))
+            Text(value).font(.cardHeading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

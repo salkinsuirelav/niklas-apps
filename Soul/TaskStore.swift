@@ -48,7 +48,10 @@ final class TaskStore {
         let t0 = DateText.today()
         return tasks
             .filter { !$0.isDone && $0.status != "waiting" && $0.time == nil && ($0.date ?? "9999") <= t0 }
-            .sorted { ($0.order ?? 1e15, $0.createdAt) < ($1.order ?? 1e15, $1.createdAt) }
+            .sorted { a, b in
+                let oa = a.order ?? 1e15, ob = b.order ?? 1e15
+                return oa != ob ? oa < ob : Prio.byPrio(a, b)
+            }
     }
     var activeProjects: [Project] { projects.filter { !$0.archived }.sorted { $0.createdAt < $1.createdAt } }
     func project(_ id: String?) -> Project? { id.flatMap { pid in projects.first { $0.id == pid } } }
@@ -175,6 +178,22 @@ final class TaskStore {
         }
     }
 
+    /// Neuer Task mit allen Feldern aus dem Editor (Priorität, Dauer, Status, Erinnerung …)
+    func add(_ t: TaskItem) {
+        let title = t.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, let uid = Auth.auth().currentUser?.uid else { return }
+        let id = Self.newID(), now = Self.nowMs()
+        Self.tasksRef(uid).document(id).setData([
+            "id": id, "title": title, "notes": t.notes, "projectId": t.projectId ?? NSNull(),
+            "date": t.date ?? NSNull(), "time": (t.date == nil ? nil : t.time) ?? NSNull(),
+            "duration": t.duration, "priority": t.priority, "status": t.status, "repeat": t.repeatRule,
+            "remind": t.remind ?? NSNull(), "doneAt": t.isDone ? now : NSNull(), "ai": false,
+            "createdAt": now, "updatedAt": now,
+        ]) { [weak self] err in
+            if let err { Task { @MainActor in self?.error = err.localizedDescription } }
+        }
+    }
+
     /// Neue Aufgabe für heute, unten in die Heute-Liste (wie addToday() in model.js)
     func addToday(title: String, projectId: String?, duration: Int) {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -216,14 +235,45 @@ final class TaskStore {
         }
     }
 
-    /// Titel, Datum, Uhrzeit, Wiederholung, Notizen ändern. Nur diese Felder – alles andere bleibt, wie es ist.
+    /// Alle Felder aus dem Bearbeiten-Fenster speichern (wie die Felder im Sheet der PWA).
+    /// Wechselt der Status auf/aus „Erledigt“, wird doneAt gesetzt bzw. gelöscht – wie toggleDone().
     func update(_ t: TaskItem) {
         guard let uid = Auth.auth().currentUser?.uid else { return }
-        Self.tasksRef(uid).document(t.id).updateData([
+        let old = task(t.id)
+        let now = Self.nowMs()
+        var data: [String: Any] = [
             "title": t.title, "notes": t.notes, "projectId": t.projectId ?? NSNull(),
             "date": t.date ?? NSNull(), "time": (t.date == nil ? nil : t.time) ?? NSNull(),
-            "repeat": t.repeatRule, "updatedAt": Self.nowMs(),
-        ])
+            "repeat": t.repeatRule, "priority": t.priority, "status": t.status,
+            "duration": t.duration, "remind": t.remind ?? NSNull(), "updatedAt": now,
+        ]
+        let becameDone = t.isDone && old?.isDone == false
+        if becameDone { data["doneAt"] = now }
+        if !t.isDone && old?.isDone == true { data["doneAt"] = NSNull() }
+        if becameDone && running?.taskId == t.id { stopTimer() }
+        Self.tasksRef(uid).document(t.id).updateData(data)
+        if becameDone && !t.repeatRule.isEmpty {
+            Task { await Self.createNextOccurrence(uid: uid, taskID: t.id) }
+        }
+    }
+
+    /// In „Heute“ umsortieren: id vor `before` schieben (nil = ans Ende) – wie reorderToday() in model.js
+    func reorderToday(_ id: String, before: String?) {
+        guard let uid = Auth.auth().currentUser?.uid, let moved = task(id) else { return }
+        var list = todayList.filter { $0.id != id }
+        let j = before.flatMap { b in list.firstIndex { $0.id == b } } ?? list.count
+        list.insert(moved, at: j)
+        let now = Self.nowMs()
+        for (k, x) in list.enumerated() where x.order != Double(k) {
+            Self.tasksRef(uid).document(x.id).updateData(["order": k, "updatedAt": now])
+        }
+    }
+
+    /// Aus „Ohne Datum“ nach heute holen (wie pull-today)
+    func pullToday(_ t: TaskItem) {
+        guard let uid = Auth.auth().currentUser?.uid else { return }
+        let nextOrder = (todayList.compactMap(\.order).max() ?? Double(todayList.count - 1)) + 1
+        Self.tasksRef(uid).document(t.id).updateData(["date": DateText.today(), "order": nextOrder, "updatedAt": Self.nowMs()])
     }
 
     /// Abhaken / wieder öffnen. Bei Wiederholung entsteht – wie in der PWA – der nächste Termin als neuer Task.
@@ -240,6 +290,12 @@ final class TaskStore {
         if !t.repeatRule.isEmpty {
             Task { await Self.createNextOccurrence(uid: uid, taskID: t.id) }
         }
+    }
+
+    /// Zeiteintrag löschen (Rückblick → Einträge dieser Woche)
+    func deleteEntry(_ e: TimeEntry) {
+        guard let uid = Auth.auth().currentUser?.uid else { return }
+        Firestore.firestore().collection("users").document(uid).collection("entries").document(e.id).delete()
     }
 
     func delete(_ t: TaskItem) {

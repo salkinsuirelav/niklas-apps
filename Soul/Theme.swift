@@ -13,17 +13,31 @@ enum Theme {
     static let field = Color(nsColor: .quaternaryLabelColor).opacity(0.5)
     #endif
     static let accent = Color(hex: "#0090ff")
-    static let radius: CGFloat = 22
+    static let radius: CGFloat = 18
+}
+
+/// Schriftgrößen wie in der PWA (app.css). Feste Größen statt .title3 & Co.,
+/// weil die System-Stile auf dem iPhone deutlich größer sind als die Web-App.
+extension Font {
+    static let pageTitle = Font.system(size: 28, weight: .bold)        // .head h1 (Handy)
+    static let sectionTitle = Font.system(size: 18, weight: .bold)     // „Projekt-Aufgaben“
+    static let cardHeading = Font.system(size: 15, weight: .semibold)  // Überschrift in einer Karte
+    static let taskTitle = Font.system(size: 15, weight: .medium)      // .tcard .t
+    static let body15 = Font.system(size: 15)                          // body { font: 15px }
+    static let small = Font.system(size: 13)                           // Untertitel, Zeiten
+    static let meta = Font.system(size: 12)                            // Chips, Labels
+    static let statValue = Font.system(size: 17, weight: .semibold)    // .daystats b
+    static let bigNumber = Font.system(size: 26, weight: .semibold)    // .stat .big (Handy)
 }
 
 /// Weiße, abgerundete Karte (wie .panel / .stat in der PWA)
 struct CardBackground: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .padding(18)
+            .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-            .shadow(color: .black.opacity(0.04), radius: 8, y: 2)
+            .shadow(color: .black.opacity(0.04), radius: 6, y: 1)
     }
 }
 extension View {
@@ -41,7 +55,7 @@ struct ProgressBar: View {
                 Capsule().fill(color).frame(width: g.size.width * min(1, max(0, value)))
             }
         }
-        .frame(height: 8)
+        .frame(height: 6)
     }
 }
 
@@ -52,9 +66,9 @@ struct PageHeader<Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
     var body: some View {
         HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.largeTitle.bold())
-                Text(subtitle).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.pageTitle)
+                Text(subtitle).font(.small).foregroundStyle(.secondary)
             }
             Spacer()
             trailing
@@ -71,19 +85,32 @@ struct ProjectChip: View {
     let project: Project
     var body: some View {
         Label(project.name, systemImage: project.symbol)
-            .font(.caption)
+            .font(.meta)
             .foregroundStyle(.secondary)
             .labelStyle(ChipLabelStyle(color: project.color))
-            .padding(.horizontal, 10).padding(.vertical, 4)
+            .padding(.horizontal, 8).padding(.vertical, 3)
             .background(Theme.field, in: Capsule())
     }
 }
 struct ChipLabelStyle: LabelStyle {
     let color: Color
     func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 4) {
             configuration.icon.foregroundStyle(color)
             configuration.title
         }
+    }
+}
+
+/// Kleines graues Label in Großbuchstaben (wie .stat .lbl / .panel h4 in der PWA)
+struct CardLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text.uppercased())
+            .font(.system(size: 11, weight: .medium))
+            .kerning(0.9)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
     }
 }
