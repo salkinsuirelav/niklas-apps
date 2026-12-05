@@ -155,6 +155,7 @@ struct TaskEditor: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .background(Theme.card)
+        .focusEffectDisabled()          // Mac: kein blauer Fokus-Rahmen um den ersten Knopf (◯) beim Öffnen
         .onDisappear(perform: autosave)
         #if os(iOS)
         .presentationDragIndicator(.visible)
@@ -411,6 +412,7 @@ struct ClockField: NSViewRepresentable {
         p.isBezeled = false
         p.isBordered = false
         p.drawsBackground = false
+        p.focusRingType = .none
         p.font = .systemFont(ofSize: 14)
         p.locale = Locale(identifier: "de_DE")
         p.dateValue = date

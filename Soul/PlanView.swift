@@ -99,6 +99,7 @@ struct PlanView: View {
                 .buttonStyle(.plain)
                 .font(.small).padding(.horizontal, 12).padding(.vertical, 7)
                 .background(Theme.card, in: Capsule())
+                .hoverTint(Capsule())
             circleButton("chevron.right") { start = DateText.addDays(start, 7) }
         }
     }
@@ -106,6 +107,7 @@ struct PlanView: View {
     func circleButton(_ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).frame(width: 32, height: 32).background(Theme.card, in: Circle())
+                .hoverTint(Circle())
         }
         .buttonStyle(.plain)
     }
@@ -308,6 +310,7 @@ struct PlanCard: View {
                 RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.fieldBox)
             }
         }
+        .hoverTint(RoundedRectangle(cornerRadius: 12, style: .continuous), preview ? 0.02 : 0.04)
         .opacity(preview ? 0.8 : (task.isDone ? 0.6 : 1))
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpen)

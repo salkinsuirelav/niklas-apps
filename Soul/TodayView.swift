@@ -348,13 +348,20 @@ struct CountBadge: View {
 struct CheckButton: View {
     let done: Bool
     let action: () -> Void
+    @State private var hover = false
     var body: some View {
         Button(action: action) {
-            Image(systemName: done ? "checkmark.circle.fill" : "circle")
+            // Drüberfahren: Kreis wird blau (wie .check:hover in der PWA)
+            Image(systemName: done ? "checkmark.circle.fill" : (hover ? "circle.inset.filled" : "circle"))
                 .font(.system(size: 22, weight: .light))
-                .foregroundStyle(done ? Theme.accent : .secondary)
+                .foregroundStyle(done || hover ? Theme.accent : .secondary)
+                .symbolRenderingMode(.hierarchical)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()      // kein blauer Rahmen, wenn das Blatt aufgeht
+        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
+        .help(done ? "Wieder öffnen" : "Erledigt")
     }
 }
 
@@ -362,17 +369,21 @@ struct CheckButton: View {
 struct PlayButton: View {
     let store: TaskStore
     let task: TaskItem
+    @State private var hover = false
     var body: some View {
         let isLive = store.running?.taskId == task.id
         Button { isLive ? store.stopTimer() : store.startTimer(task) } label: {
-            Image(systemName: isLive ? "stop.fill" : "play")
+            // Drüberfahren: ▶ wird blau (wie .play:hover in der PWA)
+            Image(systemName: isLive ? "stop.fill" : (hover ? "play.fill" : "play"))
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(isLive ? .white : .secondary)
+                .foregroundStyle(isLive ? .white : (hover ? Theme.accent : .secondary))
                 .frame(width: 30, height: 30)
-                .background(isLive ? Theme.accent : .clear, in: Circle())
+                .background(isLive ? Theme.accent : (hover ? Theme.accent.opacity(0.12) : .clear), in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
+        .help(isLive ? "Timer stoppen" : "Timer starten")
     }
 }
 
@@ -555,6 +566,7 @@ struct TaskCard: View {
         .padding(.vertical, 12).padding(.leading, 12).padding(.trailing, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        .hoverTint(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous), 0.025)
         .shadow(color: .black.opacity(0.04), radius: 6, y: 1)
         .overlay {
             if isLive {

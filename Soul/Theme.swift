@@ -174,6 +174,7 @@ struct MiniSeg: View {
                                 Capsule().fill(Theme.card).shadow(color: .black.opacity(0.08), radius: 1.5, y: 1)
                             }
                         }
+                        .hoverTint(Capsule(), selection == v ? 0 : 0.06)
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -277,6 +278,7 @@ struct PillSegment: View {
                                 Capsule().fill(Theme.card).shadow(color: .black.opacity(0.08), radius: 2, y: 1)
                             }
                         }
+                        .hoverTint(Capsule(), on ? 0 : 0.06)
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -304,8 +306,41 @@ struct HeadButton: View {
                 .frame(height: 32)
                 .foregroundStyle(primary ? Color.white : Color.primary)
                 .background(primary ? Theme.accent : Theme.field, in: Capsule())
+                .hoverTint(Capsule(), color: primary ? .white : .primary, primary ? 0.12 : 0.07)
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }
+}
+
+// MARK: - Hover-Effekte (wie :hover in der PWA, nur mit Maus/Trackpad sichtbar)
+
+/// Fläche beim Drüberfahren leicht einfärben (.btn:hover, .row:hover …)
+struct HoverTint<S: Shape>: ViewModifier {
+    let shape: S
+    var color: Color = .primary
+    var amount: Double = 0.06
+    @State private var hover = false
+    func body(content: Content) -> some View {
+        content
+            .overlay { shape.fill(color.opacity(hover ? amount : 0)).allowsHitTesting(false) }
+            .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
+    }
+}
+
+/// Karte beim Drüberfahren anheben (Schatten wie .pcard:hover)
+struct HoverLift: ViewModifier {
+    @State private var hover = false
+    func body(content: Content) -> some View {
+        content
+            .shadow(color: .black.opacity(hover ? 0.12 : 0), radius: hover ? 16 : 0, y: hover ? 8 : 0)
+            .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
+    }
+}
+
+extension View {
+    func hoverTint<S: Shape>(_ shape: S, color: Color = .primary, _ amount: Double = 0.06) -> some View {
+        modifier(HoverTint(shape: shape, color: color, amount: amount))
+    }
+    func hoverLift() -> some View { modifier(HoverLift()) }
 }

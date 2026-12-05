@@ -282,6 +282,7 @@ struct MacRootView: View {
         }
         .background(GlassBackground())
         .background(WindowLock())
+        .focusEffectDisabled()             // keine blauen Fokus-Rahmen um Knöpfe (Mac-Standard, passt nicht zum PWA-Look)
         .focusLayer(store)                 // Fokus-Modus über das ganze Fenster + Timer unten rechts
         .ignoresSafeArea()                 // bis ganz oben – die Titelleiste ist ausgeblendet (SoulApp)
         .frame(minWidth: 900, minHeight: 560)

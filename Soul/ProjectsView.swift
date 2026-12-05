@@ -210,6 +210,7 @@ struct ProjectCard: View {
         .frame(maxWidth: .infinity, minHeight: Self.macHeight, alignment: .topLeading)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        .hoverLift()
         .opacity(project.archived ? 0.8 : 1)
         #else
         VStack(alignment: .leading, spacing: 10) {
