@@ -184,7 +184,7 @@ struct DayColumn: View {
                 }
 
             ForEach(hideRepeat ? [] : store.planRepeats(day)) { t in
-                PlanCard(store: store, task: t, preview: true) { onOpen(t) }
+                PlanCard(store: store, task: t, preview: true, occ: day) { onOpen(t) }
             }
             ForEach(visible(store.planOpen(day, sort))) { t in
                 PlanCard(store: store, task: t) { onOpen(t) }
@@ -196,6 +196,7 @@ struct DayColumn: View {
                     .dropDestination(for: String.self) { ids, _ in
                         dropBefore = nil
                         guard let id = ids.first, id != t.id else { return false }
+                        if dropOccurrence(id) { return true }
                         onManual()
                         store.move(id, to: day, before: t.id, manual: true)
                         return true
@@ -228,9 +229,18 @@ struct DayColumn: View {
         .dropDestination(for: String.self) { ids, _ in
             dropBefore = nil
             guard let id = ids.first else { return false }
+            if dropOccurrence(id) { return true }
             store.move(id, to: day, manual: sort == .manual)
             return true
         } isTargeted: { targeted = $0 }
+    }
+
+    /// Termin einer Wiederholung hierher gezogen? → nur diesen Termin verschieben (wie „Nur diesen Termin“ in der PWA)
+    func dropOccurrence(_ raw: String) -> Bool {
+        let parts = raw.split(separator: "|").map(String.init)
+        guard parts.count == 3, parts[0] == "occ" else { return false }
+        store.moveOccurrence(parts[1], occ: parts[2], to: day)
+        return true
     }
 
     func visible(_ list: [TaskItem]) -> [TaskItem] { hideRepeat ? list.filter { $0.repeatRule.isEmpty } : list }
@@ -254,6 +264,7 @@ struct PlanCard: View {
     let task: TaskItem
     var showDate = false
     var preview = false          // Vorschau einer Wiederholung (noch keine echte Aufgabe)
+    var occ: String? = nil       // Tag dieses Termins (nur bei Vorschau) – zum einzeln Verschieben
     let onOpen: () -> Void
 
     var body: some View {
@@ -305,7 +316,8 @@ struct PlanCard: View {
         .opacity(task.isDone ? 0.6 : 1)
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpen)
-        .modifier(DraggableIf(enabled: !preview && !task.isDone, id: task.id))
+        // Ziehen geht an jedem Tag. Ein Termin einer Serie wird dabei einzeln verschoben ("occ|id|tag").
+        .modifier(DraggableIf(enabled: !task.isDone, id: preview ? "occ|\(task.id)|\(occ ?? "")" : task.id))
         .contextMenu {
             if preview {
                 Button(action: onOpen) { Label("Bearbeiten", systemImage: "pencil") }

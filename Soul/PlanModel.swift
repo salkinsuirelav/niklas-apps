@@ -118,6 +118,24 @@ extension TaskStore {
     }
 
     /// Aufgabe auf einen anderen Tag legen. Mit `before` (nur bei "Eigene"): an diese Stelle einsortieren.
+    /// Einen einzelnen Termin einer Serie verschieben (wie moveOneOccurrence() in der PWA):
+    /// Kopie ohne Wiederholung am neuen Tag anlegen, in der Serie diesen Termin auslassen.
+    func moveOccurrence(_ id: String, occ: String, to day: String) {
+        guard let uid = currentUID, let t = task(id), !occ.isEmpty, occ != day else { return }
+        var copy = t
+        copy.repeatRule = ""
+        copy.date = day
+        copy.status = "todo"
+        add(copy)
+        let now = Self.nowMs()
+        if occ == t.date, let next = RepeatRule.next(after: t.date, rule: t.repeatRule) {
+            Self.tasksRef(uid).document(id).updateData(["date": next, "skip": t.skip.filter { $0 > next }, "updatedAt": now])
+        } else {
+            let start = t.date ?? ""
+            Self.tasksRef(uid).document(id).updateData(["skip": (t.skip + [occ]).filter { $0 > start }, "updatedAt": now])
+        }
+    }
+
     func move(_ id: String, to day: String?, before: String? = nil, manual: Bool) {
         guard let uid = currentUID, let t = task(id) else { return }
         let now = Self.nowMs()
