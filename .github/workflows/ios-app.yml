@@ -55,7 +55,12 @@ jobs:
         working-directory: check
         run: |
           set -o pipefail
-          xcodebuild -scheme TasksApp -destination '${{ matrix.destination }}' \
+          xcodebuild -list -json > schemes.json || true
+          cat schemes.json
+          # Scheme-Name hängt von der Xcode-Version ab: TasksApp oder TasksCheck-Package
+          SCHEME=$(python3 -c "import json;d=json.load(open('schemes.json'));s=(d.get('workspace') or d.get('project') or {}).get('schemes',[]);print(next((x for x in ['TasksApp','TasksCheck-Package','TasksCheck'] if x in s), s[0] if s else 'TasksApp'))")
+          echo "Scheme: $SCHEME"
+          xcodebuild -scheme "$SCHEME" -destination '${{ matrix.destination }}' \
             -skipMacroValidation -skipPackagePluginValidation \
             CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | grep -E "error:|warning: .*TasksApp|BUILD" || true
           grep -q "BUILD SUCCEEDED" build.log
