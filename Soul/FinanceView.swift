@@ -3,15 +3,25 @@
 import SwiftUI
 
 struct FinanceView: View {
+    var store: TaskStore? = nil
     @State private var fin = FinanceStore()
     @State private var tab = "subs"
+    #if os(macOS)
+    @AppStorage("finView") private var finView = "calendar"
+    @State private var newSub = false
+    #endif
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 #if os(macOS)
+                // Wie viewFinance(): Titel + Bereich (Abos | Kredite | Portfolio), rechts Ansicht + „Abo“
                 PageHeader(title: "Finanzen", subtitle: "") {
-                    PillSegment(options: [("subs", "Abos"), ("portfolio", "Portfolio"), ("loans", "Kredite")], selection: $tab)
+                    PillSegment(options: [("subs", "Abos"), ("loans", "Kredite"), ("portfolio", "Portfolio")], selection: $tab)
+                    if tab == "subs" {
+                        PillSegment(options: [("calendar", "Kalender"), ("list", "Liste"), ("spending", "Ausgaben")], selection: $finView)
+                        HeadButton(title: "Abo", symbol: "plus", primary: true) { newSub = true }
+                    }
                 }
                 #else
                 Picker("", selection: $tab) {
@@ -26,7 +36,12 @@ struct FinanceView: View {
                 switch tab {
                 case "portfolio": PortfolioSection(fin: fin)
                 case "loans": LoansSection(fin: fin)
-                default: SubsSection(fin: fin)
+                default:
+                    #if os(macOS)
+                    SubsDesk(fin: fin, store: store, view: finView)
+                    #else
+                    SubsSection(fin: fin)
+                    #endif
                 }
             }
             #if os(macOS)
@@ -34,12 +49,15 @@ struct FinanceView: View {
             #else
             .padding(.vertical, 16)
             #endif
-            .page(mac: 1000)
+            .page(mac: tab == "subs" ? .infinity : 1000)
         }
         .background(Theme.background)
         .navigationTitle("Finanzen")
         .onAppear { fin.start() }
         .refreshable { await fin.refreshRates() }
+        #if os(macOS)
+        .sheet(isPresented: $newSub) { SubEditor(fin: fin, sub: nil) }
+        #endif
     }
 }
 
@@ -130,7 +148,12 @@ func finStat(_ label: String, _ value: String) -> some View {
 struct SubEditor: View {
     let fin: FinanceStore
     let sub: Sub?
+    var presetDate: String? = nil      // neues Abo aus dem Abo-Kalender: Tag schon gesetzt
     @State private var name = ""
+    @State private var domain = ""
+    @State private var account = ""
+    @State private var hasSince = false
+    @State private var since = Date()
     @State private var amount = ""
     @State private var currency = "EUR"
     @State private var cycle = "month"
@@ -157,8 +180,15 @@ struct SubEditor: View {
                     }
                     Picker("Rhythmus", selection: $cycle) { ForEach(Cycle.all, id: \.id) { Text($0.label).tag($0.id) } }
                     DatePicker("Eine Abbuchung am", selection: $anchor, displayedComponents: .date)
-                    TextField("Kategorie (z. B. KI, Trading)", text: $category)
+                    Toggle("Läuft schon länger", isOn: $hasSince)
+                    if hasSince { DatePicker("Läuft seit", selection: $since, displayedComponents: .date) }
                     Toggle("Testphase (erste Abbuchung am Datum oben)", isOn: $trial)
+                }
+                Section {
+                    TextField("Kategorie (z. B. KI, Trading)", text: $category)
+                    TextField("Konto / Karte (z. B. C24)", text: $account)
+                    TextField("Website fürs Logo (z. B. claude.ai)", text: $domain)
+                        .autocorrectionDisabled()
                 }
                 if sub != nil {
                     Section {
@@ -187,7 +217,10 @@ struct SubEditor: View {
     var value: Double? { Double(amount.replacingOccurrences(of: ",", with: ".")).map { ($0 * 100).rounded() / 100 } }
 
     func load() {
+        if sub == nil, let p = presetDate, let d = DateText.date(from: p) { anchor = d }
         guard let s = sub, name.isEmpty else { return }
+        domain = s.domain; account = s.account
+        hasSince = s.since != nil; since = s.since.flatMap(DateText.date(from:)) ?? Date()
         name = s.name; amount = String(s.amount).replacingOccurrences(of: ".", with: ","); currency = s.currency
         cycle = s.cycle; anchor = DateText.date(from: s.anchor) ?? Date(); category = s.category; trial = s.trial
         ended = s.end != nil; end = s.end.flatMap(DateText.date(from:)) ?? Date()
@@ -197,7 +230,10 @@ struct SubEditor: View {
         guard let v = value else { return }
         var f: [String: Any] = ["name": name.trimmingCharacters(in: .whitespaces), "amount": v, "currency": currency, "cycle": cycle,
                                 "anchor": DateText.string(from: anchor), "category": category.trimmingCharacters(in: .whitespaces),
-                                "trial": trial, "end": ended ? DateText.string(from: end) : NSNull()]
+                                "trial": trial, "end": ended ? DateText.string(from: end) : NSNull(),
+                                "account": account.trimmingCharacters(in: .whitespaces),
+                                "since": hasSince ? DateText.string(from: since) : NSNull(),
+                                "domain": Self.cleanDomain(domain).isEmpty ? NSNull() : Self.cleanDomain(domain)]
         // Preisänderung merken (wie in der PWA), damit alte Abbuchungen ihren alten Betrag behalten
         if let s = sub, s.amount != v, !s.trial {
             let old = s.prices.map { ["from": $0.from, "amount": $0.amount, "prev": $0.prev ?? NSNull()] as [String: Any] }
@@ -205,6 +241,14 @@ struct SubEditor: View {
         }
         fin.save("subs", id: sub?.id, f)
         dismiss()
+    }
+
+    /// "https://www.claude.ai/x" → "claude.ai" (wie cleanDomain() in finance.js)
+    static func cleanDomain(_ d: String) -> String {
+        var x = d.trimmingCharacters(in: .whitespaces).lowercased()
+        for p in ["https://", "http://", "www."] where x.hasPrefix(p) { x.removeFirst(p.count) }
+        x = String(x.split(whereSeparator: { "/?#".contains($0) }).first ?? "")
+        return x.filter { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" }
     }
 }
 

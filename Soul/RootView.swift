@@ -57,7 +57,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .review: ReviewView(store: store)
         case .projects: ProjectsView(store: store)
         case .mail: MailView()
-        case .finance: FinanceView()
+        case .finance: FinanceView(store: store)
         }
     }
 
