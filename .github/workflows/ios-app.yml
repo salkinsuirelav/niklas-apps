@@ -6,6 +6,7 @@ name: iOS/Mac-App kompilieren
 
 on:
   push:
+    branches: [main]
     paths: ["ios/**", ".github/workflows/ios-app.yml"]
   pull_request:
     paths: ["ios/**", ".github/workflows/ios-app.yml"]
