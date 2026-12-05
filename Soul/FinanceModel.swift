@@ -37,10 +37,14 @@ nonisolated struct Sub: Identifiable, Sendable {
     var end: String?            // gekündigt zum
     var category: String
     var account: String
+    var domain: String          // Website fürs Logo (z. B. claude.ai)
+    var color: String?
     var prices: [(from: String, amount: Double, prev: Double?)]
 
     init(id: String, data d: [String: Any]) {
         self.id = id
+        domain = d["domain"] as? String ?? ""
+        color = d["color"] as? String
         name = d["name"] as? String ?? "Abo"
         amount = num(d["amount"]) ?? 0
         currency = d["currency"] as? String ?? "EUR"
@@ -96,6 +100,16 @@ nonisolated struct Sub: Identifiable, Sendable {
         if trial && anchor > t { return "Testphase" }
         return "Aktiv"
     }
+    /// "ended" | "ending" | "trial" | "active" (wie status().id)
+    func statusID(_ t: String = DateText.today()) -> String {
+        if let end, end <= t { return "ended" }
+        if end != nil { return "ending" }
+        if trial && anchor > t { return "trial" }
+        return "active"
+    }
+    /// Nächste Abbuchung ab heute
+    func nextCharge(from t: String = DateText.today()) -> String? { chargeDays(from: t, to: DateText.addDays(t, 800)).first }
+    func perMonth(at d: String) -> Double { amount(at: d) * Cycle.of(cycle).perMonth }
     var isEnded: Bool { end.map { $0 <= DateText.today() } ?? false }
     var perMonth: Double { amount(at: DateText.today()) * Cycle.of(cycle).perMonth }
 }
@@ -109,6 +123,10 @@ nonisolated struct Charge: Identifiable, Sendable {
     let amount: Double
     let currency: String
     let isLoan: Bool
+    var trialEnd = false        // erste Abbuchung nach der Testphase
+    var cycleMonths = 1         // Abo: Rhythmus in Monaten (12 = jährlich)
+    var loanNote = ""           // Kredit: "Kreditrate 3/48", "letzte Kreditrate 🎉", "Sondertilgung"
+    var isLastRate = false
 }
 
 // MARK: - Portfolio
@@ -209,8 +227,19 @@ nonisolated struct Loan: Identifiable, Sendable {
     }
 
     func charges(from: String, to: String) -> [Charge] {
-        (schedule ?? []).filter { $0.date >= from && $0.date < to }
-            .map { Charge(source: id, name: name, date: $0.date, amount: $0.amount, currency: currency, isLoan: true) }
+        let list = schedule ?? []
+        let total = list.filter { !$0.extra }.count
+        var n = 0
+        var out: [Charge] = []
+        for r in list {
+            if !r.extra { n += 1 }
+            guard r.date >= from && r.date < to else { continue }
+            let last = !r.extra && n == total
+            out.append(Charge(source: id, name: name, date: r.date, amount: r.amount, currency: currency, isLoan: true,
+                              loanNote: r.extra ? "Sondertilgung" : last ? "letzte Kreditrate 🎉" : "Kreditrate \(n)/\(total)",
+                              isLastRate: last))
+        }
+        return out
     }
 }
 
@@ -291,11 +320,20 @@ final class FinanceStore {
     func charges(from: String, to: String) -> [Charge] {
         let s = subs.flatMap { sub in
             sub.chargeDays(from: from, to: to).map {
-                Charge(source: sub.id, name: sub.name, date: $0, amount: sub.amount(at: $0), currency: sub.currency, isLoan: false)
+                Charge(source: sub.id, name: sub.name, date: $0, amount: sub.amount(at: $0), currency: sub.currency, isLoan: false,
+                       trialEnd: sub.trial && $0 == sub.anchor, cycleMonths: Cycle.of(sub.cycle).months)
             }
         }
         return (s + loans.flatMap { $0.charges(from: from, to: to) }).sorted { ($0.date, $0.name) < ($1.date, $1.name) }
     }
+
+    /// Summe in Basiswährung; Währungen ohne Kurs werden nicht geraten, sondern gemeldet
+    func sum(_ cs: [Charge]) -> (total: Double, missing: Set<String>) {
+        var t = 0.0, m = Set<String>()
+        for c in cs { if let v = toBase(c.amount, c.currency) { t += v } else { m.insert(c.currency) } }
+        return (t, m)
+    }
+    func sub(_ id: String) -> Sub? { subs.first { $0.id == id } }
 
     func price(_ h: Holding) -> Double? {
         switch h.kind {
