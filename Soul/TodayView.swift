@@ -26,10 +26,10 @@ struct TodayView: View {
         MaybeStack {
             ScrollView {
                 // Abstände – überall gleich:
-                //   Layout.section (20) zwischen Blöcken (Kopf, Stunden-Karte, jeder Abschnitt)
-                //   Layout.head    (10) von der Überschrift zum ersten Element
-                //   Layout.item     (8) zwischen Karten
-                VStack(alignment: .leading, spacing: Layout.section) {
+                //   Gap.section (20) zwischen Blöcken (Kopf, Stunden-Karte, jeder Abschnitt)
+                //   Gap.head    (10) von der Überschrift zum ersten Element
+                //   Gap.item     (8) zwischen Karten
+                VStack(alignment: .leading, spacing: Gap.section) {
                     PageHeader(title: "Heute", subtitle: "\(longDate) · \(store.doneToday.count) erledigt") {
                         Button { showSettings = true } label: {
                             Image(systemName: "gearshape").font(.system(size: 17)).foregroundStyle(.secondary)
@@ -200,7 +200,7 @@ struct TodayView: View {
 
     /// "Ohne Datum": aufklappbar, mit "+ Heute" (wie details.pull)
     func pullSection(_ items: [TaskItem]) -> some View {
-        VStack(alignment: .leading, spacing: Layout.head) {
+        VStack(alignment: .leading, spacing: Gap.head) {
             Button { withAnimation { showPull.toggle() } } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
@@ -250,13 +250,13 @@ struct TodayView: View {
         .padding(.vertical, -6)          // größere Tippfläche, ohne die Zeile höher zu machen
     }
 
-    /// Abschnitt: Überschrift + Inhalt, mit festen Abständen (siehe Layout)
+    /// Abschnitt: Überschrift + Inhalt, mit festen Abständen (siehe Gap)
     func section<Extra: View, Content: View>(_ title: String, count: Int,
                                              @ViewBuilder extra: () -> Extra = { EmptyView() },
                                              @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: Layout.head) {
+        VStack(alignment: .leading, spacing: Gap.head) {
             sectionHead(title, count: count, extra: extra)
-            VStack(alignment: .leading, spacing: Layout.item) { content() }
+            VStack(alignment: .leading, spacing: Gap.item) { content() }
         }
     }
 
