@@ -152,9 +152,9 @@ struct ProjectsView: View {
     func statBox(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             PanelLabel(label)
-            Text(value).font(.system(size: 34, weight: .semibold))
+            Text(value).font(.system(size: 22, weight: .semibold))
         }
-        .padding(18)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
     }
@@ -177,7 +177,7 @@ struct ProjectCard: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: project.symbol).font(.system(size: 15)).foregroundStyle(project.color).frame(width: 20)
-                Text(project.name).font(.system(size: 16, weight: .semibold)).lineLimit(1)
+                Text(project.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                 Spacer(minLength: 0)
                 if project.archived {
                     Text("✓ Abgeschlossen").font(.system(size: 12)).padding(.horizontal, 8).padding(.vertical, 2)
@@ -189,7 +189,7 @@ struct ProjectCard: View {
                 .padding(.top, 6).padding(.bottom, 12)
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(Fmt.hours(weeks.last! * 3_600_000)).font(.system(size: 28, weight: .semibold))
+                    Text(Fmt.hours(weeks.last! * 3_600_000)).font(.system(size: 20, weight: .semibold))
                     PanelLabel("diese Woche")
                 }
                 Spacer()
@@ -206,7 +206,7 @@ struct ProjectCard: View {
             .lineLimit(1)
             .padding(.top, 12)
         }
-        .padding(18)
+        .padding(16)
         .frame(maxWidth: .infinity, minHeight: Self.macHeight, alignment: .topLeading)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
@@ -240,7 +240,7 @@ struct ProjectCard: View {
         #endif
     }
 
-    static let macHeight: CGFloat = 190
+    static let macHeight: CGFloat = 168
 }
 
 /// Mini-Verlauf: Stunden der letzten Wochen als Linie

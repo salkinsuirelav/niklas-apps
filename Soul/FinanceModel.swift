@@ -168,9 +168,15 @@ nonisolated struct Loan: Identifiable, Sendable {
     var anchor: String
     var extra: [(date: String, amount: Double)]
     var currency: String
+    var lender: String
+    var domain: String
+    var account: String
 
     init(id: String, data d: [String: Any]) {
         self.id = id
+        lender = d["lender"] as? String ?? ""
+        domain = d["domain"] as? String ?? ""
+        account = d["account"] as? String ?? ""
         name = d["name"] as? String ?? "Kredit"
         principal = num(d["principal"]) ?? 0
         rate = num(d["rate"]) ?? 0
