@@ -88,7 +88,7 @@ struct ReviewView: View {
                     .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
                 }
             }
-            .page(mac: 1100)
+            .page()
             .padding(.bottom, 40)
         }
         .background(Theme.background)
@@ -209,7 +209,7 @@ struct ReviewView: View {
                         .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
                     }
                 }
-                .page(mac: 1000)
+                .page()
                 .padding(.bottom, 40)
             }
             .background(Theme.background)
