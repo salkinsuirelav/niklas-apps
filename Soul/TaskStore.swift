@@ -17,6 +17,8 @@ final class TaskStore {
     var error: String? = nil
     var isLoading = false
     var plannedCount = 0
+    /// Aufgabe im Fokus-Modus (ganzer Bildschirm, liegt über der ganzen App – wie ui.focusTask in der PWA)
+    var focusTaskId: String? = nil
     var blocks: [TimeBlock] = []
 
     // Rohdaten aus Firestore. Nur über setTasks/setProjects/setEntries ändern,

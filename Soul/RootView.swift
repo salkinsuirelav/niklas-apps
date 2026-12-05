@@ -87,6 +87,9 @@ struct RootView: View {
         // am iPhone eine größere Textgröße eingestellt ist – sonst wird alles riesig.
         .font(.body15)
         .dynamicTypeSize(...DynamicTypeSize.large)
+        #if os(iOS)
+        .focusLayer(store)
+        #endif
     }
 
     var tabs: some View {

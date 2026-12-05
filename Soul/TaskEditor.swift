@@ -38,7 +38,6 @@ struct TaskEditor: View {
     @State private var repeatKind: String      // "", daily, weekdays, weekly, monthly, days
     @State private var repeatDays: [Int]
     @State private var finished = false        // schon gespeichert/gelöscht → beim Schließen nichts mehr tun
-    @State private var focusing = false
     @State private var openPicker: OpenPicker? = nil   // ob der Kalender gerade aufgeklappt ist
     @State private var focusTime = false               // Uhrzeit gerade hinzugefügt → Feld gleich zum Tippen fokussieren
     enum OpenPicker { case date }
@@ -160,10 +159,7 @@ struct TaskEditor: View {
         #if os(iOS)
         .presentationDragIndicator(.visible)
         #endif
-        #if os(iOS)
-        .fullScreenCover(isPresented: $focusing) { focusCover }
-        #else
-        .sheet(isPresented: $focusing) { focusCover.frame(minWidth: 480, minHeight: 420) }
+        #if os(macOS)
         .frame(minWidth: 460, minHeight: 620)
         #endif
     }
@@ -355,7 +351,7 @@ struct TaskEditor: View {
                     .background(isLive ? Theme.field : Theme.accent, in: Capsule())
             }
             .buttonStyle(.plain)
-            Button { focusing = true } label: {
+            Button { store.focusTaskId = draft.id; dismiss() } label: {   // Blatt zu, Fokus über die ganze App
                 Text("Fokus").font(.small.weight(.medium))
                     .padding(.horizontal, 12).frame(height: 32)
                     .background(Theme.field, in: Capsule())
@@ -364,15 +360,6 @@ struct TaskEditor: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .background(Theme.fieldBox, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-    }
-
-    var focusCover: some View {
-        NavigationStack {
-            if let store {
-                FocusView(store: store, taskId: draft.id)
-                    .toolbar { Button("Schließen", systemImage: "xmark") { focusing = false } }
-            }
-        }
     }
 
     // MARK: Speichern
@@ -530,50 +517,5 @@ struct FlowRow: Layout {
             x += s.width + spacing
             rowH = max(rowH, s.height)
         }
-    }
-}
-
-// MARK: - Fokus: große Uhr, eine Aufgabe (wie focusHTML() in der PWA)
-
-struct FocusView: View {
-    let store: TaskStore
-    let taskId: String
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        let task = store.task(taskId)
-        let live = store.running?.taskId == taskId ? store.running : nil
-        VStack(spacing: 14) {
-            Spacer()
-            if let p = store.project(task?.projectId) { ProjectChip(project: p) }
-            Text(task?.title ?? "").font(.system(size: 24, weight: .medium)).multilineTextAlignment(.center)
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                let now = Clock.nowMs()
-                VStack(spacing: 10) {
-                    Text(Fmt.clock(live.map { now - $0.start } ?? 0))
-                        .font(.system(size: 72, weight: .semibold).monospacedDigit())
-                        .minimumScaleFactor(0.5).lineLimit(1)
-                    Text("\(live == nil ? "PAUSIERT" : "LÄUFT") · \(Fmt.dur(store.tracked(task: taskId))) gesamt")
-                        .font(.meta).kerning(1.2).foregroundStyle(.secondary)
-                }
-            }
-            HStack(spacing: 12) {
-                Button(live == nil ? "Fortsetzen" : "Pausieren", systemImage: live == nil ? "play.fill" : "pause.fill") {
-                    if live != nil { store.stopTimer() } else if let task { store.startTimer(task) }
-                }
-                .buttonStyle(.borderedProminent).tint(Theme.accent)
-                Button("Abschließen", systemImage: "checkmark") {
-                    if let task, !task.isDone { store.toggleDone(task) }
-                    dismiss()
-                }
-                .buttonStyle(.bordered)
-            }
-            .controlSize(.large)
-            .padding(.top, 10)
-            Spacer()
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity)
-        .background(Theme.background)
     }
 }

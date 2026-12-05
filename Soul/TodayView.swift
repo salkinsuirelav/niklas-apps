@@ -19,7 +19,6 @@ struct TodayView: View {
     @State private var otherTitle = ""
     @State private var editing: TaskItem?
     @State private var creating: TaskItem?
-    @State private var focusing: TaskItem?
     @State private var showSettings = false
     @State private var showPull = false
 
@@ -44,11 +43,6 @@ struct TodayView: View {
                     .frame(minWidth: 460, minHeight: 520)
                     #endif
                 }
-                #if os(iOS)
-                .fullScreenCover(item: $focusing) { t in focusCover(t) }
-                #else
-                .sheet(item: $focusing) { t in focusCover(t).frame(minWidth: 480, minHeight: 420) }
-                #endif
         }
     }
 
@@ -151,20 +145,13 @@ struct TodayView: View {
     // MARK: Teile
 
     func card(_ t: TaskItem) -> some View {
-        TaskCard(store: store, task: t, onOpen: { editing = t }, onFocus: { focusing = t })
+        TaskCard(store: store, task: t, onOpen: { editing = t }, onFocus: { store.focusTaskId = t.id })
             .draggable(t.id)
             .dropDestination(for: String.self) { ids, _ in
                 guard let id = ids.first, id != t.id else { return false }
                 store.reorderToday(id, before: t.id)
                 return true
             }
-    }
-
-    func focusCover(_ t: TaskItem) -> some View {
-        NavigationStack {
-            FocusView(store: store, taskId: t.id)
-                .toolbar { Button("Schließen", systemImage: "xmark") { focusing = nil } }
-        }
     }
 
     /// "2,2h heute   16h / 20h diese Woche" + Balken (wie .daystats). Läuft der Timer, alle 30 s neu.

@@ -263,8 +263,10 @@ struct MacRootView: View {
         HStack(spacing: 0) {
             MacSidebar(store: store, router: router, collapsed: collapsed)
                 .frame(width: collapsed ? 64 : 224)
+                .focusEffectDisabled()
             VStack(spacing: 0) {
                 MacTabStrip(store: store, router: router, collapsed: $collapsed)
+                    .focusEffectDisabled()
                 page
                     .id(router.activeID + "|" + router.route)   // jeder Tab/jede Seite fängt frisch an
                     .environment(\.inMore, true)                // kein eigener NavigationStack pro Seite
@@ -280,6 +282,7 @@ struct MacRootView: View {
         }
         .background(GlassBackground())
         .background(WindowLock())
+        .focusLayer(store)                 // Fokus-Modus über das ganze Fenster + Timer unten rechts
         .ignoresSafeArea()                 // bis ganz oben – die Titelleiste ist ausgeblendet (SoulApp)
         .frame(minWidth: 900, minHeight: 560)
         .animation(.snappy(duration: 0.2), value: collapsed)
@@ -532,6 +535,8 @@ struct StripButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focusable(false)            // kein blauer Fokus-Rahmen (der erste Knopf im Fenster bekam ihn sonst immer)
+        .focusEffectDisabled()
         .foregroundStyle(.primary)
         .opacity(disabled ? 0.35 : 1)
         .disabled(disabled)
