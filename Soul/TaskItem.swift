@@ -11,7 +11,7 @@ nonisolated struct TaskItem: Identifiable, Sendable, Equatable {
     var notes: String = ""
     var date: String?          // "YYYY-MM-DD" oder nil
     var time: String?          // "HH:MM" oder nil
-    var status: String = "todo" // "todo" | "done" | "waiting"
+    var status: String = "todo" // "todo" | "doing" | "done" (altes "waiting" = offen)
     var remind: Int?           // Minuten vorher. nil = Standard, -1 = keine
     var repeatRule: String = "" // "", "daily", "weekly", "monthly", "weekdays", "days:0,2"
     var priority: String = ""

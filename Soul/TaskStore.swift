@@ -48,7 +48,7 @@ final class TaskStore {
     private(set) var upcoming: [TaskItem] = []
     /// Eingang: ohne Datum
     private(set) var inbox: [TaskItem] = []
-    /// Offene Tasks mit Datum heute/überfällig, OHNE feste Uhrzeit, nicht "wartet". Eigene Reihenfolge zuerst.
+    /// Offene Tasks mit Datum heute/überfällig, OHNE feste Uhrzeit. Eigene Reihenfolge zuerst.
     private(set) var todayList: [TaskItem] = []
     /// Projekt-Aufgaben = Tasks mit (existierendem) Projekt, Sonstiges = Rest
     private(set) var todayProjectTasks: [TaskItem] = []
@@ -112,7 +112,7 @@ final class TaskStore {
         assign(\.repeating, openList.filter { !$0.repeatRule.isEmpty })
 
         let list = tasks
-            .filter { !$0.isDone && $0.status != "waiting" && $0.time == nil && ($0.date ?? "9999") <= t0 }
+            .filter { !$0.isDone && $0.time == nil && ($0.date ?? "9999") <= t0 }
             .sorted { a, b in
                 let oa = a.order ?? 1e15, ob = b.order ?? 1e15
                 return oa != ob ? oa < ob : Prio.byPrio(a, b)

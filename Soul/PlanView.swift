@@ -281,14 +281,12 @@ struct PlanCard: View {
                     }
                     .buttonStyle(.plain)
                 }
-                if task.priority == "frog" { Text("🐸").font(.meta) }
                 if let p {
                     HStack(spacing: 3) {
                         Image(systemName: p.symbol).foregroundStyle(p.color)
                         Text(p.name).lineLimit(1)
                     }
                 }
-                if task.priority != "frog" { PrioChip(priority: task.priority) }
                 if let time = task.time { Text(time).monospacedDigit() }
                 if showDate, let when = task.whenText { Text(when).foregroundStyle(.red) }
                 Spacer(minLength: 0)

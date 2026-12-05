@@ -389,23 +389,7 @@ struct PlayButton: View {
     }
 }
 
-/// Priorität als farbiger Chip (wie .chip.p-frog/high/medium/low)
-struct PrioChip: View {
-    let priority: String
-    var body: some View {
-        if let s = Self.style[priority] {
-            Text(s.0).font(.meta.weight(.medium)).foregroundStyle(s.1)
-                .padding(.horizontal, 7).padding(.vertical, 2)
-                .background(s.1.opacity(0.14), in: Capsule())
-        }
-    }
-    static let style: [String: (String, Color)] = [
-        "frog": ("🐸 Frosch", Color(light: "#2c7a3f", dark: "#7fd08f")), "high": ("Hoch", Color(light: "#c2362f", dark: "#f08a83")),
-        "medium": ("Mittel", Color(light: "#a8650a", dark: "#e6b15c")), "low": ("Niedrig", Color(light: "#2e6cb5", dark: "#8ab8ee")),
-    ]
-}
-
-/// Projekt · Priorität · (überfällig) · Wiederholung
+/// Projekt · (überfällig) · Wiederholung
 struct TaskChips: View {
     let store: TaskStore
     let task: TaskItem
@@ -413,7 +397,6 @@ struct TaskChips: View {
     var body: some View {
         HStack(spacing: 5) {
             if let p = store.project(task.projectId) { ProjectChip(project: p) }
-            PrioChip(priority: task.priority)
             if let when = task.whenText, showWhen || task.isOverdue {
                 Text(when).font(.meta.monospacedDigit()).foregroundStyle(task.isOverdue ? .red : .secondary)
                     .padding(.horizontal, 7).padding(.vertical, 2)
