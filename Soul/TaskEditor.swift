@@ -10,11 +10,12 @@ struct TaskEditor: View {
     @State private var hasTime: Bool
     @State private var day: Date
     @State private var clock: Date
+    var projects: [Project] = []
     let onSave: (TaskItem) -> Void
     var onDelete: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
-    init(task: TaskItem, onSave: @escaping (TaskItem) -> Void, onDelete: (() -> Void)? = nil) {
+    init(task: TaskItem, projects: [Project] = [], onSave: @escaping (TaskItem) -> Void, onDelete: (() -> Void)? = nil) {
         _draft = State(initialValue: task)
         _hasDate = State(initialValue: task.date != nil)
         _hasTime = State(initialValue: task.time != nil)
@@ -22,6 +23,7 @@ struct TaskEditor: View {
         // Ohne Uhrzeit: nächste volle Stunde vorschlagen
         let nextHour = DateText.calendar.nextDate(after: Date(), matching: DateComponents(minute: 0), matchingPolicy: .nextTime) ?? Date()
         _clock = State(initialValue: task.time.flatMap(DateText.time(from:)) ?? nextHour)
+        self.projects = projects
         self.onSave = onSave
         self.onDelete = onDelete
     }
@@ -35,6 +37,16 @@ struct TaskEditor: View {
                     TextField("Was ist zu tun?", text: $draft.title)
                     TextField("Notizen", text: $draft.notes, axis: .vertical)
                         .lineLimit(1...6)
+                }
+                if !projects.isEmpty {
+                    Section {
+                        Picker("Projekt", selection: $draft.projectId) {
+                            Text("Ohne Projekt (Sonstiges)").tag(String?.none)
+                            ForEach(projects) { p in
+                                Label(p.name, systemImage: p.symbol).tag(String?.some(p.id))
+                            }
+                        }
+                    }
                 }
                 Section {
                     Toggle("Datum", isOn: $hasDate.animation())

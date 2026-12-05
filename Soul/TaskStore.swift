@@ -18,8 +18,11 @@ final class TaskStore {
     var error: String? = nil
     var isLoading = false
     var plannedCount = 0
+    var projects: [Project] = []
+    var entries: [TimeEntry] = []
 
     private var listener: ListenerRegistration?   // die Live-Verbindung (zum Beenden beim Abmelden)
+    private var otherListeners: [ListenerRegistration] = []
 
     init() {
         if FirebaseApp.app() == nil { FirebaseApp.configure() }
@@ -37,6 +40,51 @@ final class TaskStore {
     /// Eingang: ohne Datum
     var inbox: [TaskItem] { open.filter { $0.date == nil } }
 
+    // MARK: Heute (wie todayList() in model.js)
+
+    /// Offene Tasks mit Datum heute/überfällig, OHNE feste Uhrzeit, nicht "wartet". Eigene Reihenfolge zuerst.
+    var todayList: [TaskItem] {
+        let t0 = DateText.today()
+        return tasks
+            .filter { !$0.isDone && $0.status != "waiting" && $0.time == nil && ($0.date ?? "9999") <= t0 }
+            .sorted { ($0.order ?? 1e15, $0.createdAt) < ($1.order ?? 1e15, $1.createdAt) }
+    }
+    var activeProjects: [Project] { projects.filter { !$0.archived }.sorted { $0.createdAt < $1.createdAt } }
+    func project(_ id: String?) -> Project? { id.flatMap { pid in projects.first { $0.id == pid } } }
+
+    /// Projekt-Aufgaben = Tasks mit (existierendem) Projekt, Sonstiges = Rest
+    var todayProjectTasks: [TaskItem] { todayList.filter { project($0.projectId) != nil } }
+    var todayOtherTasks: [TaskItem] { todayList.filter { project($0.projectId) == nil } }
+    /// Termine heute (mit Uhrzeit)
+    var appointmentsToday: [TaskItem] {
+        tasks.filter { $0.time != nil && $0.date == DateText.today() }.sorted { ($0.time ?? "") < ($1.time ?? "") }
+    }
+    var doneToday: [TaskItem] {
+        let a = Clock.ms(of: DateText.today())
+        return tasks.filter { $0.isDone && ($0.doneAt ?? 0) >= a }.sorted { ($0.doneAt ?? 0) > ($1.doneAt ?? 0) }
+    }
+
+    // MARK: Zeiterfassung
+
+    var running: TimeEntry? { entries.filter(\.isRunning).max { $0.start < $1.start } }
+    func task(_ id: String?) -> TaskItem? { id.flatMap { tid in tasks.first { $0.id == tid } } }
+    func tracked(task id: String, now: Double = Clock.nowMs()) -> Double {
+        entries.filter { $0.taskId == id }.reduce(0) { $0 + $1.ms(now: now) }
+    }
+    /// Erfasste Zeit zwischen zwei Tagen (bis exklusiv), optional nur für ein Projekt
+    func tracked(from: String, to: String, project pid: String?? = nil, now: Double = Clock.nowMs()) -> Double {
+        let a = Clock.ms(of: from), b = Clock.ms(of: to)
+        return entries.filter { e in
+            guard let pid else { return true }
+            return entryProject(e) == pid
+        }.reduce(0) { $0 + $1.ms(from: a, to: b, now: now) }
+    }
+    /// Projekt eines Eintrags: das aktuelle Projekt seines Tasks, sonst das gespeicherte
+    func entryProject(_ e: TimeEntry) -> String? { task(e.taskId)?.projectId ?? e.projectId }
+
+    /// Wochenstart (Montag) für ein Datum
+    static func weekStart(_ day: String) -> String { DateText.addDays(day, -DateText.weekday(day)) }
+
     // MARK: Login
 
     func login(email: String, password: String) async {
@@ -52,8 +100,12 @@ final class TaskStore {
     func logout() {
         listener?.remove()
         listener = nil
+        otherListeners.forEach { $0.remove() }
+        otherListeners = []
         try? Auth.auth().signOut()
         tasks = []
+        projects = []
+        entries = []
         userEmail = nil
     }
 
@@ -62,6 +114,17 @@ final class TaskStore {
     /// Firestore meldet sich bei JEDER Änderung von selbst (wie onSnapshot in store.js).
     func startListening() {
         guard listener == nil, let uid = Auth.auth().currentUser?.uid else { return }
+        let base = Firestore.firestore().collection("users").document(uid)
+        otherListeners = [
+            base.collection("projects").addSnapshotListener { [weak self] snap, _ in
+                let items = snap?.documents.map { Project(id: $0.documentID, data: $0.data()) }
+                Task { @MainActor in if let items { self?.projects = items } }
+            },
+            base.collection("entries").addSnapshotListener { [weak self] snap, _ in
+                let items = snap?.documents.map { TimeEntry(id: $0.documentID, data: $0.data()) }
+                Task { @MainActor in if let items { self?.entries = items } }
+            },
+        ]
         isLoading = true
         listener = Self.tasksRef(uid).addSnapshotListener { [weak self] snap, err in
             // Dieser Block läuft bei jeder Änderung. Erst Daten übersetzen, dann auf dem Haupt-Thread übernehmen.
@@ -88,13 +151,13 @@ final class TaskStore {
     // MARK: Schreiben (gleiches Format wie die PWA)
 
     /// Neuer Task. Felder exakt wie addTask() in model.js.
-    func add(title: String, date: String?, time: String?, repeatRule: String = "") {
+    func add(title: String, date: String?, time: String?, repeatRule: String = "", projectId: String? = nil) {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, let uid = Auth.auth().currentUser?.uid else { return }
         let id = Self.newID()
         let now = Self.nowMs()
         let doc: [String: Any] = [
-            "id": id, "title": title, "notes": "", "projectId": NSNull(),
+            "id": id, "title": title, "notes": "", "projectId": projectId ?? NSNull(),
             "date": date ?? NSNull(), "time": (date == nil ? nil : time) ?? NSNull(),
             "duration": 60, "priority": "", "status": "todo", "repeat": repeatRule, "ai": false,
             "createdAt": now, "updatedAt": now,
@@ -104,11 +167,52 @@ final class TaskStore {
         }
     }
 
+    /// Neue Aufgabe für heute, unten in die Heute-Liste (wie addToday() in model.js)
+    func addToday(title: String, projectId: String?, duration: Int) {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, let uid = Auth.auth().currentUser?.uid else { return }
+        let id = Self.newID(), now = Self.nowMs()
+        let nextOrder = (todayList.compactMap(\.order).max() ?? Double(todayList.count - 1)) + 1
+        Self.tasksRef(uid).document(id).setData([
+            "id": id, "title": title, "notes": "", "projectId": projectId ?? NSNull(),
+            "date": DateText.today(), "time": NSNull(), "duration": duration, "priority": "",
+            "status": "todo", "repeat": "", "ai": false, "order": nextOrder,
+            "createdAt": now, "updatedAt": now,
+        ])
+    }
+
+    /// Timer starten: laufende Einträge beenden, neuen anlegen, Task auf "doing" (wie startTimer())
+    func startTimer(_ t: TaskItem) {
+        guard let uid = Auth.auth().currentUser?.uid else { return }
+        let db = Firestore.firestore().collection("users").document(uid)
+        let now = Self.nowMs()
+        let batch = Firestore.firestore().batch()
+        for e in entries where e.isRunning {
+            batch.updateData(["end": now, "updatedAt": now], forDocument: db.collection("entries").document(e.id))
+        }
+        let id = Self.newID()
+        batch.setData(["id": id, "taskId": t.id, "projectId": t.projectId ?? NSNull(), "start": now, "end": NSNull(),
+                       "createdAt": now, "updatedAt": now], forDocument: db.collection("entries").document(id))
+        if t.status == "todo" {
+            batch.updateData(["status": "doing", "updatedAt": now], forDocument: db.collection("tasks").document(t.id))
+        }
+        batch.commit()
+    }
+
+    func stopTimer() {
+        guard let uid = Auth.auth().currentUser?.uid else { return }
+        let now = Self.nowMs()
+        for e in entries where e.isRunning {
+            Firestore.firestore().collection("users").document(uid).collection("entries").document(e.id)
+                .updateData(["end": now, "updatedAt": now])
+        }
+    }
+
     /// Titel, Datum, Uhrzeit, Wiederholung, Notizen ändern. Nur diese Felder – alles andere bleibt, wie es ist.
     func update(_ t: TaskItem) {
         guard let uid = Auth.auth().currentUser?.uid else { return }
         Self.tasksRef(uid).document(t.id).updateData([
-            "title": t.title, "notes": t.notes,
+            "title": t.title, "notes": t.notes, "projectId": t.projectId ?? NSNull(),
             "date": t.date ?? NSNull(), "time": (t.date == nil ? nil : t.time) ?? NSNull(),
             "repeat": t.repeatRule, "updatedAt": Self.nowMs(),
         ])
@@ -123,6 +227,7 @@ final class TaskStore {
             ref.updateData(["status": "todo", "doneAt": NSNull(), "updatedAt": now])
             return
         }
+        if running?.taskId == t.id { stopTimer() }
         ref.updateData(["status": "done", "doneAt": now, "updatedAt": now])
         if !t.repeatRule.isEmpty {
             Task { await Self.createNextOccurrence(uid: uid, taskID: t.id) }

@@ -2,7 +2,7 @@
 //
 // Der eigentliche Inhalt steckt in eigenen Dateien:
 //   LoginView.swift     – Anmelden
-//   TaskListView.swift  – Listen Heute / Demnächst / Eingang
+//   RootView.swift      – Leiste Heute · Plan · Kalender · Rückblick · Mehr
 //   TaskEditor.swift    – Task anlegen + bearbeiten
 
 import SwiftUI
@@ -16,7 +16,7 @@ struct ContentView: View {
             if store.userEmail == nil {
                 LoginView(store: store)
             } else {
-                TaskListView(store: store)
+                RootView(store: store)
             }
         }
         // Zurück in die App → Erinnerungen frisch planen (die Liste selbst ist ja live)

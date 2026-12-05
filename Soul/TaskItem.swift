@@ -15,6 +15,10 @@ nonisolated struct TaskItem: Identifiable, Sendable, Equatable {
     var remind: Int?           // Minuten vorher. nil = Standard, -1 = keine
     var repeatRule: String = "" // "", "daily", "weekly", "monthly", "weekdays", "days:0,2"
     var priority: String = ""
+    var projectId: String?     // gehört zu welchem Projekt (nil = Sonstiges)
+    var order: Double?         // eigene Reihenfolge in "Heute"
+    var duration: Int = 60     // geschätzte Dauer in Minuten
+    var doneAt: Double?        // wann erledigt (Millisekunden)
     var createdAt: Double = 0  // Millisekunden seit 1970 (wie Date.now() in JavaScript)
 
     var isDone: Bool { status == "done" }
@@ -30,6 +34,10 @@ nonisolated struct TaskItem: Identifiable, Sendable, Equatable {
         remind = (d["remind"] as? NSNumber)?.intValue
         repeatRule = d["repeat"] as? String ?? ""
         priority = d["priority"] as? String ?? ""
+        projectId = d["projectId"] as? String
+        order = (d["order"] as? NSNumber)?.doubleValue
+        duration = (d["duration"] as? NSNumber)?.intValue ?? 60
+        doneAt = (d["doneAt"] as? NSNumber)?.doubleValue
         createdAt = (d["createdAt"] as? NSNumber)?.doubleValue ?? 0
     }
 
