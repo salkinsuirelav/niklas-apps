@@ -273,13 +273,14 @@ final class ICloudMail {
     func refresh() async {
         guard isSetUp else { return }
         do {
-            items = try await with { c in
+            let list: [MailItem] = try await with { (c: IMAPConnection) async throws -> [MailItem] in
                 let sel = try await c.command("SELECT INBOX")
                 let exists = Self.exists(sel)
                 guard exists > 0 else { return [] }
                 let r = try await c.command("FETCH \(max(1, exists - 39)):\(exists) (UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT MESSAGE-ID)])")
                 return Self.parseList(r)
-            }.sorted { $0.date > $1.date }
+            }
+            items = list.sorted { $0.date > $1.date }
             error = nil
         } catch {
             self.error = error.localizedDescription
@@ -288,7 +289,7 @@ final class ICloudMail {
 
     func body(_ m: MailItem) async -> String {
         do {
-            return try await with { c in
+            return try await with { (c: IMAPConnection) async throws -> String in
                 _ = try await c.command("SELECT INBOX")
                 let r = try await c.command("UID FETCH \(m.uid) (BODY.PEEK[]<0.2000000>)")
                 guard let lit = Self.literals(r).first else { return m.snippet }
@@ -303,7 +304,7 @@ final class ICloudMail {
     func markRead(_ m: MailItem) async {
         guard m.unread else { return }
         if let i = items.firstIndex(of: m) { items[i].unread = false }
-        _ = try? await with { c in
+        _ = try? await with { (c: IMAPConnection) async throws -> String in
             _ = try await c.command("SELECT INBOX")
             return try await c.command("UID STORE \(m.uid) +FLAGS.SILENT (\\Seen)")
         }
@@ -316,7 +317,7 @@ final class ICloudMail {
     private func move(_ m: MailItem, to names: [String], create: String?) async {
         items.removeAll { $0.id == m.id }
         do {
-            try await with { c in
+            try await with { (c: IMAPConnection) async throws -> Void in
                 let list = try await c.command("LIST \"\" \"*\"")
                 let lower = list.lowercased()
                 var dest = names.first { lower.contains("\"\($0.lowercased())\"") || lower.contains(" \($0.lowercased())\r\n") }
