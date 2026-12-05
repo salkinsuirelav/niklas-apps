@@ -18,6 +18,8 @@ nonisolated struct MailItem: Identifiable, Sendable, Hashable {
     var date: Date
     var unread: Bool
     var messageId: String       // Header "Message-ID" (für Antworten)
+    var source = "gmail"        // "gmail" oder "icloud"
+    var uid = 0                 // iCloud: Nummer der Mail im Postfach
 }
 
 nonisolated enum MailError: LocalizedError {
