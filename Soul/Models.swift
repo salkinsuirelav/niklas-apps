@@ -13,9 +13,16 @@ nonisolated struct Project: Identifiable, Sendable, Equatable {
     var icon: String?
     var archived: Bool
     var createdAt: Double
+    var goal: String = ""
+    var notes: String = ""
+
+    static let colors = ["#e5484d", "#f76b15", "#e2a336", "#30a46c", "#12a594", "#0090ff", "#6e56cf", "#d6409f", "#8d8d86"]
+    static let icons = ["folder", "briefcase", "coins", "code", "book", "dumbbell", "heart", "home", "plane", "star"]
 
     init(id: String, data d: [String: Any]) {
         self.id = id
+        goal = d["goal"] as? String ?? ""
+        notes = d["notes"] as? String ?? ""
         name = d["name"] as? String ?? "Projekt"
         colorHex = d["color"] as? String ?? "#8d8d86"
         icon = d["icon"] as? String
@@ -26,7 +33,8 @@ nonisolated struct Project: Identifiable, Sendable, Equatable {
     var color: Color { Color(hex: colorHex) }
 
     /// PWA-Icon-Namen → passende Apple-Symbole (SF Symbols)
-    var symbol: String {
+    var symbol: String { Self.symbol(for: icon) }
+    static func symbol(for icon: String?) -> String {
         switch icon {
         case "briefcase": "briefcase"
         case "coins": "dollarsign.circle"

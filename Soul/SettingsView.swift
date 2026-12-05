@@ -1,0 +1,82 @@
+// SettingsView.swift – Einstellungen (wie viewSettings() in der PWA)
+//
+// Diese Werte liegen nur auf diesem Gerät (@AppStorage), wie in der PWA im Browser-Speicher.
+// Ausnahme: Erinnerungen (meta/pushprefs) – die teilen sich App und PWA über Firebase.
+
+import SwiftUI
+import FirebaseFirestore
+
+extension TaskStore {
+    /// Standard-Vorlauf für Erinnerungen speichern (gilt auch für die Push-Erinnerungen der PWA)
+    func savePushPrefs(enabled: Bool, lead: Int) {
+        guard let uid = currentUID else { return }
+        Firestore.firestore().collection("users").document(uid).collection("meta").document("pushprefs")
+            .setData(["enabled": enabled, "lead": lead], merge: true)
+        Task { await replanReminders() }
+    }
+}
+
+struct SettingsView: View {
+    let store: TaskStore
+    @AppStorage("weeklyGoal") private var weeklyGoal = 20
+    @AppStorage("workStart") private var workStart = 9
+    @AppStorage("workEnd") private var workEnd = 17
+    @AppStorage("dayStart") private var dayStart = 7
+    @AppStorage("dayEnd") private var dayEnd = 23
+    @AppStorage("sortMode") private var sortRaw = PlanSort.prio.rawValue
+    @State private var remindOn = true
+    @State private var lead = 10
+    @State private var loaded = false
+
+    var body: some View {
+        Form {
+            Section("Zeit") {
+                Stepper("Wochenziel: \(weeklyGoal) h", value: $weeklyGoal, in: 1...80)
+                Stepper("Arbeitsbeginn: \(hour(workStart))", value: $workStart, in: 0...(workEnd - 1))
+                Stepper("Arbeitsende: \(hour(workEnd))", value: $workEnd, in: (workStart + 1)...24)
+            }
+            Section {
+                Stepper("Tag beginnt: \(hour(dayStart))", value: $dayStart, in: 0...(dayEnd - 1))
+                Stepper("Tag endet: \(hour(dayEnd))", value: $dayEnd, in: (dayStart + 1)...30)
+            } header: { Text("Kalender") } footer: { Text("Über 24 = bis in die Nacht (z. B. 26 = 02:00).") }
+            Section("Plan") {
+                Picker("Sortierung", selection: $sortRaw) {
+                    ForEach(PlanSort.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+            }
+            Section {
+                Toggle("Erinnerungen", isOn: $remindOn)
+                if remindOn {
+                    Picker("Vorlauf", selection: $lead) {
+                        ForEach([0, 5, 10, 15, 30, 60], id: \.self) { Text($0 == 0 ? "Zur Startzeit" : "\($0) Min vorher").tag($0) }
+                    }
+                }
+                LabeledContent("Geplant auf diesem Gerät", value: "\(store.plannedCount)")
+            } header: { Text("Erinnerungen") } footer: { Text("Gilt für Termine mit Uhrzeit. Wird mit der Web-App geteilt.") }
+            .onChange(of: remindOn) { if loaded { store.savePushPrefs(enabled: remindOn, lead: lead) } }
+            .onChange(of: lead) { if loaded { store.savePushPrefs(enabled: remindOn, lead: lead) } }
+
+            Section("Konto") {
+                if let mail = store.userEmail { LabeledContent("Angemeldet als", value: mail) }
+                Button("Abmelden", role: .destructive) { store.logout() }
+            }
+            Section {
+                LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–")
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Einstellungen")
+        .task {
+            guard !loaded, let uid = store.currentUID else { return }
+            // nil = ausgeschaltet. Klappt das Laden nicht (offline), bleiben die Standardwerte.
+            do {
+                let l = try await TaskStore.fetchDefaultLead(uid: uid)
+                remindOn = l != nil
+                lead = l ?? 10
+            } catch {}
+            loaded = true
+        }
+    }
+
+    func hour(_ h: Int) -> String { String(format: "%02d:00", h % 24) }
+}
