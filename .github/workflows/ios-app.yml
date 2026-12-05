@@ -65,3 +65,6 @@ jobs:
             -skipMacroValidation -skipPackagePluginValidation \
             CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | grep -E "error:|warning: .*TasksApp|BUILD" || true
           grep -q "BUILD SUCCEEDED" build.log
+          # Sicherstellen, dass wirklich UNSERE Dateien kompiliert wurden (nicht nur Firebase)
+          grep -E "SwiftCompile|CompileSwift" build.log | grep -o "TasksApp/[A-Za-z]*\.swift" | sort -u | tee compiled.txt
+          grep -q "TaskStore.swift" compiled.txt
