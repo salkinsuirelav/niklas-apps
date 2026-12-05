@@ -20,22 +20,22 @@
     },
   ],
   "files": [
-    { "path": "Test-App-Info.plist" },
-    { "kind": "folder", "path": "Test App", "target-membership": [ "Test App" ] },
+    { "path": "Soul-Info.plist" },
+    { "kind": "folder", "path": "Soul", "target-membership": [ "Soul" ] },
     { "kind": "group", "name": "Frameworks" },
     {
       "kind": "group",
       "name": "Products",
       "children": [
-        { "path": "<PRODUCTS>/Test App.app", "id": "000000000000000000000120", "type": "wrapper.application", "index": false },
+        { "path": "<PRODUCTS>/Soul.app", "id": "000000000000000000000120", "type": "wrapper.application", "index": false },
       ],
     },
   ],
   "targets": [
     {
-      "name": "Test App",
+      "name": "Soul",
       "id": "000000000000000100000000",
-      "product": "Products/Test App.app",
+      "product": "Products/Soul.app",
       "product-type": "application",
       "build-phases": [
         "compile-sources",
@@ -61,7 +61,8 @@
         "ENABLE_PREVIEWS": "YES",
         "ENABLE_USER_SELECTED_FILES": "readonly",
         "GENERATE_INFOPLIST_FILE": "YES",
-        "INFOPLIST_FILE": "Test-App-Info.plist",
+        "INFOPLIST_KEY_CFBundleDisplayName": "Soul",
+        "INFOPLIST_FILE": "Soul-Info.plist",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]": "YES",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]": "YES",
         "INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]": "YES",
@@ -75,7 +76,7 @@
         "LD_RUNPATH_SEARCH_PATHS": "@executable_path/Frameworks",
         "LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]": "@executable_path/../Frameworks",
         "MARKETING_VERSION": "1.0",
-        "PRODUCT_BUNDLE_IDENTIFIER": "com.niklasvalerius.testapp",
+        "PRODUCT_BUNDLE_IDENTIFIER": "com.niklasvalerius.soul",
         "PRODUCT_NAME": "$(TARGET_NAME)",
         "REGISTER_APP_GROUPS": "YES",
         "SDKROOT": "auto",

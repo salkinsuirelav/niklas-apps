@@ -27,7 +27,7 @@ jobs:
       - name: Prüfpaket erzeugen
         run: |
           mkdir -p check/Sources/TasksApp
-          cp ios/"Test App"/*.swift check/Sources/TasksApp/
+          cp ios/Soul/*.swift check/Sources/TasksApp/
           cat > check/Package.swift <<'SWIFT'
           // swift-tools-version: 6.2
           import PackageDescription

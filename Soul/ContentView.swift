@@ -8,7 +8,7 @@
 import SwiftUI
 
 struct ContentView: View {
-    let store: TaskStore   // kommt aus MyApp.swift – es gibt nur EIN Gehirn für die ganze App
+    let store: TaskStore   // kommt aus SoulApp.swift – es gibt nur EIN Gehirn für die ganze App
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
