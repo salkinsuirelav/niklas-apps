@@ -1,0 +1,70 @@
+name: iOS/Mac-App kompilieren
+
+# Compile-Check für die native App (ios/). Claude hat kein Xcode – dieser Lauf ist der Test.
+# Das Xcode-27-Projekt (project.xcproj) kann der Runner nicht öffnen, deshalb bauen wir
+# dieselben Swift-Dateien in einem kurzfristig erzeugten Swift-Paket mit denselben Einstellungen.
+
+on:
+  push:
+    branches: [main]
+    paths: ["ios/**", ".github/workflows/ios-app.yml"]
+  pull_request:
+    paths: ["ios/**", ".github/workflows/ios-app.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        destination: ["generic/platform=iOS", "platform=macOS"]
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode-Version
+        run: xcodebuild -version && swift --version
+      - name: Prüfpaket erzeugen
+        run: |
+          mkdir -p check/Sources/TasksApp
+          cp ios/"Test App"/*.swift check/Sources/TasksApp/
+          cat > check/Package.swift <<'SWIFT'
+          // swift-tools-version: 6.2
+          import PackageDescription
+          let package = Package(
+            name: "TasksCheck",
+            platforms: [.iOS(.v18), .macOS(.v15)],
+            products: [.library(name: "TasksApp", targets: ["TasksApp"])],   // ohne Produkt kein Scheme
+            dependencies: [.package(url: "https://github.com/firebase/firebase-ios-sdk", "12.0.0"..<"14.0.0")],
+            targets: [.target(
+              name: "TasksApp",
+              dependencies: [
+                .product(name: "FirebaseAuth", package: "firebase-ios-sdk"),
+                .product(name: "FirebaseFirestore", package: "firebase-ios-sdk"),
+              ],
+              swiftSettings: [
+                // wie im Xcode-Projekt: Swift 5, Standard-Isolation MainActor, "Approachable Concurrency"
+                .swiftLanguageMode(.v5),
+                .defaultIsolation(MainActor.self),
+                .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+                .enableUpcomingFeature("InferIsolatedConformances"),
+              ]
+            )]
+          )
+          SWIFT
+      - name: Bauen (${{ matrix.destination }})
+        working-directory: check
+        run: |
+          set -o pipefail
+          xcodebuild -list -json > schemes.json || true
+          cat schemes.json
+          # Scheme-Name hängt von der Xcode-Version ab: TasksApp oder TasksCheck-Package
+          SCHEME=$(python3 -c "import json;d=json.load(open('schemes.json'));s=(d.get('workspace') or d.get('project') or {}).get('schemes',[]);print(next((x for x in ['TasksApp','TasksCheck-Package','TasksCheck'] if x in s), s[0] if s else 'TasksApp'))")
+          echo "Scheme: $SCHEME"
+          xcodebuild -scheme "$SCHEME" -destination '${{ matrix.destination }}' \
+            -skipMacroValidation -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | grep -E "error:|warning: .*TasksApp|BUILD" || true
+          grep -q "BUILD SUCCEEDED" build.log
+          # Sicherstellen, dass wirklich UNSERE Dateien kompiliert wurden (nicht nur Firebase)
+          grep -E "SwiftCompile|CompileSwift" build.log | grep -o "TasksApp/[A-Za-z]*\.swift" | sort -u | tee compiled.txt
+          grep -q "TaskStore.swift" compiled.txt

@@ -1,5 +1,4 @@
-// Reminders.swift – plant die Erinnerungen auf dem iPhone (Schritt 3b)
-// Neue Datei: Rechtsklick auf Ordner "Test App" → New File from Template… → Swift File → "Reminders"
+// Reminders.swift – plant die Erinnerungen auf dem Gerät (iPhone und Mac)
 //
 // Idee: Das iPhone selbst merkt sich Zeitpunkte und klingelt – auch wenn die App zu ist,
 // auch ohne Internet. Kein Server nötig.
@@ -56,7 +55,7 @@ nonisolated enum Reminders {
 
     /// Rechnet aus, wann für diesen Task erinnert wird – oder nil, wenn gar nicht.
     static func plan(for task: TaskItem, defaultLead: Int?) -> Planned? {
-        guard task.status != "done", let date = task.date, let time = task.time else { return nil }
+        guard !task.isDone, let date = task.date, let time = task.time else { return nil }
 
         // Vorlauf bestimmen: eigene Einstellung am Task, sonst Standard aus der Web-App
         let lead: Int
