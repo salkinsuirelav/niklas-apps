@@ -33,6 +33,7 @@ jobs:
           let package = Package(
             name: "TasksCheck",
             platforms: [.iOS(.v18), .macOS(.v15)],
+            products: [.library(name: "TasksApp", targets: ["TasksApp"])],   // ohne Produkt kein Scheme
             dependencies: [.package(url: "https://github.com/firebase/firebase-ios-sdk", "12.0.0"..<"14.0.0")],
             targets: [.target(
               name: "TasksApp",
