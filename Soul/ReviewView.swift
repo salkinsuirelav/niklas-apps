@@ -32,18 +32,18 @@ struct ReviewView: View {
                 HStack(alignment: .top, spacing: 14) {
                     panel {
                         PanelLabel("Fokus-Stunden")
-                        (Text(Fmt.hours(total)).font(.system(size: 34, weight: .semibold)).foregroundColor(.red)
-                         + Text(" / \(weeklyGoal)h Ziel").font(.system(size: 15)).foregroundColor(.secondary))
+                        (Text(Fmt.hours(total)).font(.system(size: 22, weight: .semibold)).foregroundColor(.red)
+                         + Text(" / \(weeklyGoal)h Ziel").font(.system(size: 13)).foregroundColor(.secondary))
                             .padding(.top, 6)
                         ProgressBar(value: total / 3_600_000 / Double(max(1, weeklyGoal)), color: .red).padding(.top, 14)
                     }
                     panel {
                         PanelLabel("Tagesdurchschnitt")
-                        Text(Fmt.hours(total / Double(daysPassed))).font(.system(size: 34, weight: .semibold)).padding(.top, 6)
+                        Text(Fmt.hours(total / Double(daysPassed))).font(.system(size: 22, weight: .semibold)).padding(.top, 6)
                     }
                     panel {
                         PanelLabel("Erledigte Aufgaben")
-                        Text("\(doneCount)").font(.system(size: 34, weight: .semibold)).padding(.top, 6)
+                        Text("\(doneCount)").font(.system(size: 22, weight: .semibold)).padding(.top, 6)
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -66,7 +66,7 @@ struct ReviewView: View {
                         .frame(width: w / 2.4)
                     }
                 }
-                .frame(height: 252)
+                .frame(height: 248)
 
                 panel {
                     PanelLabel("Letzte 8 Wochen").padding(.bottom, 16)
@@ -96,7 +96,7 @@ struct ReviewView: View {
 
     func panel<C: View>(@ViewBuilder _ c: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 0) { c() }
-            .padding(18)
+            .padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
     }
@@ -115,7 +115,7 @@ struct ReviewView: View {
                         Image(systemName: p?.symbol ?? "circle.fill").font(.system(size: 12)).foregroundStyle(p?.color ?? .secondary)
                         Text(p?.name ?? "Ohne Projekt").lineLimit(1)
                     }
-                    .font(.system(size: 14))
+                    .font(.system(size: 13))
                     .frame(width: 130, alignment: .leading)
                     GeometryReader { g in
                         ZStack(alignment: .leading) {

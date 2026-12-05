@@ -370,43 +370,183 @@ struct HoldingEditor: View {
 
 struct LoansSection: View {
     let fin: FinanceStore
+    @State private var editing: Loan?
+    @State private var creating = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Kredite").font(.cardHeading)
+                Text("\(fin.loans.count)").foregroundStyle(.secondary)
+                Spacer()
+                #if os(macOS)
+                HeadButton(title: "Kredit", symbol: "plus", primary: true) { creating = true }
+                #else
+                Button { creating = true } label: { Label("Neu", systemImage: "plus") }
+                #endif
+            }
             if fin.loans.isEmpty {
-                Text("Noch keine Kredite. Anlegen geht im Moment in der Web-App.").foregroundStyle(.secondary).card()
+                Text("Noch keine Kredite. Trag einen ein, dann siehst du Restschuld, Raten und das Enddatum.").foregroundStyle(.secondary).card()
             }
             ForEach(fin.loans) { l in
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text(l.name).font(.cardHeading)
-                        Spacer()
-                        Text("\(l.interest.formatted()) %").foregroundStyle(.secondary)
-                    }
-                    if let s = l.stats() {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(Money.format(s.balance, l.currency)).font(.bigNumber)
-                            Text("Restschuld von \(Money.format(l.principal, l.currency))").foregroundStyle(.secondary)
-                        }
-                        ProgressBar(value: s.pct, color: .green)
-                        HStack {
-                            if let n = s.next {
-                                Label("\(DateText.label(n.date)): \(Money.format(n.amount, l.currency))", systemImage: "calendar")
-                            }
-                            Spacer()
-                            Text("\(s.done) / \(s.count) Raten").foregroundStyle(.secondary)
-                        }
-                        .font(.small)
-                        if let end = s.end {
-                            Text("Fertig am \(Money.short(end)) \(end.prefix(4)) · noch \(Money.format(s.leftInterest, l.currency)) Zinsen")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    } else {
-                        Text("Die Rate deckt die Zinsen nicht oder Angaben fehlen.").foregroundStyle(.red)
-                    }
-                }
-                .card()
+                Button { editing = l } label: { loanCard(l) }.buttonStyle(.plain)
             }
         }
+        .sheet(item: $editing) { l in LoanEditor(fin: fin, loan: l) }
+        .sheet(isPresented: $creating) { LoanEditor(fin: fin, loan: nil) }
+    }
+
+    func loanCard(_ l: Loan) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(l.name).font(.cardHeading)
+                if !l.lender.isEmpty { Text(l.lender).foregroundStyle(.secondary) }
+                Spacer()
+                Text("\(l.interest.formatted()) %").foregroundStyle(.secondary)
+            }
+            if let s = l.stats() {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(Money.format(s.balance, l.currency)).font(.system(size: 20, weight: .semibold))
+                    Text("Restschuld von \(Money.format(l.principal, l.currency))").foregroundStyle(.secondary)
+                }
+                ProgressBar(value: s.pct, color: .green)
+                HStack {
+                    if let n = s.next {
+                        Label("\(DateText.label(n.date)): \(Money.format(n.amount, l.currency))", systemImage: "calendar")
+                    }
+                    Spacer()
+                    Text("\(s.done) / \(s.count) Raten").foregroundStyle(.secondary)
+                }
+                .font(.small)
+                if let end = s.end {
+                    Text("Fertig am \(Money.short(end)) \(end.prefix(4)) · noch \(Money.format(s.leftInterest, l.currency)) Zinsen")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                Text("Die Rate deckt die Zinsen nicht oder Angaben fehlen.").foregroundStyle(.red)
+            }
+        }
+        .card()
+        .contentShape(Rectangle())
+    }
+}
+
+/// Kredit anlegen/bearbeiten/löschen (wie das Kredit-Fenster in loans.js, Sammlung "loans")
+struct LoanEditor: View {
+    let fin: FinanceStore
+    let loan: Loan?
+    @State private var name = ""
+    @State private var lender = ""
+    @State private var principal = ""
+    @State private var currency = "EUR"
+    @State private var rate = ""
+    @State private var cycle = "month"
+    @State private var interest = ""
+    @State private var anchor = Date()
+    @State private var domain = ""
+    @State private var account = ""
+    @State private var extras: [(date: String, amount: Double)] = []
+    @State private var xDate = Date()
+    @State private var xAmount = ""
+    @State private var confirmDelete = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Name (z. B. Autokredit)", text: $name)
+                    TextField("Bank (optional)", text: $lender)
+                    HStack {
+                        TextField("Kreditbetrag", text: $principal)
+                        Picker("", selection: $currency) { ForEach(Money.currencies, id: \.self) { Text($0) } }
+                            .labelsHidden().fixedSize()
+                    }
+                    TextField("Rate", text: $rate)
+                    Picker("Rhythmus", selection: $cycle) {
+                        Text("Monatlich").tag("month")
+                        Text("Vierteljährlich").tag("quarter")
+                    }
+                    TextField("Sollzins % p. a. (0 = zinsfrei)", text: $interest)
+                    DatePicker("Erste Rate am", selection: $anchor, displayedComponents: .date)
+                }
+                if let preview { Section { Text(preview).font(.small).foregroundStyle(.secondary) } }
+                Section("Sondertilgungen") {
+                    ForEach(extras.indices, id: \.self) { i in
+                        HStack {
+                            Text(DateText.label(extras[i].date))
+                            Spacer()
+                            Text(Money.format(extras[i].amount, currency)).monospacedDigit()
+                            Button { extras.remove(at: i) } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
+                        }
+                    }
+                    HStack {
+                        DatePicker("", selection: $xDate, displayedComponents: .date).labelsHidden()
+                        TextField("Betrag", text: $xAmount)
+                        Button("Hinzufügen") {
+                            guard let a = Self.num(xAmount), a > 0 else { return }
+                            extras.append((date: DateText.string(from: xDate), amount: a))
+                            extras.sort { $0.date < $1.date }
+                            xAmount = ""
+                        }
+                    }
+                }
+                Section {
+                    TextField("Website fürs Logo (z. B. santander.de)", text: $domain).autocorrectionDisabled()
+                    TextField("Konto (optional)", text: $account)
+                }
+                if loan != nil {
+                    Section { Button("Löschen", role: .destructive) { confirmDelete = true } }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle(loan == nil ? "Neuer Kredit" : "Kredit bearbeiten")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Sichern") { save() }.disabled(!valid) }
+            }
+            .confirmationDialog("Kredit löschen?", isPresented: $confirmDelete) {
+                Button("Löschen", role: .destructive) { if let loan { fin.delete("loans", id: loan.id) }; dismiss() }
+            }
+            .onAppear(perform: load)
+        }
+        #if os(macOS)
+        .frame(minWidth: 460, minHeight: 560)
+        #endif
+    }
+
+    static func num(_ s: String) -> Double? { Double(s.replacingOccurrences(of: ",", with: ".")).map { ($0 * 100).rounded() / 100 } }
+    var valid: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty && (Self.num(principal) ?? 0) > 0 && (Self.num(rate) ?? 0) > 0 }
+
+    /// Vorschau: läuft bis … / Rate zu klein
+    var preview: String? {
+        guard valid else { return nil }
+        let l = Loan(id: "x", data: fields)
+        guard let st = l.stats() else { return "Die Rate deckt die Zinsen nicht – bitte Rate oder Zins prüfen." }
+        return "\(st.count) Raten, letzte am \(st.end.map { Money.short($0) + " " + String($0.prefix(4)) } ?? "–")"
+    }
+
+    var fields: [String: Any] {
+        ["name": name.trimmingCharacters(in: .whitespaces), "lender": lender.trimmingCharacters(in: .whitespaces),
+         "principal": Self.num(principal) ?? 0, "rate": Self.num(rate) ?? 0, "interest": Self.num(interest) ?? 0,
+         "cycle": cycle, "anchor": DateText.string(from: anchor), "currency": currency,
+         "extra": extras.map { ["date": $0.date, "amount": $0.amount] as [String: Any] },
+         "domain": SubEditor.cleanDomain(domain).isEmpty ? NSNull() : SubEditor.cleanDomain(domain),
+         "account": account.trimmingCharacters(in: .whitespaces)]
+    }
+
+    func load() {
+        guard let l = loan, name.isEmpty else { return }
+        name = l.name; lender = l.lender; currency = l.currency; cycle = l.cycle
+        principal = String(l.principal).replacingOccurrences(of: ".", with: ",")
+        rate = String(l.rate).replacingOccurrences(of: ".", with: ",")
+        interest = String(l.interest).replacingOccurrences(of: ".", with: ",")
+        anchor = DateText.date(from: l.anchor) ?? Date()
+        extras = l.extra; domain = l.domain; account = l.account
+    }
+
+    func save() {
+        fin.save("loans", id: loan?.id, fields)
+        dismiss()
     }
 }
