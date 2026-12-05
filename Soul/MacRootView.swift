@@ -16,6 +16,7 @@
 #if os(macOS)
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 // MARK: - Tabs + Verlauf (wie js/tabs.js)
 
@@ -89,6 +90,14 @@ final class MacRouter {
         if tabs.count == 1 { open("today"); return }
         tabs.remove(at: i)
         if activeID == id { activeID = tabs[min(i, tabs.count - 1)].id }
+        save()
+    }
+    /// Tab `id` an die Stelle von Tab `target` schieben (Ziehen in der Tab-Leiste)
+    func move(_ id: String, to target: String) {
+        guard id != target, let from = tabs.firstIndex(where: { $0.id == id }),
+              let to = tabs.firstIndex(where: { $0.id == target }) else { return }
+        let t = tabs.remove(at: from)
+        tabs.insert(t, at: to)
         save()
     }
     func back() {
@@ -270,9 +279,12 @@ struct MacSidebar: View {
 
     var brand: some View {
         HStack(spacing: 10) {
-            Image(nsImage: NSApplication.shared.applicationIconImage)
+            // Logo wie in der PWA (favicon.svg, .brand-logo 28×28, Ecken 8)
+            Image("BrandLogo")
                 .resizable()
+                .interpolation(.high)
                 .frame(width: 28, height: 28)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             if !collapsed {
                 Text("Soul").font(.system(size: 15, weight: .semibold)).kerning(-0.15)
             }
@@ -376,6 +388,7 @@ struct MacTabStrip: View {
     let store: TaskStore
     let router: MacRouter
     @Binding var collapsed: Bool
+    @State private var dragging: String?
 
     var body: some View {
         HStack(spacing: 6) {
@@ -392,7 +405,14 @@ struct MacTabStrip: View {
             HStack(spacing: 2) {
                 ForEach(router.tabs) { t in
                     TabChip(store: store, tab: t, active: t.id == router.activeID,
-                            onSelect: { router.select(t.id) }, onClose: { router.close(t.id) })
+                            onSelect: { dragging = nil; router.select(t.id) }, onClose: { router.close(t.id) })
+                        .opacity(dragging == t.id ? 0.4 : 1)
+                        // Halten und ziehen: Tabs umsortieren (wie im Browser)
+                        .onDrag {
+                            dragging = t.id
+                            return NSItemProvider(object: t.id as NSString)
+                        }
+                        .onDrop(of: [.text], delegate: TabDropDelegate(target: t.id, router: router, dragging: $dragging))
                 }
             }
             StripButton(symbol: "plus", help: "Neuer Tab (⌘T)", disabled: router.tabs.count >= MacRouter.maxTabs) { router.newTab() }
@@ -403,8 +423,27 @@ struct MacTabStrip: View {
         .padding(.trailing, 16)
         .padding(.top, 6)
         .frame(height: 46)
+        // Loslassen neben den Tabs beendet das Ziehen auch
+        .onDrop(of: [.text], isTargeted: nil) { _ in dragging = nil; return true }
         // Freie Fläche: Fenster verschieben wie an der Titelleiste
         .background(Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()))
+    }
+}
+
+/// Beim Ziehen über einen anderen Tab rutscht der gezogene Tab sofort an dessen Platz
+struct TabDropDelegate: DropDelegate {
+    let target: String
+    let router: MacRouter
+    @Binding var dragging: String?
+
+    func dropEntered(info: DropInfo) {
+        guard let d = dragging, d != target else { return }
+        withAnimation(.snappy(duration: 0.2)) { router.move(d, to: target) }
+    }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+    func performDrop(info: DropInfo) -> Bool {
+        dragging = nil
+        return true
     }
 }
 

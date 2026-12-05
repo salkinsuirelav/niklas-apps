@@ -68,9 +68,17 @@ struct ProjectsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 #if os(macOS)
-                PageHeader(title: "Projekte", subtitle: "\(all.filter { !$0.archived }.count) aktiv") {
-                    PillSegment(options: [("open", "Aktiv"), ("closed", "Abgeschlossen")],
+                // Wie viewProjects(): Kopf, 3 Kennzahlen, Reiter + „Neues Projekt“, dann gleich große Karten
+                PageHeader(title: "Projekte", subtitle: "Gib deiner Zeit eine Richtung.") { EmptyView() }
+                HStack(spacing: 14) {
+                    statBox("Projekt-Stunden insgesamt", Fmt.hours(all.reduce(0) { $0 + store.projectMs($1.id) }))
+                    statBox("In Arbeit", "\(all.filter { !$0.archived }.count)")
+                    statBox("Abgeschlossen", "\(all.filter(\.archived).count)")
+                }
+                HStack {
+                    PillSegment(options: [("open", "Aktiv  \(all.filter { !$0.archived }.count)"), ("closed", "Abgeschlossen  \(all.filter(\.archived).count)")],
                                 selection: Binding(get: { showClosed ? "closed" : "open" }, set: { showClosed = $0 == "closed" }))
+                    Spacer()
                     HeadButton(title: "Neues Projekt", symbol: "plus", primary: true) { creating = true }
                 }
                 #else
@@ -82,10 +90,17 @@ struct ProjectsView: View {
                 .labelsHidden()
                 #endif
 
+                #if os(iOS)
                 if shown.isEmpty {
                     Text(showClosed ? "Noch nichts abgeschlossen." : "Noch kein Projekt. Tipp oben auf +.")
                         .foregroundStyle(.secondary).card()
                 }
+                #else
+                if shown.isEmpty && showClosed {
+                    Text("Noch nichts abgeschlossen. Öffne ein Projekt und tipp auf „Abschließen“, wenn es fertig ist.")
+                        .foregroundStyle(.secondary).card()
+                }
+                #endif
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 14)], spacing: 14) {
                     ForEach(shown) { p in
                         #if os(macOS)
@@ -101,6 +116,20 @@ struct ProjectsView: View {
                         .buttonStyle(.plain)
                         #endif
                     }
+                    #if os(macOS)
+                    if !showClosed {
+                        Button { creating = true } label: {
+                            Label("Projekt anlegen", systemImage: "plus")
+                                .font(.system(size: 14))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, minHeight: ProjectCard.macHeight)
+                                .overlay(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
+                                    .strokeBorder(Color.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    #endif
                 }
             }
             #if os(macOS)
@@ -119,6 +148,16 @@ struct ProjectsView: View {
         #endif
         .sheet(isPresented: $creating) { ProjectEditor(store: store) }
     }
+
+    func statBox(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            PanelLabel(label)
+            Text(value).font(.system(size: 34, weight: .semibold))
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+    }
 }
 
 struct ProjectCard: View {
@@ -133,6 +172,46 @@ struct ProjectCard: View {
             let a = DateText.addDays(weekStart, (i - 7) * 7)
             return store.projectMs(project.id, from: a, to: DateText.addDays(a, 7)) / 3_600_000
         }
+        #if os(macOS)
+        // .pcard: Kopf · Ziel (Zeile immer reserviert, damit alle Karten gleich hoch sind) · Zahl + Verlauf · Fuß
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: project.symbol).font(.system(size: 15)).foregroundStyle(project.color).frame(width: 20)
+                Text(project.name).font(.system(size: 16, weight: .semibold)).lineLimit(1)
+                Spacer(minLength: 0)
+                if project.archived {
+                    Text("✓ Abgeschlossen").font(.system(size: 12)).padding(.horizontal, 8).padding(.vertical, 2)
+                        .background(Theme.field, in: Capsule())
+                }
+            }
+            Text(project.goal.isEmpty ? " " : "🎯 \(project.goal)")
+                .font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+                .padding(.top, 6).padding(.bottom, 12)
+            HStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Fmt.hours(weeks.last! * 3_600_000)).font(.system(size: 28, weight: .semibold))
+                    PanelLabel("diese Woche")
+                }
+                Spacer()
+                Sparkline(values: weeks, color: project.color).frame(width: 120, height: 32)
+            }
+            Divider().padding(.top, 14)
+            HStack {
+                Text("\(Fmt.hours(store.projectMs(project.id))) insgesamt")
+                Spacer()
+                Text("\(open) offen · \(ts.count - open) erledigt")
+            }
+            .font(.system(size: 12.5).monospacedDigit())
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .padding(.top, 12)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, minHeight: Self.macHeight, alignment: .topLeading)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        .opacity(project.archived ? 0.8 : 1)
+        #else
         VStack(alignment: .leading, spacing: 10) {
             Label(project.name, systemImage: project.symbol)
                 .font(.cardHeading)
@@ -158,7 +237,10 @@ struct ProjectCard: View {
                 .fill(project.color).frame(height: 4)
         }
         .opacity(project.archived ? 0.7 : 1)
+        #endif
     }
+
+    static let macHeight: CGFloat = 190
 }
 
 /// Mini-Verlauf: Stunden der letzten Wochen als Linie

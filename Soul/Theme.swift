@@ -156,6 +156,34 @@ struct ProgressBar: View {
     }
 }
 
+/// Kleiner Umschalter wie .seg.mini in der PWA: graue Kapsel 32 hoch, gewählter Teil als weiße Kapsel
+struct MiniSeg: View {
+    let options: [(Int, String)]
+    @Binding var selection: Int
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options.indices, id: \.self) { i in
+                let v = options[i].0
+                Button { selection = v } label: {
+                    Text(options[i].1)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .padding(.horizontal, 10)
+                        .frame(minWidth: 40, minHeight: 26)
+                        .background {
+                            if selection == v {
+                                Capsule().fill(Theme.card).shadow(color: .black.opacity(0.08), radius: 1.5, y: 1)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(Theme.field, in: Capsule())
+    }
+}
+
 /// Großer Seitenkopf: Titel + Untertitel (wie head() in views.js)
 struct PageHeader<Trailing: View>: View {
     let title: String
@@ -262,13 +290,15 @@ struct PillSegment: View {
 /// Knopf im Seitenkopf (.head .btn: 32 hoch, Pille; primary = blau)
 struct HeadButton: View {
     let title: String
-    let symbol: String
+    var symbol: String = ""
     var primary = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Label(title, systemImage: symbol)
+            Group {
+                if symbol.isEmpty { Text(title) } else { Label(title, systemImage: symbol) }
+            }
                 .font(.system(size: 14, weight: .medium))
                 .padding(.horizontal, 12)
                 .frame(height: 32)
