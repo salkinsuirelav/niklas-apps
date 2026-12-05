@@ -1,0 +1,134 @@
+// PlanModel.swift – die Rechenlogik hinter "Woche planen" (wie planOrder, dayLoad, reorderDay in model.js)
+
+import Foundation
+
+/// Sortierung im Plan: 🐸 Prio · Zeit · Eigene (gleiche Werte wie settings.sortMode in der PWA)
+enum PlanSort: String, CaseIterable, Identifiable {
+    case prio, time, manual
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .prio: "🐸 Prio"
+        case .time: "Zeit"
+        case .manual: "Eigene"
+        }
+    }
+}
+
+/// Wie voll ist ein Tag? Alles in Minuten.
+struct DayLoad {
+    let planned: Int   // geschätzte Dauer aller Aufgaben ohne Uhrzeit
+    let fixed: Int     // Termine innerhalb der Arbeitszeit
+    let cap: Int       // freie Arbeitszeit = Arbeitszeit − Termine
+    var pct: Double { cap > 0 ? Double(planned) / Double(cap) : (planned > 0 ? .infinity : 0) }
+}
+
+nonisolated enum Prio {
+    /// frog = 0 (zuerst), high, medium, low, keine = 4
+    static func rank(_ p: String) -> Int { ["frog": 0, "high": 1, "medium": 2, "low": 3][p] ?? 4 }
+
+    static func byPrio(_ a: TaskItem, _ b: TaskItem) -> Bool {
+        (rank(a.priority), a.time ?? "99", a.createdAt) < (rank(b.priority), b.time ?? "99", b.createdAt)
+    }
+    static func byTime(_ a: TaskItem, _ b: TaskItem) -> Bool {
+        (a.time ?? "99", rank(a.priority), a.createdAt) < (b.time ?? "99", rank(b.priority), b.createdAt)
+    }
+}
+
+extension TaskStore {
+    /// Fällt eine offene Wiederholung an diesem Tag an? Nur Tage NACH ihrem Datum.
+    func repeatsOn(_ t: TaskItem, _ day: String) -> Bool {
+        guard !t.repeatRule.isEmpty, let start = t.date, !t.isDone, day > start, !t.skip.contains(day) else { return false }
+        if let days = RepeatRule.days(t.repeatRule) { return days.contains(DateText.weekday(day)) }
+        switch t.repeatRule {
+        case "daily": return true
+        case "weekdays": return DateText.weekday(day) < 5
+        case "weekly": return DateText.weekday(day) == DateText.weekday(start)
+        case "monthly": return day.suffix(2) == start.suffix(2)
+        default: return false
+        }
+    }
+
+    /// Reihenfolge in einer Spalte. Prio/Zeit: Wiederholungen zuerst. Eigene: frei sortiert (order).
+    func planOrder(_ list: [TaskItem], _ mode: PlanSort) -> [TaskItem] {
+        switch mode {
+        case .manual:
+            return list.sorted { a, b in
+                let oa = a.order ?? (a.repeatRule.isEmpty ? 1e15 : -1), ob = b.order ?? (b.repeatRule.isEmpty ? 1e15 : -1)
+                return oa != ob ? oa < ob : Prio.byPrio(a, b)
+            }
+        case .prio, .time:
+            let s = list.sorted(by: mode == .time ? Prio.byTime : Prio.byPrio)
+            return s.filter { !$0.repeatRule.isEmpty } + s.filter { $0.repeatRule.isEmpty }
+        }
+    }
+
+    /// Offene Aufgaben eines Tages, sortiert
+    func planOpen(_ day: String, _ mode: PlanSort) -> [TaskItem] {
+        planOrder(tasks.filter { $0.date == day && !$0.isDone }, mode)
+    }
+    /// Vorschau: Wiederholungen, die an diesem (künftigen) Tag anfallen
+    func planRepeats(_ day: String) -> [TaskItem] {
+        day > DateText.today() ? tasks.filter { $0.date != day && repeatsOn($0, day) } : []
+    }
+    func planDone(_ day: String) -> [TaskItem] { tasks.filter { $0.date == day && $0.isDone } }
+    var overdue: [TaskItem] {
+        let t0 = DateText.today()
+        return tasks.filter { !$0.isDone && ($0.date ?? "9999") < t0 }.sorted(by: Prio.byPrio)
+    }
+
+    /// Geplant gegen freie Arbeitszeit (Termine werden abgezogen)
+    func dayLoad(_ day: String, workStart: Int, workEnd: Int) -> DayLoad {
+        let w0 = workStart * 60, w1 = max(workEnd * 60, w0)
+        let planned = tasks
+            .filter { $0.time == nil && ($0.date == day || (!$0.isDone && $0.date != day && repeatsOn($0, day))) }
+            .reduce(0) { $0 + $1.duration }
+        // Termine des Tages als Zeitspannen, auf die Arbeitszeit zugeschnitten, Überlappungen nur einmal
+        let spans = tasks
+            .filter { $0.time != nil && ($0.date == day || repeatsOn($0, day)) }
+            .compactMap { t -> (Int, Int)? in
+                guard let m = Self.minutes(t.time) else { return nil }
+                let s = max(w0, m), e = min(w1, m + (t.duration > 0 ? t.duration : 30))
+                return e > s ? (s, e) : nil
+            }
+            .sorted { $0.0 < $1.0 }
+        var fixed = 0, end = -1
+        for (s, e) in spans where e > end {
+            fixed += e - max(s, end)
+            end = e
+        }
+        return DayLoad(planned: planned, fixed: fixed, cap: max(0, w1 - w0 - fixed))
+    }
+
+    nonisolated static func minutes(_ hhmm: String?) -> Int? {
+        guard let p = hhmm?.split(separator: ":"), p.count == 2, let h = Int(p[0]), let m = Int(p[1]) else { return nil }
+        return h * 60 + m
+    }
+
+    // MARK: Schreiben
+
+    /// Neue Aufgabe für einen Tag (Feld "+ Aufgabe" in der Spalte)
+    func addOn(day: String, title: String) {
+        add(title: title, date: day, time: nil)
+    }
+
+    /// Aufgabe auf einen anderen Tag legen. Mit `before` (nur bei "Eigene"): an diese Stelle einsortieren.
+    func move(_ id: String, to day: String?, before: String? = nil, manual: Bool) {
+        guard let uid = currentUID, let t = task(id) else { return }
+        let now = Self.nowMs()
+        let ref = Self.tasksRef(uid)
+        if t.date != day {
+            ref.document(id).updateData(["date": day ?? NSNull(), "updatedAt": now])
+        }
+        guard manual, let day else { return }
+        // Neue Reihenfolge der Spalte ausrechnen und nur geänderte order-Werte schreiben (wie reorderDay())
+        var list = planOpen(day, .manual).filter { $0.id != id }
+        let j = before.flatMap { b in list.firstIndex { $0.id == b } } ?? list.count
+        var moved = t
+        moved.date = day
+        list.insert(moved, at: j)
+        for (k, x) in list.enumerated() where x.order != Double(k) {
+            ref.document(x.id).updateData(["order": k, "updatedAt": now])
+        }
+    }
+}

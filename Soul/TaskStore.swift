@@ -85,6 +85,8 @@ final class TaskStore {
     /// Wochenstart (Montag) für ein Datum
     static func weekStart(_ day: String) -> String { DateText.addDays(day, -DateText.weekday(day)) }
 
+    var currentUID: String? { Auth.auth().currentUser?.uid }
+
     // MARK: Login
 
     func login(email: String, password: String) async {

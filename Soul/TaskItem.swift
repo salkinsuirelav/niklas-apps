@@ -19,6 +19,7 @@ nonisolated struct TaskItem: Identifiable, Sendable, Equatable {
     var order: Double?         // eigene Reihenfolge in "Heute"
     var duration: Int = 60     // geschätzte Dauer in Minuten
     var doneAt: Double?        // wann erledigt (Millisekunden)
+    var skip: [String] = []    // einzeln verschobene Termine einer Wiederholung
     var createdAt: Double = 0  // Millisekunden seit 1970 (wie Date.now() in JavaScript)
 
     var isDone: Bool { status == "done" }
@@ -38,6 +39,7 @@ nonisolated struct TaskItem: Identifiable, Sendable, Equatable {
         order = (d["order"] as? NSNumber)?.doubleValue
         duration = (d["duration"] as? NSNumber)?.intValue ?? 60
         doneAt = (d["doneAt"] as? NSNumber)?.doubleValue
+        skip = d["skip"] as? [String] ?? []
         createdAt = (d["createdAt"] as? NSNumber)?.doubleValue ?? 0
     }
 
