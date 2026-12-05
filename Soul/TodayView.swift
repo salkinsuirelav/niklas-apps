@@ -10,7 +10,6 @@ import SwiftUI
 struct TodayView: View {
     let store: TaskStore
     @AppStorage("weeklyGoal") private var weeklyGoal = 20
-    @AppStorage("todayDur") private var newDuration = 60
     @AppStorage("todayProj") private var newProjectId = ""
     @AppStorage("hideOther") private var hideOther = false
     @AppStorage("hideApps") private var hideApps = false
@@ -52,7 +51,7 @@ struct TodayView: View {
     //   Gap.item     (8) zwischen Karten
     @ViewBuilder var content: some View {
         #if os(macOS)
-        // Mac wie die PWA am Desktop (.today-grid): Liste links, „Kalender heute“ rechts (300 pt).
+        // Mac wie die PWA am Desktop (.today-grid): Liste links, Kalender von heute rechts (400 pt, ohne Überschrift).
         // Der Kopf bleibt stehen, beide Spalten scrollen für sich.
         VStack(alignment: .leading, spacing: Gap.section) {
             header.page()
@@ -60,11 +59,8 @@ struct TodayView: View {
                 ScrollView {
                     mainColumn.padding(.leading, Gap.page).padding(.bottom, 40)
                 }
-                VStack(alignment: .leading, spacing: Gap.head) {
-                    Text("Kalender heute").font(.sectionTitle)
-                    CalendarGrid(store: store, days: [DateText.today()], onOpen: { editing = $0 }, onCreate: { creating = $0 })
-                }
-                .frame(width: 300)
+                CalendarGrid(store: store, days: [DateText.today()], onOpen: { editing = $0 }, onCreate: { creating = $0 })
+                .frame(width: 400)
                 .padding(.trailing, Gap.page)
                 .padding(.bottom, 16)
             }
@@ -104,8 +100,8 @@ struct TodayView: View {
                     Text("Noch kein Projekt. Leg eins unter Mehr → Projekte an, dann landen hier deine Projekt-Aufgaben.")
                         .font(.small).foregroundStyle(.secondary).card()
                 } else {
-                    CaptureCard(placeholder: "Aufgabe für ein Projekt…", title: $projectTitle,
-                                duration: $newDuration, projects: store.activeProjects,
+                    CaptureCard(placeholder: "Projekt Aufgabe anlegen…", title: $projectTitle,
+                                projects: store.activeProjects,
                                 projectId: selectedProjectBinding) { addProjectTask() }
                 }
                 ForEach(store.todayProjectTasks) { t in card(t) }
@@ -116,9 +112,9 @@ struct TodayView: View {
                     Text(store.todayOtherTasks.isEmpty ? "Ausgeblendet" : "\(store.todayOtherTasks.count) ausgeblendet")
                         .font(.small).foregroundStyle(.secondary)
                 } else {
-                    CaptureCard(placeholder: "Sonstiges: Einkaufen, Mails, Haushalt…", title: $otherTitle,
-                                duration: $newDuration, projects: [], projectId: .constant(nil)) {
-                        store.addToday(title: otherTitle, projectId: nil, duration: newDuration)
+                    CaptureCard(placeholder: "Sonstige Aufgabe anlegen…", title: $otherTitle,
+                                projects: [], projectId: .constant(nil)) {
+                        store.addToday(title: otherTitle, projectId: nil, duration: 60)
                         otherTitle = ""
                     }
                     ForEach(store.todayOtherTasks) { t in card(t) }
@@ -319,7 +315,7 @@ struct TodayView: View {
     }
 
     func addProjectTask() {
-        store.addToday(title: projectTitle, projectId: selectedProjectBinding.wrappedValue, duration: newDuration)
+        store.addToday(title: projectTitle, projectId: selectedProjectBinding.wrappedValue, duration: 60)
         projectTitle = ""
     }
 
@@ -411,26 +407,24 @@ struct TaskChips: View {
     }
 }
 
-// MARK: - Eingabe-Karte: Textfeld + Dauer + (Projekt) + blauer Plus-Knopf
+// MARK: - Eingabe-Karte: Textfeld + (Projekt) + blauer Plus-Knopf (geschätzte Dauer gibt es nicht mehr)
 
 struct CaptureCard: View {
     let placeholder: String
     @Binding var title: String
-    @Binding var duration: Int
     let projects: [Project]
     @Binding var projectId: String?
     let onAdd: () -> Void
 
     var body: some View {
         #if os(macOS)
-        // Desktop wie die PWA (.capture.tcap): eine Zeile, Eingabe links, Dauer + Projekt rechts – beide 32 hoch
+        // Desktop wie die PWA (.capture.tcap): eine Zeile, Eingabe links, Projekt rechts (32 hoch)
         HStack(spacing: 8) {
-            TextField(placeholder + " Enter", text: $title)
+            TextField(placeholder, text: $title)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
                 .onSubmit(add)
-            MiniSeg(options: [(30, "30m"), (60, "1h"), (90, "1,5h")], selection: $duration)
-                .help("Geschätzte Dauer der neuen Aufgabe")
+                .frame(minHeight: 32)
             if !projects.isEmpty {
                 Menu {
                     ForEach(projects) { p in
@@ -464,16 +458,6 @@ struct CaptureCard: View {
                 .font(.system(size: 16))
                 .onSubmit(add)
             HStack(spacing: 8) {
-                Picker("Dauer", selection: $duration) {
-                    Text("30m").tag(30)
-                    Text("1h").tag(60)
-                    Text("1,5h").tag(90)
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 150)
-                .labelsHidden()
-                .controlSize(.small)
-
                 if !projects.isEmpty {
                     Menu {
                         ForEach(projects) { p in

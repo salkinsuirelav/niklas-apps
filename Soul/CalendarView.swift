@@ -201,16 +201,28 @@ struct CalendarGrid: View {
     var grid: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                HStack(alignment: .top, spacing: 0) {
-                    timeAxis
-                    ForEach(days, id: \.self) { d in
-                        CalendarDayColumn(store: store, day: d, startMin: dayStart * 60, endMin: dayEnd * 60,
-                                          onOpen: onOpen, onBlock: onBlock,
-                                          onCreate: { onCreate(TaskItem(id: "", title: "", date: d, time: $0)) })
-                            .overlay(alignment: .leading) { Divider() }
+                ZStack(alignment: .topLeading) {
+                    HStack(alignment: .top, spacing: 0) {
+                        timeAxis
+                        ForEach(days, id: \.self) { d in
+                            CalendarDayColumn(store: store, day: d, startMin: dayStart * 60, endMin: dayEnd * 60,
+                                              onOpen: onOpen, onBlock: onBlock,
+                                              onCreate: { onCreate(TaskItem(id: "", title: "", date: d, time: $0)) })
+                                .overlay(alignment: .leading) { Divider() }
+                        }
                     }
+                    .padding(.top, Self.edge)
+                    // Sprungmarken fürs Scrollen: je 12 pt ÜBER der Stundenlinie, damit die Uhrzeit
+                    // oben nicht abgeschnitten wird
+                    VStack(spacing: 0) {
+                        ForEach(dayStart..<max(dayStart + 1, dayEnd), id: \.self) { h in
+                            Color.clear.frame(width: 1, height: CalendarView.hourHeight).id("h\(h)")
+                        }
+                    }
+                    .padding(.top, Self.edge - 12)
+                    .allowsHitTesting(false)
                 }
-                .padding(.bottom, 30)
+                .padding(.bottom, 16)
             }
             .onAppear { scrollToNow(proxy) }
             .onChange(of: days) { scrollToNow(proxy) }
@@ -225,12 +237,14 @@ struct CalendarGrid: View {
                     .foregroundStyle(.secondary)
                     .frame(height: CalendarView.hourHeight, alignment: .top)
                     .offset(y: -6)
-                    .id("h\(h)")
             }
         }
         .frame(width: 48)
         .padding(.top, 6)
     }
+
+    /// Luft oben, damit die erste Uhrzeit (z. B. 09:00) ganz zu sehen ist
+    static let edge: CGFloat = 12
 
     func scrollToNow(_ proxy: ScrollViewProxy) {
         let hour = Calendar.current.component(.hour, from: Date())

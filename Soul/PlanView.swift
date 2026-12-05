@@ -163,17 +163,14 @@ struct DayColumn: View {
 
     var body: some View {
         let isToday = day == DateText.today()
-        let load = store.dayLoad(day, workStart: workStart, workEnd: workEnd)
         VStack(alignment: .leading, spacing: 8) {
-            // Kopf: "Heute 5   4h / 8h"
+            // Kopf: "Heute 5" (geschätzte Dauer / Tagesauslastung gibt es nicht mehr)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(isToday ? "Heute" : weekdayShort).font(.cardHeading)
                 Text(dayNumber).font(.cardHeading.monospacedDigit()).foregroundStyle(isToday ? Theme.accent : .secondary)
                 Spacer()
-                Text("\(Fmt.minutes(load.planned)) / \(Fmt.minutes(load.cap))")
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
-            ProgressBar(value: load.pct.isFinite ? load.pct : 1, color: loadColor(load.pct))
+            .padding(.bottom, 2)
 
             TextField("+ Aufgabe", text: $newTitle)
                 .textFieldStyle(.plain)
