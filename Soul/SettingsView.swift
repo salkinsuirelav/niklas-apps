@@ -28,8 +28,26 @@ struct SettingsView: View {
     @State private var remindOn = true
     @State private var lead = 10
     @State private var loaded = false
+    @State private var editingOrder = false
+    var showHeader = false        // Mac: eigener Seitenkopf (wenn die Einstellungen als Seite offen sind)
 
     var body: some View {
+        #if os(macOS)
+        if showHeader {
+            VStack(alignment: .leading, spacing: 0) {
+                PageHeader(title: "Einstellungen", subtitle: "").padding(.horizontal, Gap.page)
+                form
+            }
+            .background(Theme.background)
+        } else {
+            form
+        }
+        #else
+        form
+        #endif
+    }
+
+    var form: some View {
         Form {
             Section {
                 HStack(spacing: 10) {
@@ -53,7 +71,19 @@ struct SettingsView: View {
             .onChange(of: appearance) { (Appearance(rawValue: appearance) ?? .system).apply() }
 
             Section {
+                #if os(macOS)
+                // Mac: kein Navigations-Stapel → Reihenfolge in einem eigenen Fenster-Blatt
+                Button { editingOrder = true } label: { Label(TabBarEditor.title, systemImage: "list.bullet") }
+                    .buttonStyle(.plain)
+                    .sheet(isPresented: $editingOrder) {
+                        NavigationStack {
+                            TabBarEditor().toolbar { Button("Fertig") { editingOrder = false } }
+                        }
+                        .frame(minWidth: 380, minHeight: 420)
+                    }
+                #else
                 NavigationLink { TabBarEditor() } label: { Label(TabBarEditor.title, systemImage: "list.bullet") }
+                #endif
             } header: { Text("Leiste") } footer: {
                 #if os(macOS)
                 Text("Reihenfolge der Bereiche in der Seitenleiste.")

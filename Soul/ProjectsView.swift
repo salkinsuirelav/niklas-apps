@@ -57,6 +57,9 @@ struct ProjectsView: View {
     let store: TaskStore
     @State private var showClosed = false
     @State private var creating = false
+    #if os(macOS)
+    @Environment(MacRouter.self) private var router: MacRouter?
+    #endif
 
     var body: some View {
         let all = store.projects.sorted { $0.createdAt < $1.createdAt }
@@ -64,12 +67,20 @@ struct ProjectsView: View {
         let ws = TaskStore.weekStart(DateText.today())
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                #if os(macOS)
+                PageHeader(title: "Projekte", subtitle: "\(all.filter { !$0.archived }.count) aktiv") {
+                    PillSegment(options: [("open", "Aktiv"), ("closed", "Abgeschlossen")],
+                                selection: Binding(get: { showClosed ? "closed" : "open" }, set: { showClosed = $0 == "closed" }))
+                    HeadButton(title: "Neues Projekt", symbol: "plus", primary: true) { creating = true }
+                }
+                #else
                 Picker("", selection: $showClosed) {
                     Text("Aktiv \(all.filter { !$0.archived }.count)").tag(false)
                     Text("Abgeschlossen \(all.filter(\.archived).count)").tag(true)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
+                #endif
 
                 if shown.isEmpty {
                     Text(showClosed ? "Noch nichts abgeschlossen." : "Noch kein Projekt. Tipp oben auf +.")
@@ -77,21 +88,35 @@ struct ProjectsView: View {
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 14)], spacing: 14) {
                     ForEach(shown) { p in
+                        #if os(macOS)
+                        // Mac: Projekt im aktiven Tab öffnen (wie #project/<id> in der PWA)
+                        Button { router?.open("project:\(p.id)") } label: {
+                            ProjectCard(store: store, project: p, weekStart: ws)
+                        }
+                        .buttonStyle(.plain)
+                        #else
                         NavigationLink { ProjectDetailView(store: store, projectId: p.id) } label: {
                             ProjectCard(store: store, project: p, weekStart: ws)
                         }
                         .buttonStyle(.plain)
+                        #endif
                     }
                 }
             }
+            #if os(macOS)
+            .padding(.bottom, 40)
+            #else
             .padding(.vertical, 16)
+            #endif
             .page(maxWidth: .infinity)
         }
         .background(Theme.background)
         .navigationTitle("Projekte")
+        #if os(iOS)
         .toolbar {
             Button { creating = true } label: { Label("Neues Projekt", systemImage: "plus") }
         }
+        #endif
         .sheet(isPresented: $creating) { ProjectEditor(store: store) }
     }
 }
@@ -171,6 +196,9 @@ struct ProjectDetailView: View {
     @State private var editingProject = false
     @State private var confirmDelete = false
     @Environment(\.dismiss) private var dismiss
+    #if os(macOS)
+    @Environment(MacRouter.self) private var router: MacRouter?
+    #endif
 
     var body: some View {
         if let p = store.project(projectId) {
@@ -185,7 +213,60 @@ struct ProjectDetailView: View {
         let open = ts.filter { !$0.isDone }.sorted { ($0.date ?? "9999", Prio.rank($0.priority)) < ($1.date ?? "9999", Prio.rank($1.priority)) }
         let done = ts.filter(\.isDone).sorted { ($0.doneAt ?? 0) > ($1.doneAt ?? 0) }
         let ws = TaskStore.weekStart(DateText.today())
-        return List {
+        #if os(macOS)
+        // Mac: Kopf wie die PWA (zurück zu Projekte · Name · Menü), darunter die Liste
+        let page = VStack(alignment: .leading, spacing: 0) {
+            PageHeader(title: p.name, subtitle: p.goal) {
+                HeadButton(title: "Projekte", symbol: "chevron.left") { router?.open("projects") }
+                Menu { projectActions(p) } label: { Image(systemName: "ellipsis") }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .padding(.horizontal, 10).frame(height: 32)
+                    .background(Theme.field, in: Capsule())
+            }
+            .padding(.horizontal, Gap.page)
+            detailList(p, open: open, done: done, ws: ws)
+                .scrollContentBackground(.hidden)
+        }
+        .background(Theme.background)
+        return sheets(page, p)
+        #else
+        let page = detailList(p, open: open, done: done, ws: ws)
+            .navigationTitle(p.name)
+            .toolbar {
+                Menu { projectActions(p) } label: { Image(systemName: "ellipsis.circle") }
+            }
+        return sheets(page, p)
+        #endif
+    }
+
+    /// Löschen-Rückfrage + Blätter (Aufgabe bearbeiten, Projekt bearbeiten)
+    func sheets<V: View>(_ v: V, _ p: Project) -> some View {
+        v
+            .confirmationDialog("Projekt löschen? Die Aufgaben bleiben erhalten, nur ohne Projekt.", isPresented: $confirmDelete) {
+                Button("Löschen", role: .destructive) { store.deleteProject(p.id); dismiss() }
+            }
+            .sheet(item: $editing) { t in
+                TaskEditor(store: store, task: t, projects: store.activeProjects, onSave: { store.update($0) }, onDelete: { store.delete(t) })
+            }
+            .sheet(isPresented: $editingProject) { ProjectEditor(store: store, project: p) }
+    }
+
+    /// Bearbeiten · Abschließen/Aktivieren · Löschen
+    @ViewBuilder func projectActions(_ p: Project) -> some View {
+        Button { editingProject = true } label: { Label("Bearbeiten", systemImage: "pencil") }
+        if p.archived {
+            Button { store.patchProject(p.id, ["archived": false]) } label: { Label("Wieder aktivieren", systemImage: "arrow.uturn.backward") }
+        } else {
+            Button { store.patchProject(p.id, ["archived": true]); dismiss() } label: { Label("Abschließen", systemImage: "checkmark.seal") }
+        }
+        Button(role: .destructive) { confirmDelete = true } label: { Label("Löschen", systemImage: "trash") }
+    }
+
+    func detailList(_ p: Project, open: [TaskItem], done: [TaskItem], ws: String) -> some View {
+        List {
             Section {
                 HStack(spacing: 12) {
                     stat("Gesamt", Fmt.hours(store.projectMs(p.id)))
@@ -220,25 +301,6 @@ struct ProjectDetailView: View {
                 }
             }
         }
-        .navigationTitle(p.name)
-        .toolbar {
-            Menu {
-                Button { editingProject = true } label: { Label("Bearbeiten", systemImage: "pencil") }
-                if p.archived {
-                    Button { store.patchProject(p.id, ["archived": false]) } label: { Label("Wieder aktivieren", systemImage: "arrow.uturn.backward") }
-                } else {
-                    Button { store.patchProject(p.id, ["archived": true]); dismiss() } label: { Label("Abschließen", systemImage: "checkmark.seal") }
-                }
-                Button(role: .destructive) { confirmDelete = true } label: { Label("Löschen", systemImage: "trash") }
-            } label: { Image(systemName: "ellipsis.circle") }
-        }
-        .confirmationDialog("Projekt löschen? Die Aufgaben bleiben erhalten, nur ohne Projekt.", isPresented: $confirmDelete) {
-            Button("Löschen", role: .destructive) { store.deleteProject(p.id); dismiss() }
-        }
-        .sheet(item: $editing) { t in
-            TaskEditor(store: store, task: t, projects: store.activeProjects, onSave: { store.update($0) }, onDelete: { store.delete(t) })
-        }
-        .sheet(isPresented: $editingProject) { ProjectEditor(store: store, project: p) }
     }
 
     func stat(_ label: String, _ value: String) -> some View {

@@ -23,12 +23,18 @@ struct PlanView: View {
         MaybeStack {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 12) {
+                    #if os(macOS)
+                    // Desktop wie die PWA: Sortierung + Blättern rechts im Kopf
+                    PageHeader(title: "Woche planen", subtitle: rangeLabel) { controls }
+                        .padding(.horizontal, Gap.page)
+                    #else
                     PageHeader(title: "Woche planen", subtitle: rangeLabel)
                         .padding(.horizontal, Gap.page)
                     controls.padding(.horizontal, Gap.page)
+                    #endif
 
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(alignment: .top, spacing: 10) {
+                        HStack(alignment: .top, spacing: 12) {
                             if start <= DateText.today(), !overdue.isEmpty { overdueColumn }
                             ForEach(days, id: \.self) { d in
                                 DayColumn(store: store, day: d, sort: sort, hideRepeat: hideRepeat, workStart: workStart, workEnd: workEnd,
@@ -42,9 +48,6 @@ struct PlanView: View {
                     .scrollTargetBehavior(.viewAligned)
                 }
                 .padding(.bottom, 40)
-                #if os(macOS)
-                .padding(.top, 12)
-                #endif
             }
             .background(Theme.background)
             .hideBarUnlessPushed()
@@ -61,12 +64,17 @@ struct PlanView: View {
     /// Sortierung + Wochen blättern
     var controls: some View {
         HStack(spacing: 10) {
+            #if os(macOS)
+            PillSegment(options: PlanSort.allCases.map { ($0.rawValue, $0.label) },
+                        selection: Binding(get: { sort.rawValue }, set: { sortRaw = $0 }))
+            #else
             Picker("Sortierung", selection: Binding(get: { sort.rawValue }, set: { sortRaw = $0 })) {
                 ForEach(PlanSort.allCases) { Text($0.label).tag($0.rawValue) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .frame(maxWidth: 140)
+            #endif
             // Wiederkehrende Aufgaben ein-/ausblenden
             Button { withAnimation(.snappy(duration: 0.2)) { hideRepeat.toggle() } } label: {
                 Image(systemName: "repeat")
@@ -82,7 +90,10 @@ struct PlanView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(hideRepeat ? "Wiederkehrende einblenden" : "Wiederkehrende ausblenden")
+            .help(hideRepeat ? "Wiederkehrende einblenden" : "Wiederkehrende ausblenden")
+            #if os(iOS)
             Spacer(minLength: 0)
+            #endif
             circleButton("chevron.left") { start = DateText.addDays(start, -7) }
             Button("Heute") { start = DateText.today() }
                 .buttonStyle(.plain)
@@ -106,18 +117,21 @@ struct PlanView: View {
                 Spacer()
                 Text("\(overdue.count)").foregroundStyle(.secondary)
             }
+            .padding(.horizontal, 6).padding(.top, 4)
             ForEach(overdue) { t in
                 PlanCard(store: store, task: t, showDate: true) { editing = t }
             }
         }
+        .padding(10)
         .frame(width: PlanView.columnWidth)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
     }
 
     static var columnWidth: CGFloat {
         #if os(iOS)
         250
         #else
-        250
+        230      // .board { grid-auto-columns: minmax(230px, 1fr) }
         #endif
     }
 
@@ -150,8 +164,8 @@ struct DayColumn: View {
         VStack(alignment: .leading, spacing: 8) {
             // Kopf: "Heute 5   4h / 8h"
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(isToday ? "Heute" : weekdayShort).font(.cardHeading).foregroundStyle(isToday ? Theme.accent : .primary)
-                Text(dayNumber).font(.cardHeading).foregroundStyle(.secondary)
+                Text(isToday ? "Heute" : weekdayShort).font(.cardHeading)
+                Text(dayNumber).font(.cardHeading.monospacedDigit()).foregroundStyle(isToday ? Theme.accent : .secondary)
                 Spacer()
                 Text("\(Fmt.minutes(load.planned)) / \(Fmt.minutes(load.cap))")
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -162,7 +176,7 @@ struct DayColumn: View {
                 .textFieldStyle(.plain)
                 .font(.small)
                 .padding(.horizontal, 10).padding(.vertical, 8)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Theme.fieldBox, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .submitLabel(.done)
                 .onSubmit {
                     store.addOn(day: day, title: newTitle)
@@ -188,16 +202,17 @@ struct DayColumn: View {
             // Freie Fläche unten, damit man auch in leere Tage gut fallen lassen kann
             Color.clear.frame(height: 60)
         }
-        .padding(12)
+        .padding(10)
         .frame(width: PlanView.columnWidth, alignment: .top)
+        // Spalte = Karte (hero.css .col: Fläche, Ecken 16, ohne Rahmen)
         .background(
             RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
-                .fill(targeted ? Theme.accent.opacity(0.10) : (isToday ? Theme.accent.opacity(0.05) : Color.clear))
+                .fill(targeted ? Theme.accent.opacity(0.10) : Theme.card)
         )
         .overlay {
-            if isToday || targeted {
+            if targeted {
                 RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
-                    .stroke(Theme.accent.opacity(targeted ? 0.8 : 0.3), lineWidth: targeted ? 2 : 1)
+                    .stroke(Theme.accent.opacity(0.8), style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
             }
         }
         // Auf die Spalte fallen lassen = auf diesen Tag legen
@@ -276,9 +291,15 @@ struct PlanCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .shadow(color: .black.opacity(0.04), radius: 4, y: 1)
-        .opacity(preview ? 0.55 : (task.isDone ? 0.6 : 1))
+        .background {
+            if preview {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Theme.field, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+            } else {
+                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.fieldBox)
+            }
+        }
+        .opacity(preview ? 0.8 : (task.isDone ? 0.6 : 1))
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpen)
         .modifier(DraggableIf(enabled: !preview && !task.isDone, id: task.id))
