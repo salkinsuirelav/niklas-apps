@@ -3,17 +3,18 @@
 import Foundation
 import FirebaseFirestore
 
-/// Sortierung im Plan: 🐸 Prio · Zeit · Eigene (gleiche Werte wie settings.sortMode in der PWA)
+/// Sortierung im Plan: nach Uhrzeit oder eigene Reihenfolge (Prio-Sortierung gibt es nicht mehr –
+/// ein alter gespeicherter Wert "prio" wird zu "Zeit").
 enum PlanSort: String, CaseIterable, Identifiable {
-    case prio, time, manual
+    case time, manual
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .prio: "🐸 Prio"
         case .time: "Zeit"
         case .manual: "Eigene"
         }
     }
+    static func from(_ raw: String) -> PlanSort { PlanSort(rawValue: raw) ?? .time }
 }
 
 /// Wie voll ist ein Tag? Alles in Minuten.
@@ -58,8 +59,8 @@ extension TaskStore {
                 let oa = a.order ?? (a.repeatRule.isEmpty ? 1e15 : -1), ob = b.order ?? (b.repeatRule.isEmpty ? 1e15 : -1)
                 return oa != ob ? oa < ob : Prio.byPrio(a, b)
             }
-        case .prio, .time:
-            let s = list.sorted(by: mode == .time ? Prio.byTime : Prio.byPrio)
+        case .time:
+            let s = list.sorted(by: Prio.byTime)
             return s.filter { !$0.repeatRule.isEmpty } + s.filter { $0.repeatRule.isEmpty }
         }
     }

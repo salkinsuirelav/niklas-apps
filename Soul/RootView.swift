@@ -1,17 +1,94 @@
-// RootView.swift – die Leiste unten (iPhone) bzw. oben (Mac): Heute · Plan · Kalender · Rückblick · Mehr
+// RootView.swift – die Leiste unten (iPhone) bzw. oben (Mac)
+//
+// Die Leiste ist anpassbar (wie „Leiste anpassen“ in der PWA):
+//   Alle Bereiche stehen in einer Reihenfolge (@AppStorage "tabOrder").
+//   Die ersten 4 kommen in die Leiste, der Rest steht unter „Mehr“.
 
 import SwiftUI
 
+/// Alle Bereiche der App
+enum AppSection: String, CaseIterable, Identifiable {
+    case today, plan, calendar, review, projects, mail, finance
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .today: "Heute"
+        case .plan: "Plan"
+        case .calendar: "Kalender"
+        case .review: "Rückblick"
+        case .projects: "Projekte"
+        case .mail: "Mail"
+        case .finance: "Finanzen"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .today: "sun.max"
+        case .plan: "rectangle.split.3x1"
+        case .calendar: "calendar"
+        case .review: "chart.bar"
+        case .projects: "folder"
+        case .mail: "envelope"
+        case .finance: "wallet.bifold"
+        }
+    }
+
+    static let barCount = 4
+    static let defaultOrder = AppSection.allCases.map(\.rawValue).joined(separator: ",")
+
+    /// Gespeicherte Reihenfolge lesen; unbekannte Einträge weg, neue Bereiche hinten dran
+    static func order(from raw: String) -> [AppSection] {
+        var seen = Set<AppSection>()
+        var out = raw.split(separator: ",").compactMap { AppSection(rawValue: String($0)) }.filter { seen.insert($0).inserted }
+        out += allCases.filter { !seen.contains($0) }
+        return out
+    }
+
+    /// Inhalt des Bereichs. Projekte/Mail/Finanzen bringen keinen eigenen NavigationStack mit,
+    /// in der Leiste brauchen sie einen; unter „Mehr“ nicht (dort gibt es schon einen).
+    @ViewBuilder
+    func content(store: TaskStore) -> some View {
+        switch self {
+        case .today: TodayView(store: store)
+        case .plan: PlanView(store: store)
+        case .calendar: CalendarView(store: store)
+        case .review: ReviewView(store: store)
+        case .projects: ProjectsView(store: store)
+        case .mail: MailView()
+        case .finance: FinanceView()
+        }
+    }
+
+    @ViewBuilder
+    func tab(store: TaskStore) -> some View {
+        switch self {
+        case .projects, .mail, .finance: NavigationStack { content(store: store) }
+        default: content(store: store)
+        }
+    }
+}
+
 struct RootView: View {
     let store: TaskStore
+    @AppStorage("tabOrder") private var orderRaw = AppSection.defaultOrder
+    @State private var selection = AppSection.today.rawValue
 
     var body: some View {
-        TabView {
-            Tab("Heute", systemImage: "sun.max") { TodayView(store: store) }
-            Tab("Plan", systemImage: "rectangle.split.3x1") { PlanView(store: store) }
-            Tab("Kalender", systemImage: "calendar") { CalendarView(store: store) }
-            Tab("Rückblick", systemImage: "chart.bar") { ReviewView(store: store) }
-            Tab("Mehr", systemImage: "square.grid.2x2") { MoreView(store: store) }
+        let order = AppSection.order(from: orderRaw)
+        let bar = Array(order.prefix(AppSection.barCount))
+        TabView(selection: $selection) {
+            ForEach(bar) { s in
+                Tab(s.title, systemImage: s.symbol, value: s.rawValue) { s.tab(store: store) }
+            }
+            Tab("Mehr", systemImage: "square.grid.2x2", value: "more") {
+                MoreView(store: store, sections: Array(order.dropFirst(AppSection.barCount)))
+            }
+        }
+        // Wurde der gerade offene Bereich aus der Leiste genommen → zu „Mehr“ wechseln
+        .onChange(of: orderRaw) {
+            let now = AppSection.order(from: orderRaw).prefix(AppSection.barCount)
+            if selection != "more", !now.contains(where: { $0.rawValue == selection }) { selection = "more" }
         }
         // Grundschrift wie die PWA (15 pt) und nicht größer als "Standard", auch wenn
         // am iPhone eine größere Textgröße eingestellt ist – sonst wird alles riesig.
@@ -20,13 +97,84 @@ struct RootView: View {
     }
 }
 
-struct ComingSoonView: View {
-    let title: String
-    let text: String
+// MARK: - Unter „Mehr“ geöffnet?
+
+private nonisolated struct InMoreKey: EnvironmentKey {
+    static let defaultValue = false
+}
+extension EnvironmentValues {
+    /// true, wenn eine Seite unter „Mehr“ geöffnet wurde (dann gibt es schon einen NavigationStack + Zurück-Knopf)
+    nonisolated var inMore: Bool {
+        get { self[InMoreKey.self] }
+        set { self[InMoreKey.self] = newValue }
+    }
+}
+
+/// NavigationStack nur, wenn die Seite direkt in der Leiste steht
+struct MaybeStack<Content: View>: View {
+    @Environment(\.inMore) private var inMore
+    @ViewBuilder var content: Content
     var body: some View {
-        NavigationStack {
-            ContentUnavailableView(title, systemImage: "hammer", description: Text(text))
-                .navigationTitle(title)
+        if inMore { content } else { NavigationStack { content } }
+    }
+}
+
+/// Eigene Seiten haben einen großen Kopf und blenden die Navigationsleiste aus –
+/// außer unter „Mehr“, da braucht es den Zurück-Knopf.
+struct HideBarUnlessPushed: ViewModifier {
+    @Environment(\.inMore) private var inMore
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if inMore {
+            content.navigationBarTitleDisplayMode(.inline)
+        } else {
+            content.toolbar(.hidden, for: .navigationBar)
         }
+        #else
+        content
+        #endif
+    }
+}
+extension View {
+    func hideBarUnlessPushed() -> some View { modifier(HideBarUnlessPushed()) }
+}
+
+// MARK: - Leiste anpassen
+
+struct TabBarEditor: View {
+    @AppStorage("tabOrder") private var orderRaw = AppSection.defaultOrder
+
+    var body: some View {
+        let order = AppSection.order(from: orderRaw)
+        List {
+            Section {
+                ForEach(Array(order.enumerated()), id: \.element) { i, s in
+                    HStack(spacing: 12) {
+                        Image(systemName: s.symbol).frame(width: 24).foregroundStyle(Theme.accent)
+                        Text(s.title)
+                        Spacer()
+                        Text(i < AppSection.barCount ? "Leiste" : "Mehr")
+                            .font(.meta.weight(.medium))
+                            .foregroundStyle(i < AppSection.barCount ? Theme.accent : Color.secondary)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(i < AppSection.barCount ? Theme.accent.opacity(0.12) : Theme.field, in: Capsule())
+                    }
+                }
+                .onMove { from, to in
+                    var o = order
+                    o.move(fromOffsets: from, toOffset: to)
+                    orderRaw = o.map(\.rawValue).joined(separator: ",")
+                }
+            } footer: {
+                Text("Ziehen zum Sortieren. Die ersten \(AppSection.barCount) stehen unten in der Leiste, der Rest unter „Mehr“.")
+            }
+            Section {
+                Button("Standard wiederherstellen") { orderRaw = AppSection.defaultOrder }
+            }
+        }
+        #if os(iOS)
+        .environment(\.editMode, .constant(.active))
+        #endif
+        .navigationTitle("Leiste anpassen")
     }
 }

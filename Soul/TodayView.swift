@@ -23,9 +23,13 @@ struct TodayView: View {
     @State private var showPull = false
 
     var body: some View {
-        NavigationStack {
+        MaybeStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                // Abstände – überall gleich:
+                //   Gap.section (20) zwischen Blöcken (Kopf, Stunden-Karte, jeder Abschnitt)
+                //   Gap.head    (10) von der Überschrift zum ersten Element
+                //   Gap.item     (8) zwischen Karten
+                VStack(alignment: .leading, spacing: Gap.section) {
                     PageHeader(title: "Heute", subtitle: "\(longDate) · \(store.doneToday.count) erledigt") {
                         Button { showSettings = true } label: {
                             Image(systemName: "gearshape").font(.system(size: 17)).foregroundStyle(.secondary)
@@ -35,41 +39,45 @@ struct TodayView: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    statsCard.padding(.bottom, 6)
+                    statsCard
                     if let live = liveOutsideList { card(live) }
 
-                    sectionHead("Projekt-Aufgaben", count: store.todayProjectTasks.count)
-                    if store.activeProjects.isEmpty {
-                        Text("Noch kein Projekt. Leg eins unter Mehr → Projekte an, dann landen hier deine Projekt-Aufgaben.")
-                            .font(.small).foregroundStyle(.secondary).card()
-                    } else {
-                        CaptureCard(placeholder: "Aufgabe für ein Projekt…", title: $projectTitle,
-                                    duration: $newDuration, projects: store.activeProjects,
-                                    projectId: selectedProjectBinding) { addProjectTask() }
-                    }
-                    ForEach(store.todayProjectTasks) { t in card(t) }
-
-                    sectionHead("Sonstiges", count: store.todayOtherTasks.count) { eye($hideOther) }
-                    if hideOther {
-                        Text(store.todayOtherTasks.isEmpty ? "Ausgeblendet" : "\(store.todayOtherTasks.count) ausgeblendet")
-                            .font(.small).foregroundStyle(.secondary).padding(.horizontal, 4)
-                    } else {
-                        CaptureCard(placeholder: "Sonstiges: Einkaufen, Mails, Haushalt…", title: $otherTitle,
-                                    duration: $newDuration, projects: [], projectId: .constant(nil)) {
-                            store.addToday(title: otherTitle, projectId: nil, duration: newDuration)
-                            otherTitle = ""
+                    section("Projekt-Aufgaben", count: store.todayProjectTasks.count) {
+                        if store.activeProjects.isEmpty {
+                            Text("Noch kein Projekt. Leg eins unter Mehr → Projekte an, dann landen hier deine Projekt-Aufgaben.")
+                                .font(.small).foregroundStyle(.secondary).card()
+                        } else {
+                            CaptureCard(placeholder: "Aufgabe für ein Projekt…", title: $projectTitle,
+                                        duration: $newDuration, projects: store.activeProjects,
+                                        projectId: selectedProjectBinding) { addProjectTask() }
                         }
-                        ForEach(store.todayOtherTasks) { t in card(t) }
+                        ForEach(store.todayProjectTasks) { t in card(t) }
+                    }
+
+                    section("Sonstiges", count: store.todayOtherTasks.count, extra: { eye($hideOther) }) {
+                        if hideOther {
+                            Text(store.todayOtherTasks.isEmpty ? "Ausgeblendet" : "\(store.todayOtherTasks.count) ausgeblendet")
+                                .font(.small).foregroundStyle(.secondary)
+                        } else {
+                            CaptureCard(placeholder: "Sonstiges: Einkaufen, Mails, Haushalt…", title: $otherTitle,
+                                        duration: $newDuration, projects: [], projectId: .constant(nil)) {
+                                store.addToday(title: otherTitle, projectId: nil, duration: newDuration)
+                                otherTitle = ""
+                            }
+                            ForEach(store.todayOtherTasks) { t in card(t) }
+                        }
                     }
 
                     if !store.appointmentsToday.isEmpty {
-                        sectionHead("Termine heute", count: store.appointmentsToday.count) { eye($hideApps) }
-                        if !hideApps { appointments }
+                        section("Termine heute", count: store.appointmentsToday.count, extra: { eye($hideApps) }) {
+                            if !hideApps { appointments }
+                        }
                     }
 
                     if !store.doneToday.isEmpty {
-                        sectionHead("Erledigt heute", count: store.doneToday.count) { eye($hideDone) }
-                        if !hideDone { doneList }
+                        section("Erledigt heute", count: store.doneToday.count, extra: { eye($hideDone) }) {
+                            if !hideDone { doneList }
+                        }
                     }
 
                     let undated = store.inbox.sorted(by: Prio.byPrio)
@@ -81,9 +89,7 @@ struct TodayView: View {
                 .frame(maxWidth: .infinity)
             }
             .background(Theme.background)
-            #if os(iOS)
-            .toolbar(.hidden, for: .navigationBar)
-            #endif
+            .hideBarUnlessPushed()
             .sheet(item: $editing) { t in
                 TaskEditor(store: store, task: t, projects: store.activeProjects,
                            onSave: { store.update($0) }, onDelete: { store.delete(t) })
@@ -194,7 +200,7 @@ struct TodayView: View {
 
     /// "Ohne Datum": aufklappbar, mit "+ Heute" (wie details.pull)
     func pullSection(_ items: [TaskItem]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Gap.head) {
             Button { withAnimation { showPull.toggle() } } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
@@ -206,7 +212,6 @@ struct TodayView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .padding(.top, 12)
             if showPull {
                 VStack(spacing: 0) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { i, t in
@@ -239,12 +244,20 @@ struct TodayView: View {
         Button { hidden.wrappedValue.toggle() } label: {
             Image(systemName: hidden.wrappedValue ? "eye.slash" : "eye").font(.system(size: 15))
                 .frame(width: 30, height: 30)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain).foregroundStyle(.secondary)
+        .padding(.vertical, -6)          // größere Tippfläche, ohne die Zeile höher zu machen
     }
 
-    func sectionHead(_ title: String, count: Int) -> some View {
-        sectionHead(title, count: count) { EmptyView() }
+    /// Abschnitt: Überschrift + Inhalt, mit festen Abständen (siehe Gap)
+    func section<Extra: View, Content: View>(_ title: String, count: Int,
+                                             @ViewBuilder extra: () -> Extra = { EmptyView() },
+                                             @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: Gap.head) {
+            sectionHead(title, count: count, extra: extra)
+            VStack(alignment: .leading, spacing: Gap.item) { content() }
+        }
     }
 
     func sectionHead<Extra: View>(_ title: String, count: Int, @ViewBuilder extra: () -> Extra) -> some View {
@@ -254,8 +267,6 @@ struct TodayView: View {
             Spacer()
             extra()
         }
-        .frame(minHeight: 30)
-        .padding(.top, 12)
     }
 
     /// Läuft ein Timer für etwas, das nicht in der Heute-Liste steht? Dann oben extra anzeigen.

@@ -10,16 +10,17 @@ import SwiftUI
 
 struct PlanView: View {
     let store: TaskStore
-    @AppStorage("sortMode") private var sortRaw = PlanSort.prio.rawValue
+    @AppStorage("sortMode") private var sortRaw = PlanSort.time.rawValue
+    @AppStorage("planHideRepeat") private var hideRepeat = false
     @AppStorage("workStart") private var workStart = 9
     @AppStorage("workEnd") private var workEnd = 17
     @State private var start = DateText.today()
     @State private var editing: TaskItem?
 
-    var sort: PlanSort { PlanSort(rawValue: sortRaw) ?? .prio }
+    var sort: PlanSort { PlanSort.from(sortRaw) }
 
     var body: some View {
-        NavigationStack {
+        MaybeStack {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 12) {
                     PageHeader(title: "Woche planen", subtitle: rangeLabel)
@@ -28,9 +29,9 @@ struct PlanView: View {
 
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(alignment: .top, spacing: 10) {
-                            if start <= DateText.today(), !store.overdue.isEmpty { overdueColumn }
+                            if start <= DateText.today(), !overdue.isEmpty { overdueColumn }
                             ForEach(days, id: \.self) { d in
-                                DayColumn(store: store, day: d, sort: sort, workStart: workStart, workEnd: workEnd,
+                                DayColumn(store: store, day: d, sort: sort, hideRepeat: hideRepeat, workStart: workStart, workEnd: workEnd,
                                           onOpen: { editing = $0 },
                                           onManual: { if sort != .manual { sortRaw = PlanSort.manual.rawValue } })
                             }
@@ -43,9 +44,7 @@ struct PlanView: View {
                 .padding(.bottom, 40)
             }
             .background(Theme.background)
-            #if os(iOS)
-            .toolbar(.hidden, for: .navigationBar)
-            #endif
+            .hideBarUnlessPushed()
             .sheet(item: $editing) { t in
                 TaskEditor(store: store, task: t, projects: store.activeProjects,
                            onSave: { store.update($0) }, onDelete: { store.delete(t) })
@@ -54,16 +53,32 @@ struct PlanView: View {
     }
 
     var days: [String] { (0..<7).map { DateText.addDays(start, $0) } }
+    var overdue: [TaskItem] { hideRepeat ? store.overdue.filter { $0.repeatRule.isEmpty } : store.overdue }
 
     /// Sortierung + Wochen blättern
     var controls: some View {
         HStack(spacing: 10) {
-            Picker("Sortierung", selection: $sortRaw) {
+            Picker("Sortierung", selection: Binding(get: { sort.rawValue }, set: { sortRaw = $0 })) {
                 ForEach(PlanSort.allCases) { Text($0.label).tag($0.rawValue) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(maxWidth: 260)
+            .frame(maxWidth: 140)
+            // Wiederkehrende Aufgaben ein-/ausblenden
+            Button { withAnimation(.snappy(duration: 0.2)) { hideRepeat.toggle() } } label: {
+                Image(systemName: "repeat")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(hideRepeat ? Color.secondary : Theme.accent)
+                    .frame(width: 32, height: 32)
+                    .background(hideRepeat ? Theme.card : Theme.accent.opacity(0.14), in: Circle())
+                    .overlay {
+                        if hideRepeat {
+                            Rectangle().fill(Color.secondary).frame(width: 1.5, height: 20).rotationEffect(.degrees(-45))
+                        }
+                    }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(hideRepeat ? "Wiederkehrende einblenden" : "Wiederkehrende ausblenden")
             Spacer(minLength: 0)
             circleButton("chevron.left") { start = DateText.addDays(start, -7) }
             Button("Heute") { start = DateText.today() }
@@ -86,9 +101,9 @@ struct PlanView: View {
             HStack {
                 Text("Überfällig").font(.cardHeading).foregroundStyle(.red)
                 Spacer()
-                Text("\(store.overdue.count)").foregroundStyle(.secondary)
+                Text("\(overdue.count)").foregroundStyle(.secondary)
             }
-            ForEach(store.overdue) { t in
+            ForEach(overdue) { t in
                 PlanCard(store: store, task: t, showDate: true) { editing = t }
             }
         }
@@ -118,6 +133,7 @@ struct DayColumn: View {
     let store: TaskStore
     let day: String
     let sort: PlanSort
+    var hideRepeat = false
     let workStart: Int
     let workEnd: Int
     let onOpen: (TaskItem) -> Void
@@ -150,10 +166,10 @@ struct DayColumn: View {
                     newTitle = ""
                 }
 
-            ForEach(store.planRepeats(day)) { t in
+            ForEach(hideRepeat ? [] : store.planRepeats(day)) { t in
                 PlanCard(store: store, task: t, preview: true) { onOpen(t) }
             }
-            ForEach(store.planOpen(day, sort)) { t in
+            ForEach(visible(store.planOpen(day, sort))) { t in
                 PlanCard(store: store, task: t) { onOpen(t) }
                     // Auf eine Karte fallen lassen = davor einsortieren (schaltet auf "Eigene")
                     .dropDestination(for: String.self) { ids, _ in
@@ -163,7 +179,7 @@ struct DayColumn: View {
                         return true
                     }
             }
-            ForEach(store.planDone(day)) { t in
+            ForEach(visible(store.planDone(day))) { t in
                 PlanCard(store: store, task: t) { onOpen(t) }
             }
             // Freie Fläche unten, damit man auch in leere Tage gut fallen lassen kann
@@ -188,6 +204,8 @@ struct DayColumn: View {
             return true
         } isTargeted: { targeted = $0 }
     }
+
+    func visible(_ list: [TaskItem]) -> [TaskItem] { hideRepeat ? list.filter { $0.repeatRule.isEmpty } : list }
 
     var weekdayShort: String { ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"][DateText.weekday(day)] }
     var dayNumber: String { String(Int(day.suffix(2)) ?? 0) }
