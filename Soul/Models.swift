@@ -94,6 +94,10 @@ nonisolated enum Fmt {
         let h = total / 60, m = total % 60
         return h == 0 ? "\(m)m" : String(format: "%dh %02dm", h, m)
     }
+    /// Minuten wie fmtMinutes(): "45m", "4h", "4h 30m"
+    static func minutes(_ min: Int) -> String {
+        min >= 60 ? "\(min / 60)h" + (min % 60 > 0 ? " \(min % 60)m" : "") : "\(min)m"
+    }
     /// Laufende Uhr: "12:05" bzw. "1:02:09"
     static func clock(_ ms: Double) -> String {
         let s = max(0, Int(ms / 1000))
