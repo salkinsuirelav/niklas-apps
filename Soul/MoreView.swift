@@ -29,9 +29,11 @@ struct MoreView: View {
                         Label("Einstellungen", systemImage: "gearshape")
                     }
                 }
+                Section {
+                    NavigationLink { FinanceView() } label: { Label("Finanzen", systemImage: "wallet.bifold") }
+                }
                 Section("Kommt noch") {
                     Label("Mail", systemImage: "envelope").foregroundStyle(.secondary)
-                    Label("Finanzen", systemImage: "wallet.bifold").foregroundStyle(.secondary)
                 }
             }
             .navigationTitle("Mehr")
