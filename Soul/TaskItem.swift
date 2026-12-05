@@ -77,35 +77,87 @@ nonisolated enum DateText {
         return c
     }()
 
-    private static func formatter(_ format: String) -> DateFormatter {
-        let f = DateFormatter()
-        f.calendar = calendar
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = .current
-        f.dateFormat = format
-        return f
+    // Schnell: Datum als Text "YYYY-MM-DD" direkt mit Ganzzahlen rechnen (kein DateFormatter).
+    // Ein DateFormatter pro Aufruf war die große Bremse: Plan und Kalender rechnen tausende Daten pro Bildschirm.
+
+    /// "2026-12-05" → (2026, 12, 5)
+    static func parts(_ s: String) -> (y: Int, m: Int, d: Int)? {
+        let u = Array(s.utf8)
+        guard u.count == 10, u[4] == 45, u[7] == 45 else { return nil }   // 45 = "-"
+        func num(_ r: Range<Int>) -> Int? {
+            var v = 0
+            for i in r { let c = Int(u[i]) - 48; guard c >= 0 && c <= 9 else { return nil }; v = v * 10 + c }
+            return v
+        }
+        guard let y = num(0..<4), let m = num(5..<7), let d = num(8..<10), (1...12).contains(m) else { return nil }
+        return (y, m, d)
+    }
+    static func make(_ y: Int, _ m: Int, _ d: Int) -> String {
+        let pad = { (v: Int) in v < 10 ? "0\(v)" : "\(v)" }
+        return "\(y)-\(pad(m))-\(pad(d))"
+    }
+    /// Tage seit 1970-01-01 (Algorithmus von Howard Hinnant)
+    static func dayNumber(_ y0: Int, _ m: Int, _ d: Int) -> Int {
+        let y = m <= 2 ? y0 - 1 : y0
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yoe = y - era * 400
+        let doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        return era * 146097 + doe - 719468
+    }
+    static func civil(_ z0: Int) -> (Int, Int, Int) {
+        let z = z0 + 719468
+        let era = (z >= 0 ? z : z - 146096) / 146097
+        let doe = z - era * 146097
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        let mp = (5 * doy + 2) / 153
+        let d = doy - (153 * mp + 2) / 5 + 1
+        let m = mp + (mp < 10 ? 3 : -9)
+        return (yoe + era * 400 + (m <= 2 ? 1 : 0), m, d)
     }
 
-    static func string(from date: Date) -> String { formatter("yyyy-MM-dd").string(from: date) }
-    static func date(from s: String) -> Date? { formatter("yyyy-MM-dd").date(from: s) }
-    static func timeString(from date: Date) -> String { formatter("HH:mm").string(from: date) }
-    static func time(from s: String) -> Date? { formatter("HH:mm").date(from: s) }
+    static func string(from date: Date) -> String {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        return make(c.year ?? 1970, c.month ?? 1, c.day ?? 1)
+    }
+    static func date(from s: String) -> Date? {
+        guard let p = parts(s) else { return nil }
+        return calendar.date(from: DateComponents(year: p.y, month: p.m, day: p.d))
+    }
+    static func timeString(from date: Date) -> String {
+        let c = calendar.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+    }
+    static func time(from s: String) -> Date? {
+        let p = s.split(separator: ":")
+        guard p.count == 2, let h = Int(p[0]), let m = Int(p[1]) else { return nil }
+        return calendar.date(bySettingHour: h, minute: m, second: 0, of: Date())
+    }
 
     static func today() -> String { string(from: Date()) }
 
     static func addDays(_ s: String, _ n: Int) -> String {
-        guard let d = date(from: s), let r = calendar.date(byAdding: .day, value: n, to: d) else { return s }
-        return string(from: r)
+        guard let p = parts(s) else { return s }
+        let (y, m, d) = civil(dayNumber(p.y, p.m, p.d) + n)
+        return make(y, m, d)
     }
     static func addMonths(_ s: String, _ n: Int) -> String {
         guard let d = date(from: s), let r = calendar.date(byAdding: .month, value: n, to: d) else { return s }
         return string(from: r)
     }
-    /// 0 = Montag … 6 = Sonntag (wie in der PWA)
+    /// 0 = Montag … 6 = Sonntag (wie in der PWA). 1970-01-01 war ein Donnerstag (= 3).
     static func weekday(_ s: String) -> Int {
-        guard let d = date(from: s) else { return 0 }
-        return (calendar.component(.weekday, from: d) + 5) % 7   // Apple: 1 = Sonntag
+        guard let p = parts(s) else { return 0 }
+        return ((dayNumber(p.y, p.m, p.d) % 7) + 7 + 3) % 7
     }
+
+    nonisolated(unsafe) private static let labelFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "de_DE")
+        f.setLocalizedDateFormatFromTemplate("EEE d MMM")
+        return f
+    }()
 
     static func label(_ s: String) -> String {
         let t = today()
@@ -113,10 +165,7 @@ nonisolated enum DateText {
         if s == addDays(t, 1) { return "Morgen" }
         if s == addDays(t, -1) { return "Gestern" }
         guard let d = date(from: s) else { return s }
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "de_DE")
-        f.setLocalizedDateFormatFromTemplate("EEE d MMM")
-        return f.string(from: d)
+        return labelFormatter.string(from: d)
     }
 }
 

@@ -67,7 +67,7 @@ nonisolated struct Sub: Identifiable, Sendable {
 
     /// Alle Abbuchungs-Tage in [from, to)
     func chargeDays(from: String, to: String) -> [String] {
-        guard !anchor.isEmpty else { return [] }
+        guard DateText.parts(anchor) != nil else { return [] }   // kaputtes Datum: sonst Endlosschleife
         let first = trial ? anchor : (since.map { $0 < anchor ? $0 : anchor } ?? anchor)
         let lo = max(from, first)
         let hi = end.map { min($0, to) } ?? to
