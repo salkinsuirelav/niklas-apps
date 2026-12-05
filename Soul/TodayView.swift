@@ -18,96 +18,133 @@ struct TodayView: View {
     @State private var projectTitle = ""
     @State private var otherTitle = ""
     @State private var editing: TaskItem?
+    @State private var creating: TaskItem?
     @State private var focusing: TaskItem?
     @State private var showSettings = false
     @State private var showPull = false
 
     var body: some View {
         MaybeStack {
-            ScrollView {
-                // Abstände – überall gleich:
-                //   Gap.section (20) zwischen Blöcken (Kopf, Stunden-Karte, jeder Abschnitt)
-                //   Gap.head    (10) von der Überschrift zum ersten Element
-                //   Gap.item     (8) zwischen Karten
-                VStack(alignment: .leading, spacing: Gap.section) {
-                    PageHeader(title: "Heute", subtitle: "\(longDate) · \(store.doneToday.count) erledigt") {
-                        Button { showSettings = true } label: {
-                            Image(systemName: "gearshape").font(.system(size: 17)).foregroundStyle(.secondary)
-                                .frame(width: 36, height: 36)
-                                .background(Theme.card, in: Circle())
-                                .shadow(color: .black.opacity(0.06), radius: 4, y: 1)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    statsCard
-                    if let live = liveOutsideList { card(live) }
-
-                    section("Projekt-Aufgaben", count: store.todayProjectTasks.count) {
-                        if store.activeProjects.isEmpty {
-                            Text("Noch kein Projekt. Leg eins unter Mehr → Projekte an, dann landen hier deine Projekt-Aufgaben.")
-                                .font(.small).foregroundStyle(.secondary).card()
-                        } else {
-                            CaptureCard(placeholder: "Aufgabe für ein Projekt…", title: $projectTitle,
-                                        duration: $newDuration, projects: store.activeProjects,
-                                        projectId: selectedProjectBinding) { addProjectTask() }
-                        }
-                        ForEach(store.todayProjectTasks) { t in card(t) }
-                    }
-
-                    section("Sonstiges", count: store.todayOtherTasks.count, extra: { eye($hideOther) }) {
-                        if hideOther {
-                            Text(store.todayOtherTasks.isEmpty ? "Ausgeblendet" : "\(store.todayOtherTasks.count) ausgeblendet")
-                                .font(.small).foregroundStyle(.secondary)
-                        } else {
-                            CaptureCard(placeholder: "Sonstiges: Einkaufen, Mails, Haushalt…", title: $otherTitle,
-                                        duration: $newDuration, projects: [], projectId: .constant(nil)) {
-                                store.addToday(title: otherTitle, projectId: nil, duration: newDuration)
-                                otherTitle = ""
-                            }
-                            ForEach(store.todayOtherTasks) { t in card(t) }
-                        }
-                    }
-
-                    if !store.appointmentsToday.isEmpty {
-                        section("Termine heute", count: store.appointmentsToday.count, extra: { eye($hideApps) }) {
-                            if !hideApps { appointments }
-                        }
-                    }
-
-                    if !store.doneToday.isEmpty {
-                        section("Erledigt heute", count: store.doneToday.count, extra: { eye($hideDone) }) {
-                            if !hideDone { doneList }
-                        }
-                    }
-
-                    let undated = store.inbox.sorted(by: Prio.byPrio)
-                    if !undated.isEmpty { pullSection(undated) }
+            content
+                .background(Theme.background)
+                .hideBarUnlessPushed()
+                .sheet(item: $editing) { t in
+                    TaskEditor(store: store, task: t, projects: store.activeProjects,
+                               onSave: { store.update($0) }, onDelete: { store.delete(t) })
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 40)
-                .frame(maxWidth: 760)
-                .frame(maxWidth: .infinity)
-            }
-            .background(Theme.background)
-            .hideBarUnlessPushed()
-            .sheet(item: $editing) { t in
-                TaskEditor(store: store, task: t, projects: store.activeProjects,
-                           onSave: { store.update($0) }, onDelete: { store.delete(t) })
-            }
-            .sheet(isPresented: $showSettings) {
-                NavigationStack {
-                    SettingsView(store: store)
-                        .toolbar { Button("Fertig") { showSettings = false } }
+                .sheet(item: $creating) { t in
+                    TaskEditor(store: store, task: t, projects: store.activeProjects) { new in store.add(new) }
                 }
-                #if os(macOS)
-                .frame(minWidth: 460, minHeight: 520)
+                .sheet(isPresented: $showSettings) {
+                    NavigationStack {
+                        SettingsView(store: store)
+                            .toolbar { Button("Fertig") { showSettings = false } }
+                    }
+                    #if os(macOS)
+                    .frame(minWidth: 460, minHeight: 520)
+                    #endif
+                }
+                #if os(iOS)
+                .fullScreenCover(item: $focusing) { t in focusCover(t) }
+                #else
+                .sheet(item: $focusing) { t in focusCover(t).frame(minWidth: 480, minHeight: 420) }
                 #endif
+        }
+    }
+
+    // Abstände – überall gleich:
+    //   Gap.section (20) zwischen Blöcken (Kopf, Stunden-Karte, jeder Abschnitt)
+    //   Gap.head    (10) von der Überschrift zum ersten Element
+    //   Gap.item     (8) zwischen Karten
+    @ViewBuilder var content: some View {
+        #if os(macOS)
+        // Mac wie die PWA am Desktop (.today-grid): Liste links, „Kalender heute“ rechts (300 pt).
+        // Der Kopf bleibt stehen, beide Spalten scrollen für sich.
+        VStack(alignment: .leading, spacing: Gap.section) {
+            header.page()
+            HStack(alignment: .top, spacing: 24) {
+                ScrollView {
+                    mainColumn.padding(.leading, Gap.page).padding(.bottom, 40)
+                }
+                VStack(alignment: .leading, spacing: Gap.head) {
+                    Text("Kalender heute").font(.sectionTitle)
+                    CalendarGrid(store: store, days: [DateText.today()], onOpen: { editing = $0 }, onCreate: { creating = $0 })
+                }
+                .frame(width: 300)
+                .padding(.trailing, Gap.page)
+                .padding(.bottom, 16)
             }
-            #if os(iOS)
-            .fullScreenCover(item: $focusing) { t in focusCover(t) }
-            #else
-            .sheet(item: $focusing) { t in focusCover(t).frame(minWidth: 480, minHeight: 420) }
-            #endif
+        }
+        #else
+        ScrollView {
+            VStack(alignment: .leading, spacing: Gap.section) {
+                header
+                mainColumn
+            }
+            .page()
+            .padding(.bottom, 40)
+        }
+        #endif
+    }
+
+    var header: some View {
+        PageHeader(title: "Heute", subtitle: "\(longDate) · \(store.doneToday.count) erledigt") {
+            Button { showSettings = true } label: {
+                Image(systemName: "gearshape").font(.system(size: 17)).foregroundStyle(.secondary)
+                    .frame(width: 36, height: 36)
+                    .background(Theme.card, in: Circle())
+                    .shadow(color: .black.opacity(0.06), radius: 4, y: 1)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    /// Stunden-Karte + alle Abschnitte
+    var mainColumn: some View {
+        VStack(alignment: .leading, spacing: Gap.section) {
+            statsCard
+            if let live = liveOutsideList { card(live) }
+
+            section("Projekt-Aufgaben", count: store.todayProjectTasks.count) {
+                if store.activeProjects.isEmpty {
+                    Text("Noch kein Projekt. Leg eins unter Mehr → Projekte an, dann landen hier deine Projekt-Aufgaben.")
+                        .font(.small).foregroundStyle(.secondary).card()
+                } else {
+                    CaptureCard(placeholder: "Aufgabe für ein Projekt…", title: $projectTitle,
+                                duration: $newDuration, projects: store.activeProjects,
+                                projectId: selectedProjectBinding) { addProjectTask() }
+                }
+                ForEach(store.todayProjectTasks) { t in card(t) }
+            }
+
+            section("Sonstiges", count: store.todayOtherTasks.count, extra: { eye($hideOther) }) {
+                if hideOther {
+                    Text(store.todayOtherTasks.isEmpty ? "Ausgeblendet" : "\(store.todayOtherTasks.count) ausgeblendet")
+                        .font(.small).foregroundStyle(.secondary)
+                } else {
+                    CaptureCard(placeholder: "Sonstiges: Einkaufen, Mails, Haushalt…", title: $otherTitle,
+                                duration: $newDuration, projects: [], projectId: .constant(nil)) {
+                        store.addToday(title: otherTitle, projectId: nil, duration: newDuration)
+                        otherTitle = ""
+                    }
+                    ForEach(store.todayOtherTasks) { t in card(t) }
+                }
+            }
+
+            if !store.appointmentsToday.isEmpty {
+                section("Termine heute", count: store.appointmentsToday.count, extra: { eye($hideApps) }) {
+                    if !hideApps { appointments }
+                }
+            }
+
+            if !store.doneToday.isEmpty {
+                section("Erledigt heute", count: store.doneToday.count, extra: { eye($hideDone) }) {
+                    if !hideDone { doneList }
+                }
+            }
+
+            let undated = store.inbox.sorted(by: Prio.byPrio)
+            if !undated.isEmpty { pullSection(undated) }
         }
     }
 

@@ -23,7 +23,13 @@ struct ContentView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 store.refreshDayIfNeeded()
+                #if os(iOS)
                 Task { await store.replanReminders(force: true) }
+                #else
+                // Am Mac wird die App bei jedem Fensterwechsel „aktiv“ – dort nur neu planen,
+                // wenn sich Termine geändert haben (sonst jedes Mal 60 Mitteilungen neu anlegen).
+                Task { await store.replanReminders() }
+                #endif
             }
         }
     }

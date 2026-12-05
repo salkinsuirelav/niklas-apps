@@ -53,8 +53,14 @@ struct SettingsView: View {
             .onChange(of: appearance) { (Appearance(rawValue: appearance) ?? .system).apply() }
 
             Section {
-                NavigationLink { TabBarEditor() } label: { Label("Leiste anpassen", systemImage: "list.bullet") }
-            } header: { Text("Leiste") } footer: { Text("Welche Bereiche unten in der Leiste stehen. Der Rest ist unter „Mehr“.") }
+                NavigationLink { TabBarEditor() } label: { Label(TabBarEditor.title, systemImage: "list.bullet") }
+            } header: { Text("Leiste") } footer: {
+                #if os(macOS)
+                Text("Reihenfolge der Bereiche in der Seitenleiste.")
+                #else
+                Text("Welche Bereiche unten in der Leiste stehen. Der Rest ist unter „Mehr“.")
+                #endif
+            }
 
             Section("Zeit") {
                 Stepper("Wochenziel: \(weeklyGoal) h", value: $weeklyGoal, in: 1...80)
@@ -91,6 +97,12 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        #if os(macOS)
+        .frame(maxWidth: 680)                              // wie .settings { max-width: 640px }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.background)
+        .scrollContentBackground(.hidden)
+        #endif
         .navigationTitle("Einstellungen")
         .task {
             guard !loaded, let uid = store.currentUID else { return }

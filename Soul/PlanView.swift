@@ -24,8 +24,8 @@ struct PlanView: View {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 12) {
                     PageHeader(title: "Woche planen", subtitle: rangeLabel)
-                        .padding(.horizontal, 16)
-                    controls.padding(.horizontal, 16)
+                        .padding(.horizontal, Gap.page)
+                    controls.padding(.horizontal, Gap.page)
 
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(alignment: .top, spacing: 10) {
@@ -37,11 +37,14 @@ struct PlanView: View {
                             }
                         }
                         .scrollTargetLayout()
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, Gap.page)
                     }
                     .scrollTargetBehavior(.viewAligned)
                 }
                 .padding(.bottom, 40)
+                #if os(macOS)
+                .padding(.top, 12)
+                #endif
             }
             .background(Theme.background)
             .hideBarUnlessPushed()

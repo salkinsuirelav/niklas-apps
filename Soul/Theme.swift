@@ -12,15 +12,14 @@ enum Theme {
     static let background = Color(uiColor: .systemGroupedBackground)
     static let card = Color(uiColor: .secondarySystemGroupedBackground)
     static let field = Color(uiColor: .tertiarySystemFill)
-    #else
-    static let background = Color(nsColor: .windowBackgroundColor)
-    static let card = Color(nsColor: .controlBackgroundColor)
-    static let field = Color(nsColor: .quaternaryLabelColor).opacity(0.5)
-    #endif
-    #if os(iOS)
     static let fieldBox = Color(uiColor: .tertiarySystemGroupedBackground)
     #else
-    static let fieldBox = Color(nsColor: .quaternaryLabelColor).opacity(0.35)
+    // Mac: Farben 1:1 aus dem PWA-Design (hero.css) – die System-Farben vom Mac sind
+    // im Dunkelmodus fast gleich, dann sieht man keine Karten mehr.
+    static let background = Color(light: "#f5f5f5", dark: "#060607")   // --h-bg
+    static let card = Color(light: "#ffffff", dark: "#18181b")         // --h-surface
+    static let field = Color(light: "#ebebec", dark: "#27272a")        // --h-default
+    static let fieldBox = Color(light: "#efeff0", dark: "#232325")     // --h-surface-2
     #endif
     static let accent = Color(hex: "#0090ff")
     static let radius: CGFloat = 18
@@ -31,6 +30,35 @@ enum Gap {
     static let section: CGFloat = 20   // zwischen Blöcken (Kopf, Karten-Gruppen, Abschnitte)
     static let head: CGFloat = 10      // Überschrift → erstes Element
     static let item: CGFloat = 8       // zwischen Karten
+    #if os(macOS)
+    static let page: CGFloat = 36      // Seitenrand links/rechts (main { padding: 28px 36px } am Desktop)
+    #else
+    static let page: CGFloat = 16
+    #endif
+}
+
+/// Seitenrand + Breite. iPhone: schmal und mittig. Mac: wie die PWA am Desktop – links bündig,
+/// so breit wie das Fenster (optional mit Obergrenze `mac`, damit Text nicht endlos lang wird).
+struct PageLayout: ViewModifier {
+    var maxWidth: CGFloat = 760
+    var mac: CGFloat = .infinity
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content
+            .padding(.horizontal, Gap.page)
+            .padding(.top, 12)
+            .frame(maxWidth: mac, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        #else
+        content
+            .padding(.horizontal, Gap.page)
+            .frame(maxWidth: maxWidth)
+            .frame(maxWidth: .infinity)
+        #endif
+    }
+}
+extension View {
+    func page(maxWidth: CGFloat = 760, mac: CGFloat = .infinity) -> some View { modifier(PageLayout(maxWidth: maxWidth, mac: mac)) }
 }
 
 /// Farbe mit eigenem Wert für Hell und Dunkel (wie die CSS-Variablen der PWA)
@@ -72,7 +100,11 @@ enum Appearance: String, CaseIterable, Identifiable {
 /// Schriftgrößen wie in der PWA (app.css). Feste Größen statt .title3 & Co.,
 /// weil die System-Stile auf dem iPhone deutlich größer sind als die Web-App.
 extension Font {
+    #if os(macOS)
+    static let pageTitle = Font.system(size: 30, weight: .bold)        // .head h1 (Desktop)
+    #else
     static let pageTitle = Font.system(size: 28, weight: .bold)        // .head h1 (Handy)
+    #endif
     static let sectionTitle = Font.system(size: 18, weight: .bold)     // „Projekt-Aufgaben“
     static let cardHeading = Font.system(size: 15, weight: .semibold)  // Überschrift in einer Karte
     static let taskTitle = Font.system(size: 15, weight: .medium)      // .tcard .t

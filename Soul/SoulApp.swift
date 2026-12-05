@@ -33,6 +33,9 @@ struct SoulApp: App {
                 .onAppear { (Appearance(rawValue: appearance) ?? .system).apply() }
                 .onChange(of: appearance) { (Appearance(rawValue: appearance) ?? .system).apply() }
         }
+        #if os(macOS)
+        .defaultSize(width: 1280, height: 820)
+        #endif
         #if os(iOS)
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { Self.scheduleRefresh() }
