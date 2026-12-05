@@ -171,7 +171,7 @@ final class TaskStore {
         try await Auth.auth().signIn(withEmail: email, password: password).user.email
     }
 
-    /// Für die Hintergrund-Aktualisierung (MyApp.swift): einmal alles laden
+    /// Für die Hintergrund-Aktualisierung (SoulApp.swift): einmal alles laden
     nonisolated static func fetchTasks(uid: String) async throws -> [TaskItem] {
         try await tasksRef(uid).getDocuments().documents.map { TaskItem(id: $0.documentID, data: $0.data()) }
     }
