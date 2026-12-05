@@ -16,7 +16,7 @@ struct MoreView: View {
                             NavigationLink {
                                 s.content(store: store).environment(\.inMore, true)
                             } label: {
-                                Label(s.title, systemImage: s.symbol)
+                                Label(s.title, image: s.pwaAsset)
                             }
                         }
                     }

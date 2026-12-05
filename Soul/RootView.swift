@@ -35,6 +35,9 @@ enum AppSection: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Asset-Name des PWA-Symbols (Linien-Icons wie in der PWA und der Mac-Seitenleiste)
+    var pwaAsset: String { "pwa-" + pwaIcon }
+
     static let barCount = 4
     static let defaultOrder = AppSection.allCases.map(\.rawValue).joined(separator: ",")
 
@@ -97,7 +100,7 @@ struct RootView: View {
         let bar = Array(order.prefix(AppSection.barCount))
         return TabView(selection: $selection) {
             ForEach(bar) { s in
-                Tab(s.title, systemImage: s.symbol, value: s.rawValue) { s.tab(store: store) }
+                Tab(s.title, image: s.pwaAsset, value: s.rawValue) { s.tab(store: store) }
             }
             Tab("Mehr", systemImage: "square.grid.2x2", value: "more") {
                 MoreView(store: store, sections: Array(order.dropFirst(AppSection.barCount)))
@@ -169,7 +172,7 @@ struct TabBarEditor: View {
             Section {
                 ForEach(Array(order.enumerated()), id: \.element) { i, s in
                     HStack(spacing: 12) {
-                        Image(systemName: s.symbol).frame(width: 24).foregroundStyle(Theme.accent)
+                        Image(s.pwaAsset).renderingMode(.template).resizable().scaledToFit().frame(width: 20, height: 20).frame(width: 24).foregroundStyle(Theme.accent)
                         Text(s.title)
                         Spacer()
                         #if os(iOS)
@@ -201,5 +204,20 @@ struct TabBarEditor: View {
         .environment(\.editMode, .constant(.active))
         #endif
         .navigationTitle(TabBarEditor.title)
+    }
+}
+
+extension AppSection {
+    /// Name des PWA-Symbols (NAV in js/nav.js)
+    var pwaIcon: String {
+        switch self {
+        case .today: "sun"
+        case .mail: "mail"
+        case .plan: "board"
+        case .calendar: "calendar"
+        case .projects: "folder"
+        case .review: "chart"
+        case .finance: "wallet"
+        }
     }
 }

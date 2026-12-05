@@ -222,20 +222,6 @@ struct PWAIcon: View {
     }
 }
 
-extension AppSection {
-    /// Name des PWA-Symbols (NAV in js/nav.js)
-    var pwaIcon: String {
-        switch self {
-        case .today: "sun"
-        case .mail: "mail"
-        case .plan: "board"
-        case .calendar: "calendar"
-        case .projects: "folder"
-        case .review: "chart"
-        case .finance: "wallet"
-        }
-    }
-}
 
 /// Symbol einer Seite (Projekte in ihrer Farbe)
 struct RouteIcon: View {
