@@ -1,47 +1,15 @@
-// TaskStore.swift – das "Gehirn" der App (Schritt 3b)
-// Ersetzt den kompletten Inhalt deiner TaskStore.swift.
+// TaskStore.swift – das "Gehirn" der App
 //
-// Aufgabe dieser Datei:
-//   1. Firebase starten
-//   2. Mit deinem bestehenden Tasks-Konto einloggen (dasselbe wie in der Web-App)
-//   3. Deine Tasks aus Firestore laden: users/<deine-ID>/tasks
-//   4. NEU: Erinnerungen planen lassen (siehe Reminders.swift)
+//   1. Login mit deinem bestehenden Tasks-Konto (dasselbe wie in der Web-App)
+//   2. LIVE-Verbindung zu Firestore: ändert sich am Mac/in der PWA etwas, ist es sofort hier
+//   3. Abhaken, Anlegen, Bearbeiten, Löschen – schreibt im selben Format wie die PWA
+//   4. Nach jeder Änderung: Erinnerungen neu planen (Reminders.swift)
 
 import Foundation
 import FirebaseCore
 import FirebaseAuth
 import FirebaseFirestore
 
-// Ein Task, so wie die App ihn braucht. Nur die Felder, die wir gerade nutzen.
-// "nonisolated" = darf auch außerhalb des Haupt-Threads benutzt werden (wichtig fürs Laden im Hintergrund).
-nonisolated struct TaskItem: Identifiable, Sendable {
-    let id: String
-    let title: String
-    let date: String?      // z. B. "2026-12-04" (genau wie in der Web-App gespeichert)
-    let time: String?      // z. B. "14:30"
-    let status: String     // "todo" oder "done"
-    let remind: Int?       // NEU: Minuten vorher. nil = Standard, -1 = keine Erinnerung
-
-    // Text unter dem Titel, z. B. "04.12. · 14:30"
-    var whenText: String? {
-        switch (date, time) {
-        case let (d?, t?): return "\(Self.german(d)) · \(t)"
-        case let (d?, nil): return Self.german(d)
-        default: return nil
-        }
-    }
-
-    // Zum Sortieren: Tasks ohne Datum landen hinten
-    var sortKey: String { (date ?? "9999-99-99") + (time ?? "99:99") }
-
-    static func german(_ iso: String) -> String {
-        let p = iso.split(separator: "-")
-        return p.count == 3 ? "\(p[2]).\(p[1])." : iso
-    }
-}
-
-// @Observable = wenn sich hier etwas ändert, zeichnet SwiftUI den Bildschirm automatisch neu.
-// @MainActor  = alles hier läuft auf dem Haupt-Thread, auf dem auch die Oberfläche läuft.
 @MainActor
 @Observable
 final class TaskStore {
@@ -49,87 +17,172 @@ final class TaskStore {
     var tasks: [TaskItem] = []
     var error: String? = nil
     var isLoading = false
-    var plannedCount = 0       // NEU: wie viele Erinnerungen gerade geplant sind
+    var plannedCount = 0
 
-    // Nur offene Tasks, sortiert nach Datum + Uhrzeit
-    var openTasks: [TaskItem] {
-        tasks.filter { $0.status != "done" }.sorted { $0.sortKey < $1.sortKey }
-    }
+    private var listener: ListenerRegistration?   // die Live-Verbindung (zum Beenden beim Abmelden)
 
     init() {
-        // Firebase liest seine Einstellungen aus GoogleService-Info.plist
         if FirebaseApp.app() == nil { FirebaseApp.configure() }
-        // Schon mal eingeloggt? Firebase merkt sich das, auch nach App-Neustart.
         userEmail = Auth.auth().currentUser?.email
+        startListening()
     }
+
+    // MARK: Listen für die Ansicht
+
+    var open: [TaskItem] { tasks.filter { !$0.isDone }.sorted { $0.sortKey < $1.sortKey } }
+    /// Heute + überfällig (wie "Heute" in der PWA)
+    var today: [TaskItem] { open.filter { ($0.date ?? "9999") <= DateText.today() } }
+    /// Alles mit Datum in der Zukunft
+    var upcoming: [TaskItem] { open.filter { ($0.date ?? "0000") > DateText.today() && $0.date != nil } }
+    /// Eingang: ohne Datum
+    var inbox: [TaskItem] { open.filter { $0.date == nil } }
+
+    // MARK: Login
 
     func login(email: String, password: String) async {
         do {
             userEmail = try await Self.signIn(email: email, password: password)
             error = nil
-            await load()
+            startListening()
         } catch {
             self.error = error.localizedDescription
         }
     }
 
     func logout() {
+        listener?.remove()
+        listener = nil
         try? Auth.auth().signOut()
         tasks = []
         userEmail = nil
     }
 
-    // Holt alle Tasks einmal frisch vom Server (beim Öffnen + beim Runterziehen der Liste)
-    func load() async {
-        guard let uid = Auth.auth().currentUser?.uid else { return }
+    // MARK: Live-Verbindung
+
+    /// Firestore meldet sich bei JEDER Änderung von selbst (wie onSnapshot in store.js).
+    func startListening() {
+        guard listener == nil, let uid = Auth.auth().currentUser?.uid else { return }
         isLoading = true
-        defer { isLoading = false }
-        do {
-            tasks = try await Self.fetchTasks(uid: uid)
-            // NEU: Standard-Vorlauf aus deinen Web-App-Einstellungen holen, dann Erinnerungen planen
-            let defaultLead = try await Self.fetchDefaultLead(uid: uid)
-            plannedCount = await Reminders.reschedule(tasks: tasks, defaultLead: defaultLead)
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
+        listener = Self.tasksRef(uid).addSnapshotListener { [weak self] snap, err in
+            // Dieser Block läuft bei jeder Änderung. Erst Daten übersetzen, dann auf dem Haupt-Thread übernehmen.
+            let items = snap?.documents.map { TaskItem(id: $0.documentID, data: $0.data()) }
+            let message = err?.localizedDescription
+            Task { @MainActor in
+                guard let self else { return }
+                self.isLoading = false
+                if let items { self.tasks = items; self.error = nil }
+                if let message { self.error = message }
+                await self.replanReminders()
+            }
         }
     }
 
-    // --- Netzwerk-Teil: läuft im Hintergrund, gibt nur fertige, einfache Daten zurück ---
+    /// Erinnerungen neu planen – mit deinem Standard-Vorlauf aus der Web-App
+    func replanReminders() async {
+        guard let uid = Auth.auth().currentUser?.uid else { return }
+        let lead: Int?
+        do { lead = try await Self.fetchDefaultLead(uid: uid) } catch { lead = 10 }   // offline → Standard 10 Min
+        plannedCount = await Reminders.reschedule(tasks: tasks, defaultLead: lead)
+    }
+
+    // MARK: Schreiben (gleiches Format wie die PWA)
+
+    /// Neuer Task. Felder exakt wie addTask() in model.js.
+    func add(title: String, date: String?, time: String?, repeatRule: String = "") {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, let uid = Auth.auth().currentUser?.uid else { return }
+        let id = Self.newID()
+        let now = Self.nowMs()
+        let doc: [String: Any] = [
+            "id": id, "title": title, "notes": "", "projectId": NSNull(),
+            "date": date ?? NSNull(), "time": (date == nil ? nil : time) ?? NSNull(),
+            "duration": 60, "priority": "", "status": "todo", "repeat": repeatRule, "ai": false,
+            "createdAt": now, "updatedAt": now,
+        ]
+        Self.tasksRef(uid).document(id).setData(doc) { [weak self] err in
+            if let err { Task { @MainActor in self?.error = err.localizedDescription } }
+        }
+    }
+
+    /// Titel, Datum, Uhrzeit, Wiederholung, Notizen ändern. Nur diese Felder – alles andere bleibt, wie es ist.
+    func update(_ t: TaskItem) {
+        guard let uid = Auth.auth().currentUser?.uid else { return }
+        Self.tasksRef(uid).document(t.id).updateData([
+            "title": t.title, "notes": t.notes,
+            "date": t.date ?? NSNull(), "time": (t.date == nil ? nil : t.time) ?? NSNull(),
+            "repeat": t.repeatRule, "updatedAt": Self.nowMs(),
+        ])
+    }
+
+    /// Abhaken / wieder öffnen. Bei Wiederholung entsteht – wie in der PWA – der nächste Termin als neuer Task.
+    func toggleDone(_ t: TaskItem) {
+        guard let uid = Auth.auth().currentUser?.uid else { return }
+        let ref = Self.tasksRef(uid).document(t.id)
+        let now = Self.nowMs()
+        if t.isDone {
+            ref.updateData(["status": "todo", "doneAt": NSNull(), "updatedAt": now])
+            return
+        }
+        ref.updateData(["status": "done", "doneAt": now, "updatedAt": now])
+        if !t.repeatRule.isEmpty {
+            Task { await Self.createNextOccurrence(uid: uid, taskID: t.id) }
+        }
+    }
+
+    func delete(_ t: TaskItem) {
+        guard let uid = Auth.auth().currentUser?.uid else { return }
+        Self.tasksRef(uid).document(t.id).delete()
+    }
+
+    // MARK: Netzwerk-Helfer (laufen im Hintergrund)
+
+    nonisolated static func tasksRef(_ uid: String) -> CollectionReference {
+        Firestore.firestore().collection("users").document(uid).collection("tasks")
+    }
+
+    /// Gleiche ID-Art wie uid() in util.js: Zeit (Basis 36) + 6 Zufallszeichen
+    nonisolated static func newID() -> String {
+        let time = String(Int(Date().timeIntervalSince1970 * 1000), radix: 36)
+        let chars = Array("abcdefghijklmnopqrstuvwxyz0123456789")
+        return time + String((0..<6).map { _ in chars.randomElement()! })
+    }
+
+    nonisolated static func nowMs() -> Double { (Date().timeIntervalSince1970 * 1000).rounded() }
+
+    /// Kopie des Tasks mit nächstem Datum anlegen (alle anderen Felder bleiben gleich, wie in toggleDone der PWA)
+    nonisolated static func createNextOccurrence(uid: String, taskID: String) async {
+        guard let snap = try? await tasksRef(uid).document(taskID).getDocument(),
+              var d = snap.data() else { return }
+        let rule = d["repeat"] as? String ?? ""
+        let date = d["date"] as? String
+        guard let next = RepeatRule.next(after: date, rule: rule) else { return }
+        let id = newID(), now = nowMs()
+        d["id"] = id
+        d["status"] = "todo"
+        d["date"] = next
+        d["createdAt"] = now
+        d["updatedAt"] = now
+        d.removeValue(forKey: "doneAt")
+        if let skip = d["skip"] as? [String], let date { d["skip"] = skip.filter { $0 > date } }
+        try? await tasksRef(uid).document(id).setData(d)
+    }
 
     nonisolated static func signIn(email: String, password: String) async throws -> String? {
-        let result = try await Auth.auth().signIn(withEmail: email, password: password)
-        return result.user.email
+        try await Auth.auth().signIn(withEmail: email, password: password).user.email
     }
 
+    /// Für die Hintergrund-Aktualisierung (MyApp.swift): einmal alles laden
     nonisolated static func fetchTasks(uid: String) async throws -> [TaskItem] {
-        let snap = try await Firestore.firestore()
-            .collection("users").document(uid)
-            .collection("tasks")
-            .getDocuments()
-        // Jedes Firestore-Dokument in einen TaskItem übersetzen
-        return snap.documents.map { doc in
-            let d = doc.data()
-            return TaskItem(
-                id: doc.documentID,
-                title: d["title"] as? String ?? "(ohne Titel)",
-                date: d["date"] as? String,
-                time: d["time"] as? String,
-                status: d["status"] as? String ?? "todo",
-                remind: (d["remind"] as? NSNumber)?.intValue
-            )
-        }
+        try await tasksRef(uid).getDocuments().documents.map { TaskItem(id: $0.documentID, data: $0.data()) }
     }
 
-    // NEU: Deine Einstellung "Erinnerung X Min vorher" aus der Web-App (users/<ID>/meta/pushprefs).
-    // Gibt nil zurück, wenn Erinnerungen dort ausgeschaltet sind.
+    /// "Erinnerung X Min vorher" aus der Web-App (users/<ID>/meta/pushprefs). nil = ausgeschaltet.
     nonisolated static func fetchDefaultLead(uid: String) async throws -> Int? {
-        let doc = try await Firestore.firestore()
+        let d = try await Firestore.firestore()
             .collection("users").document(uid)
             .collection("meta").document("pushprefs")
-            .getDocument()
-        let d = doc.data() ?? [:]
-        let enabled = d["enabled"] as? Bool ?? true            // gleiche Standardwerte wie die Web-App
+            .getDocument().data() ?? [:]
+        let enabled = d["enabled"] as? Bool ?? true
         let lead = (d["lead"] as? NSNumber)?.intValue ?? 10
         return enabled && lead >= 0 ? lead : nil
     }
