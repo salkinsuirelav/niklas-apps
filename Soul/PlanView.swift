@@ -183,25 +183,20 @@ struct DayColumn: View {
                     newTitle = ""
                 }
 
-            ForEach(hideRepeat ? [] : store.planRepeats(day)) { t in
-                PlanCard(store: store, task: t, preview: true, occ: day) { onOpen(t) }
-            }
-            ForEach(visible(store.planOpen(day, sort))) { t in
-                PlanCard(store: store, task: t) { onOpen(t) }
+            // Eine gemeinsame Liste: Aufgaben + künftige Termine von Wiederholungen, frei sortierbar
+            ForEach(entries) { e in
+                PlanCard(store: store, task: e.task, preview: e.preview, occ: e.occ) { onOpen(e.task) }
                     // Einfüge-Balken wie .drop-line in der PWA: zeigt, wo die Aufgabe landet
                     .overlay(alignment: .top) {
-                        if dropBefore == t.id { DropLine().offset(y: -6) }
+                        if dropBefore == e.id { DropLine().offset(y: -6) }
                     }
                     // Auf eine Karte fallen lassen = davor einsortieren (schaltet auf "Eigene")
                     .dropDestination(for: String.self) { ids, _ in
                         dropBefore = nil
-                        guard let id = ids.first, id != t.id else { return false }
-                        if dropOccurrence(id) { return true }
-                        onManual()
-                        store.move(id, to: day, before: t.id, manual: true)
-                        return true
+                        guard let raw = ids.first, raw != e.id else { return false }
+                        return drop(raw, before: e.id)
                     } isTargeted: { on in
-                        if on { dropBefore = t.id } else if dropBefore == t.id { dropBefore = nil }
+                        if on { dropBefore = e.id } else if dropBefore == e.id { dropBefore = nil }
                     }
             }
             // Über der freien Fläche: Balken am Ende der offenen Aufgaben
@@ -228,18 +223,34 @@ struct DayColumn: View {
         // Auf die Spalte fallen lassen = auf diesen Tag legen
         .dropDestination(for: String.self) { ids, _ in
             dropBefore = nil
-            guard let id = ids.first else { return false }
-            if dropOccurrence(id) { return true }
-            store.move(id, to: day, manual: sort == .manual)
-            return true
+            guard let raw = ids.first else { return false }
+            return drop(raw, before: nil)
         } isTargeted: { targeted = $0 }
     }
 
-    /// Termin einer Wiederholung hierher gezogen? → nur diesen Termin verschieben (wie „Nur diesen Termin“ in der PWA)
-    func dropOccurrence(_ raw: String) -> Bool {
+    var entries: [PlanEntry] {
+        let list = store.planEntries(day, sort)
+        return hideRepeat ? list.filter { $0.task.repeatRule.isEmpty } : list
+    }
+
+    /// Karte (Aufgabe "id" oder Termin "occ|id|tag") in diese Spalte fallen lassen, vor `before` (nil = ans Ende)
+    func drop(_ raw: String, before: String?) -> Bool {
+        var moving = raw
         let parts = raw.split(separator: "|").map(String.init)
-        guard parts.count == 3, parts[0] == "occ" else { return false }
-        store.moveOccurrence(parts[1], occ: parts[2], to: day)
+        if parts.count == 3, parts[0] == "occ" {
+            // Termin einer Serie an einen anderen Tag → nur diesen Termin verschieben (wird eine eigene Aufgabe)
+            if parts[2] != day {
+                guard let nid = store.moveOccurrence(parts[1], occ: parts[2], to: day) else { return false }
+                moving = nid
+            }
+        } else if store.task(raw)?.date != day {
+            store.move(raw, to: day, manual: false)
+        }
+        // Vor eine Karte gelegt → eigene Reihenfolge; ans Ende nur, wenn schon "Eigene" aktiv ist
+        if before != nil || sort == .manual {
+            store.reorderPlan(day, moving: moving, before: before, mode: sort)
+        }
+        if before != nil { onManual() }
         return true
     }
 
