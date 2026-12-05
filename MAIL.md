@@ -16,4 +16,4 @@ Der hat kein Geheimnis (Secret), darum braucht Soul keinen Server. Die Anmeldung
 Die Gmail-API ist im Projekt schon aktiv (die Web-App nutzt sie). Auf dem Mac gilt dieselbe Client-ID.
 
 ## iCloud-Mail
-Soul holt iCloud-Mail direkt (IMAP), auf iPhone und Mac, ohne Mac-Helfer. In **Mehr → Mail → Konten** deine iCloud-Adresse und ein App-spezifisches Passwort eintragen ([account.apple.com](https://account.apple.com) → Anmelden und Sicherheit → App-spezifische Passwörter). Lesen, archivieren, löschen geht schon, Senden über iCloud kommt noch.
+Soul holt iCloud-Mail direkt (IMAP), auf iPhone und Mac, ohne Mac-Helfer. In **Mehr → Mail → Konten** deine iCloud-Adresse und ein App-spezifisches Passwort eintragen ([account.apple.com](https://account.apple.com) → Anmelden und Sicherheit → App-spezifische Passwörter). Lesen, archivieren, löschen, antworten und neue Mails gehen (Senden über smtp.mail.me.com, Kopie landet in „Gesendet“).

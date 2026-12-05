@@ -23,7 +23,7 @@ struct MailView: View {
             }
         }
         .navigationTitle("Mail")
-        .sheet(item: $composing) { c in ComposeView(mail: mail, compose: c) }
+        .sheet(item: $composing) { c in ComposeView(mail: mail, icloud: icloud, compose: c) }
         .sheet(isPresented: $showAccounts) {
             NavigationStack {
                 AccountsForm(mail: mail, icloud: icloud)
@@ -49,7 +49,7 @@ struct MailView: View {
                                onRead: { if m.source == "icloud" { await icloud.markRead(m) } else { await mail.markRead(m) } },
                                onArchive: { await archive(m) },
                                onTrash: { await trash(m) },
-                               onReply: m.source == "gmail" ? { composing = Compose(to: m.fromAddress, subject: reSubject(m.subject), replyTo: m) } : nil)
+                               onReply: { composing = Compose(to: m.fromAddress, subject: reSubject(m.subject), replyTo: m, account: m.source) })
                 } label: {
                     MailRow(item: m, showSource: mail.isSignedIn && icloud.isSetUp)
                 }
@@ -69,8 +69,7 @@ struct MailView: View {
         .task { if all.isEmpty { await reload() } }
         .toolbar {
             ToolbarItem {
-                Button { composing = Compose() } label: { Label("Neue Mail", systemImage: "square.and.pencil") }
-                    .disabled(!mail.isSignedIn)
+                Button { composing = Compose(account: mail.isSignedIn ? "gmail" : "icloud") } label: { Label("Neue Mail", systemImage: "square.and.pencil") }
             }
             ToolbarItem {
                 Button { showAccounts = true } label: { Label("Konten", systemImage: "person.crop.circle") }
@@ -231,10 +230,12 @@ struct Compose: Identifiable {
     var to = ""
     var subject = ""
     var replyTo: MailItem? = nil
+    var account = "gmail"      // gmail | icloud: worüber gesendet wird
 }
 
 struct ComposeView: View {
     let mail: MailStore
+    let icloud: ICloudMail
     @State var compose: Compose
     @State private var text = ""
     @State private var sending = false
@@ -243,6 +244,12 @@ struct ComposeView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if mail.isSignedIn && icloud.isSetUp && compose.replyTo == nil {
+                    Picker("Von", selection: $compose.account) {
+                        Text(mail.account ?? "Gmail").tag("gmail")
+                        Text(icloud.user ?? "iCloud").tag("icloud")
+                    }
+                }
                 TextField("An", text: $compose.to)
                     .autocorrectionDisabled()
                     #if os(iOS)
@@ -251,7 +258,7 @@ struct ComposeView: View {
                     #endif
                 TextField("Betreff", text: $compose.subject)
                 TextField("Nachricht", text: $text, axis: .vertical).lineLimit(8...30)
-                if let e = mail.error { Text(e).foregroundStyle(.red) }
+                if let e = compose.account == "icloud" ? icloud.error : mail.error { Text(e).foregroundStyle(.red) }
             }
             .formStyle(.grouped)
             .navigationTitle(compose.replyTo == nil ? "Neue Mail" : "Antworten")
@@ -261,7 +268,13 @@ struct ComposeView: View {
                     Button("Senden") {
                         sending = true
                         Task {
-                            if await mail.send(to: compose.to, subject: compose.subject, text: text, replyTo: compose.replyTo) { dismiss() }
+                            let ok: Bool
+                            if compose.account == "icloud" {
+                                ok = await icloud.send(to: compose.to, subject: compose.subject, text: text, replyTo: compose.replyTo)
+                            } else {
+                                ok = await mail.send(to: compose.to, subject: compose.subject, text: text, replyTo: compose.replyTo)
+                            }
+                            if ok { dismiss() }
                             sending = false
                         }
                     }
