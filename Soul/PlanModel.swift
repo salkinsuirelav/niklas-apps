@@ -38,6 +38,15 @@ nonisolated enum Prio {
     }
 }
 
+/// Ein Eintrag in einer Plan-Spalte: echte Aufgabe oder künftiger Termin einer Wiederholung (occ = Tag)
+nonisolated struct PlanEntry: Identifiable, Sendable {
+    let task: TaskItem
+    let occ: String?
+    var preview: Bool { occ != nil }
+    /// Gleich wie die Drag-Kennung der Karte
+    var id: String { occ.map { "occ|\(task.id)|\($0)" } ?? task.id }
+}
+
 extension TaskStore {
     /// Fällt eine offene Wiederholung an diesem Tag an? Nur Tage NACH ihrem Datum.
     func repeatsOn(_ t: TaskItem, _ day: String) -> Bool {
@@ -119,20 +128,67 @@ extension TaskStore {
 
     /// Aufgabe auf einen anderen Tag legen. Mit `before` (nur bei "Eigene"): an diese Stelle einsortieren.
     /// Einen einzelnen Termin einer Serie verschieben (wie moveOneOccurrence() in der PWA):
-    /// Kopie ohne Wiederholung am neuen Tag anlegen, in der Serie diesen Termin auslassen.
-    func moveOccurrence(_ id: String, occ: String, to day: String) {
-        guard let uid = currentUID, let t = task(id), !occ.isEmpty, occ != day else { return }
-        var copy = t
-        copy.repeatRule = ""
-        copy.date = day
-        copy.status = "todo"
-        add(copy)
-        let now = Self.nowMs()
+    /// Kopie ohne Wiederholung am neuen Tag anlegen, in der Serie diesen Termin auslassen. Gibt die neue ID zurück.
+    @discardableResult
+    func moveOccurrence(_ id: String, occ: String, to day: String) -> String? {
+        guard let uid = currentUID, let t = task(id), !occ.isEmpty, occ != day else { return nil }
+        let ref = Self.tasksRef(uid)
+        let nid = Self.newID(), now = Self.nowMs()
+        ref.document(nid).setData([
+            "id": nid, "title": t.title, "notes": t.notes, "projectId": t.projectId ?? NSNull(),
+            "date": day, "time": t.time ?? NSNull(), "duration": t.duration, "priority": t.priority,
+            "status": "todo", "repeat": "", "seriesId": t.id, "remind": t.remind ?? NSNull(),
+            "doneAt": NSNull(), "ai": false, "createdAt": now, "updatedAt": now,
+        ])
         if occ == t.date, let next = RepeatRule.next(after: t.date, rule: t.repeatRule) {
-            Self.tasksRef(uid).document(id).updateData(["date": next, "skip": t.skip.filter { $0 > next }, "updatedAt": now])
+            ref.document(id).updateData(["date": next, "skip": t.skip.filter { $0 > next }, "updatedAt": now])
         } else {
             let start = t.date ?? ""
-            Self.tasksRef(uid).document(id).updateData(["skip": (t.skip + [occ]).filter { $0 > start }, "updatedAt": now])
+            ref.document(id).updateData(["skip": (t.skip + [occ]).filter { $0 > start }, "updatedAt": now])
+        }
+        return nid
+    }
+
+    /// Alles, was in einer Plan-Spalte offen steht: echte Aufgaben + künftige Termine von Wiederholungen,
+    /// in EINER Reihenfolge (damit man alles frei nach oben/unten ziehen kann)
+    func planEntries(_ day: String, _ mode: PlanSort) -> [PlanEntry] {
+        let all = (tasksByDate[day] ?? []).filter { !$0.isDone }.map { PlanEntry(task: $0, occ: nil) }
+            + planRepeats(day).map { PlanEntry(task: $0, occ: day) }
+        switch mode {
+        case .manual:
+            func key(_ e: PlanEntry) -> Double {
+                if e.occ != nil { return e.task.occOrder[day] ?? -1 }
+                return e.task.order ?? (e.task.repeatRule.isEmpty ? 1e15 : -1)
+            }
+            return all.sorted { a, b in
+                let ka = key(a), kb = key(b)
+                return ka != kb ? ka < kb : Prio.byTime(a.task, b.task)
+            }
+        case .time:
+            let s = all.sorted { Prio.byTime($0.task, $1.task) }
+            return s.filter { !$0.task.repeatRule.isEmpty } + s.filter { $0.task.repeatRule.isEmpty }
+        }
+    }
+
+    /// Neue Reihenfolge einer Spalte schreiben: `moving` (Aufgaben-ID oder "occ|id|tag") vor `before` einsortieren.
+    /// Echte Aufgaben bekommen "order", künftige Termine "occOrder.<tag>" an ihrer Serie. Nur Geändertes wird geschrieben.
+    /// `mode`: Reihenfolge, die gerade zu sehen ist (beim Umschalten von „Zeit“ auf „Eigene“ springt so nichts).
+    func reorderPlan(_ day: String, moving: String, before: String?, mode: PlanSort = .manual) {
+        guard let uid = currentUID else { return }
+        var keys = planEntries(day, mode).map(\.id).filter { $0 != moving }
+        let j = before.flatMap { b in keys.firstIndex(of: b) } ?? keys.count
+        keys.insert(moving, at: j)
+        let ref = Self.tasksRef(uid), now = Self.nowMs()
+        for (k, key) in keys.enumerated() {
+            let parts = key.split(separator: "|").map(String.init)
+            if parts.count == 3, parts[0] == "occ" {
+                guard task(parts[1])?.occOrder[day] != Double(k) else { continue }
+                let fields: [AnyHashable: Any] = [FieldPath(["occOrder", day]): k, "updatedAt": now]
+                ref.document(parts[1]).updateData(fields)
+            } else {
+                guard task(key)?.order != Double(k) || task(key) == nil else { continue }
+                ref.document(key).updateData(["order": k, "updatedAt": now])
+            }
         }
     }
 
