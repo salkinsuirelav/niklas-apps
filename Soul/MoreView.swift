@@ -4,7 +4,6 @@ import SwiftUI
 
 struct MoreView: View {
     let store: TaskStore
-    @AppStorage("weeklyGoal") private var weeklyGoal = 20
 
     var body: some View {
         NavigationStack {
@@ -22,18 +21,17 @@ struct MoreView: View {
                         row("Demnächst", "calendar.badge.clock", count: store.upcoming.count)
                     }
                 }
-                Section("Kommt noch") {
-                    Label("Projekte", systemImage: "folder").foregroundStyle(.secondary)
-                    Label("Mail", systemImage: "envelope").foregroundStyle(.secondary)
-                    Label("Finanzen", systemImage: "wallet.bifold").foregroundStyle(.secondary)
-                }
-                Section("Einstellungen") {
-                    Stepper("Wochenziel: \(weeklyGoal) h", value: $weeklyGoal, in: 1...80)
-                    Label("\(store.plannedCount) Erinnerungen geplant", systemImage: "bell.badge")
-                    if let mail = store.userEmail {
-                        LabeledContent("Angemeldet als", value: mail)
+                Section {
+                    NavigationLink { ProjectsView(store: store) } label: {
+                        row("Projekte", "folder", count: store.activeProjects.count)
                     }
-                    Button("Abmelden", role: .destructive) { store.logout() }
+                    NavigationLink { SettingsView(store: store) } label: {
+                        Label("Einstellungen", systemImage: "gearshape")
+                    }
+                }
+                Section {
+                    NavigationLink { MailView() } label: { Label("Mail", systemImage: "envelope") }
+                    NavigationLink { FinanceView() } label: { Label("Finanzen", systemImage: "wallet.bifold") }
                 }
             }
             .navigationTitle("Mehr")

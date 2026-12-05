@@ -13,9 +13,16 @@ nonisolated struct Project: Identifiable, Sendable, Equatable {
     var icon: String?
     var archived: Bool
     var createdAt: Double
+    var goal: String = ""
+    var notes: String = ""
+
+    static let colors = ["#e5484d", "#f76b15", "#e2a336", "#30a46c", "#12a594", "#0090ff", "#6e56cf", "#d6409f", "#8d8d86"]
+    static let icons = ["folder", "briefcase", "coins", "code", "book", "dumbbell", "heart", "home", "plane", "star"]
 
     init(id: String, data d: [String: Any]) {
         self.id = id
+        goal = d["goal"] as? String ?? ""
+        notes = d["notes"] as? String ?? ""
         name = d["name"] as? String ?? "Projekt"
         colorHex = d["color"] as? String ?? "#8d8d86"
         icon = d["icon"] as? String
@@ -26,7 +33,8 @@ nonisolated struct Project: Identifiable, Sendable, Equatable {
     var color: Color { Color(hex: colorHex) }
 
     /// PWA-Icon-Namen → passende Apple-Symbole (SF Symbols)
-    var symbol: String {
+    var symbol: String { Self.symbol(for: icon) }
+    static func symbol(for icon: String?) -> String {
         switch icon {
         case "briefcase": "briefcase"
         case "coins": "dollarsign.circle"
@@ -66,6 +74,38 @@ nonisolated struct TimeEntry: Identifiable, Sendable, Equatable {
     /// Anteil, der in [from, to) liegt
     func ms(from: Double, to: Double, now: Double = Clock.nowMs()) -> Double {
         max(0, min(end ?? now, to) - max(start, from))
+    }
+}
+
+/// Gesperrte Zeit (z. B. Schlaf, Arbeit), Firestore users/<ID>/blocks: { label, start "HH:MM", end "HH:MM", date, repeat }
+nonisolated struct TimeBlock: Identifiable, Sendable, Equatable {
+    let id: String
+    var label: String
+    var start: String
+    var end: String
+    var date: String
+    var repeatRule: String
+
+    init(id: String, data d: [String: Any]) {
+        self.id = id
+        label = d["label"] as? String ?? ""
+        start = d["start"] as? String ?? "00:00"
+        end = d["end"] as? String ?? "00:00"
+        date = d["date"] as? String ?? ""
+        repeatRule = d["repeat"] as? String ?? ""
+    }
+
+    /// Gilt die Sperrzeit an diesem Tag? (wie blocksOn() in model.js)
+    func applies(on day: String) -> Bool {
+        if date == day { return true }
+        if repeatRule.isEmpty || day < date { return false }
+        if let days = RepeatRule.days(repeatRule) { return days.contains(DateText.weekday(day)) }
+        switch repeatRule {
+        case "daily": return true
+        case "weekdays": return DateText.weekday(day) < 5
+        case "weekly": return DateText.weekday(day) == DateText.weekday(date)
+        default: return false
+        }
     }
 }
 

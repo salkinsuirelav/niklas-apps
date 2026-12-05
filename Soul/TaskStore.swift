@@ -20,6 +20,7 @@ final class TaskStore {
     var plannedCount = 0
     var projects: [Project] = []
     var entries: [TimeEntry] = []
+    var blocks: [TimeBlock] = []
 
     private var listener: ListenerRegistration?   // die Live-Verbindung (zum Beenden beim Abmelden)
     private var otherListeners: [ListenerRegistration] = []
@@ -108,6 +109,7 @@ final class TaskStore {
         tasks = []
         projects = []
         entries = []
+        blocks = []
         userEmail = nil
     }
 
@@ -125,6 +127,10 @@ final class TaskStore {
             base.collection("entries").addSnapshotListener { [weak self] snap, _ in
                 let items = snap?.documents.map { TimeEntry(id: $0.documentID, data: $0.data()) }
                 Task { @MainActor in if let items { self?.entries = items } }
+            },
+            base.collection("blocks").addSnapshotListener { [weak self] snap, _ in
+                let items = snap?.documents.map { TimeBlock(id: $0.documentID, data: $0.data()) }
+                Task { @MainActor in if let items { self?.blocks = items } }
             },
         ]
         isLoading = true

@@ -1,6 +1,7 @@
 // PlanModel.swift – die Rechenlogik hinter "Woche planen" (wie planOrder, dayLoad, reorderDay in model.js)
 
 import Foundation
+import FirebaseFirestore
 
 /// Sortierung im Plan: 🐸 Prio · Zeit · Eigene (gleiche Werte wie settings.sortMode in der PWA)
 enum PlanSort: String, CaseIterable, Identifiable {
