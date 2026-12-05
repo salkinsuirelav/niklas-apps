@@ -106,8 +106,8 @@ final class MailStore {
                 "code": code, "client_id": clientId, "redirect_uri": redirectURI,
                 "grant_type": "authorization_code", "code_verifier": verifier,
             ])
-            guard let refresh = j["refresh_token"] as? String else { throw MailError.auth("kein Refresh-Token") }
-            Keychain.set(refresh, for: "refresh")
+            guard let refreshToken = j["refresh_token"] as? String else { throw MailError.auth("kein Refresh-Token") }
+            Keychain.set(refreshToken, for: "refresh")
             accessToken = j["access_token"] as? String
             tokenExpiry = Date().addingTimeInterval((j["expires_in"] as? Double ?? 3600) - 60)
             let profile = try await api("profile")
@@ -130,8 +130,8 @@ final class MailStore {
 
     private func token() async throws -> String {
         if let accessToken, Date() < tokenExpiry { return accessToken }
-        guard let refresh = Keychain.get("refresh"), !clientId.isEmpty else { throw MailError.notSetUp }
-        let j = try await Self.tokenRequest(["client_id": clientId, "refresh_token": refresh, "grant_type": "refresh_token"])
+        guard let refreshToken = Keychain.get("refresh"), !clientId.isEmpty else { throw MailError.notSetUp }
+        let j = try await Self.tokenRequest(["client_id": clientId, "refresh_token": refreshToken, "grant_type": "refresh_token"])
         guard let t = j["access_token"] as? String else { throw MailError.auth(j["error"] as? String ?? "?") }
         accessToken = t
         tokenExpiry = Date().addingTimeInterval((j["expires_in"] as? Double ?? 3600) - 60)
