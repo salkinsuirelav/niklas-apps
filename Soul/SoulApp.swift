@@ -18,6 +18,7 @@ import BackgroundTasks
 struct SoulApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var store = TaskStore()   // das "Gehirn", einmal für die ganze App
+    @AppStorage("appearance") private var appearance = Appearance.system.rawValue
 
     nonisolated static let refreshID = "com.niklasvalerius.soul.refresh"
 
@@ -28,6 +29,9 @@ struct SoulApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView(store: store)
+                // Hell / Dunkel / Auto aus den Einstellungen – beim Start und bei jeder Änderung
+                .onAppear { (Appearance(rawValue: appearance) ?? .system).apply() }
+                .onChange(of: appearance) { (Appearance(rawValue: appearance) ?? .system).apply() }
         }
         #if os(iOS)
         .onChange(of: scenePhase) { _, phase in

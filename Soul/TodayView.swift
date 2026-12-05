@@ -340,8 +340,8 @@ struct PrioChip: View {
         }
     }
     static let style: [String: (String, Color)] = [
-        "frog": ("🐸 Frosch", Color(hex: "#2c7a3f")), "high": ("Hoch", Color(hex: "#c2362f")),
-        "medium": ("Mittel", Color(hex: "#a8650a")), "low": ("Niedrig", Color(hex: "#2e6cb5")),
+        "frog": ("🐸 Frosch", Color(light: "#2c7a3f", dark: "#7fd08f")), "high": ("Hoch", Color(light: "#c2362f", dark: "#f08a83")),
+        "medium": ("Mittel", Color(light: "#a8650a", dark: "#e6b15c")), "low": ("Niedrig", Color(light: "#2e6cb5", dark: "#8ab8ee")),
     ]
 }
 
