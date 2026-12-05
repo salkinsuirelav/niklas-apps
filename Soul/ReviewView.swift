@@ -84,10 +84,8 @@ struct ReviewView: View {
                         .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
                     }
                 }
-                .padding(.horizontal, 16)
+                .page(mac: 1000)
                 .padding(.bottom, 40)
-                .frame(maxWidth: 760)
-                .frame(maxWidth: .infinity)
             }
             .background(Theme.background)
             .hideBarUnlessPushed()

@@ -9,8 +9,6 @@ import SwiftUI
 struct CalendarView: View {
     let store: TaskStore
     @AppStorage("weeklyGoal") private var weeklyGoal = 20
-    @AppStorage("dayStart") private var dayStart = 7
-    @AppStorage("dayEnd") private var dayEnd = 23
     @State private var anchor = DateText.today()
     @State private var editing: TaskItem?
     @State private var creating: TaskItem?
@@ -33,27 +31,12 @@ struct CalendarView: View {
                 PageHeader(title: "Kalender", subtitle: subtitle) { nav }
                 goalBar
                 if dayCount > 1 { dayHeaders }
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        HStack(alignment: .top, spacing: 0) {
-                            timeAxis
-                            ForEach(days, id: \.self) { d in
-                                CalendarDayColumn(store: store, day: d, startMin: dayStart * 60, endMin: dayEnd * 60,
-                                                  onOpen: { editing = $0 },
-                                                  onCreate: { creating = TaskItem(id: "", title: "", date: d, time: $0) })
-                                    .overlay(alignment: .leading) { Divider() }
-                            }
-                        }
-                        .padding(.bottom, 30)
-                    }
-                    .onAppear { scrollToNow(proxy) }
-                    .onChange(of: anchor) { scrollToNow(proxy) }
-                }
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                CalendarGrid(store: store, days: days, onOpen: { editing = $0 }, onCreate: { creating = $0 })
             }
-            .padding(.horizontal, 16)
-            .frame(maxWidth: dayCount == 1 ? 760 : .infinity)
-            .frame(maxWidth: .infinity)
+            .page(maxWidth: dayCount == 1 ? 760 : .infinity)
+            #if os(macOS)
+            .padding(.bottom, 16)
+            #endif
             .background(Theme.background)
             .hideBarUnlessPushed()
             .sheet(item: $editing) { t in
@@ -104,7 +87,7 @@ struct CalendarView: View {
     /// Mac: Kopfzeile pro Tag mit gearbeiteten Stunden
     var dayHeaders: some View {
         HStack(spacing: 0) {
-            Color.clear.frame(width: 48)
+            Color.clear.frame(width: 48, height: 1)   // ohne Höhe würde Color.clear die ganze Seite füllen
             ForEach(days, id: \.self) { d in
                 let worked = store.tracked(from: d, to: DateText.addDays(d, 1))
                 HStack(spacing: 4) {
@@ -120,27 +103,6 @@ struct CalendarView: View {
         }
     }
 
-    var timeAxis: some View {
-        VStack(alignment: .trailing, spacing: 0) {
-            ForEach(dayStart..<max(dayStart + 1, dayEnd), id: \.self) { h in
-                Text(String(format: "%02d:00", h % 24))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(height: Self.hourHeight, alignment: .top)
-                    .offset(y: -6)
-                    .id("h\(h)")
-            }
-        }
-        .frame(width: 48)
-        .padding(.top, 6)
-    }
-
-    func scrollToNow(_ proxy: ScrollViewProxy) {
-        let hour = Calendar.current.component(.hour, from: Date())
-        let target = min(max(dayStart, hour - 1), dayEnd - 1)
-        DispatchQueue.main.async { proxy.scrollTo("h\(target)", anchor: .top) }
-    }
-
     var subtitle: String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "de_DE")
@@ -154,6 +116,58 @@ struct CalendarView: View {
     }
 
     func weekdayShort(_ d: String) -> String { ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"][DateText.weekday(d)] }
+}
+
+// MARK: - Zeitachse + Tages-Spalten (Kalender-Seite und „Kalender heute“ auf dem Mac)
+
+struct CalendarGrid: View {
+    let store: TaskStore
+    let days: [String]
+    let onOpen: (TaskItem) -> Void
+    let onCreate: (TaskItem) -> Void      // neuer Termin (Datum + Uhrzeit schon gesetzt)
+    @AppStorage("dayStart") private var dayStart = 7
+    @AppStorage("dayEnd") private var dayEnd = 23
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                HStack(alignment: .top, spacing: 0) {
+                    timeAxis
+                    ForEach(days, id: \.self) { d in
+                        CalendarDayColumn(store: store, day: d, startMin: dayStart * 60, endMin: dayEnd * 60,
+                                          onOpen: onOpen,
+                                          onCreate: { onCreate(TaskItem(id: "", title: "", date: d, time: $0)) })
+                            .overlay(alignment: .leading) { Divider() }
+                    }
+                }
+                .padding(.bottom, 30)
+            }
+            .onAppear { scrollToNow(proxy) }
+            .onChange(of: days) { scrollToNow(proxy) }
+        }
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+    }
+
+    var timeAxis: some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            ForEach(dayStart..<max(dayStart + 1, dayEnd), id: \.self) { h in
+                Text(String(format: "%02d:00", h % 24))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(height: CalendarView.hourHeight, alignment: .top)
+                    .offset(y: -6)
+                    .id("h\(h)")
+            }
+        }
+        .frame(width: 48)
+        .padding(.top, 6)
+    }
+
+    func scrollToNow(_ proxy: ScrollViewProxy) {
+        let hour = Calendar.current.component(.hour, from: Date())
+        let target = min(max(dayStart, hour - 1), dayEnd - 1)
+        DispatchQueue.main.async { proxy.scrollTo("h\(target)", anchor: .top) }
+    }
 }
 
 // MARK: - Was in einer Tages-Spalte liegt
@@ -175,7 +189,8 @@ struct CalItem: Identifiable {
 
 extension TaskStore {
     /// Alles, was an einem Tag Zeit belegt (wie segmentsOn() in model.js), zugeschnitten auf [a, b]
-    func calendarItems(on day: String, from a: Double, to b: Double, now: Double = Clock.nowMs()) -> [CalItem] {
+    /// `minSpan`: so viele Minuten ist ein Kästchen mindestens hoch (kurze Einträge) – zählt für die Spalten mit
+    func calendarItems(on day: String, from a: Double, to b: Double, now: Double = Clock.nowMs(), minSpan: Double = 0) -> [CalItem] {
         var out: [CalItem] = []
         func push(_ id: String, _ kind: CalItem.Kind, _ s: Double, _ e: Double) {
             guard e > a, s < b else { return }
@@ -205,19 +220,20 @@ extension TaskStore {
             if e - s < 1 && en.end != nil { continue }
             push("e\(en.id)", .entry(en, task(en.taskId)), s, e)
         }
-        return Self.layoutLanes(out)
+        return Self.layoutLanes(out, minSpan: minSpan)
     }
 
     /// Überlappende Einträge nebeneinander statt übereinander (wie layoutLanes())
-    static func layoutLanes(_ input: [CalItem]) -> [CalItem] {
+    static func layoutLanes(_ input: [CalItem], minSpan: Double = 0) -> [CalItem] {
         var items = input.sorted { $0.s != $1.s ? $0.s < $1.s : $0.e > $1.e }
+        func end(_ it: CalItem) -> Double { max(it.e, it.s + minSpan) }   // sichtbares Ende
         var cluster: [Int] = [], clusterEnd = -Double.infinity
         func finish() {
             var lanes: [Double] = []
             for i in cluster {
                 var l = lanes.firstIndex { $0 <= items[i].s } ?? -1
                 if l == -1 { l = lanes.count; lanes.append(0) }
-                lanes[l] = items[i].e
+                lanes[l] = end(items[i])
                 items[i].lane = l
             }
             for i in cluster { items[i].lanes = lanes.count }
@@ -225,7 +241,7 @@ extension TaskStore {
         for i in items.indices {
             if items[i].s >= clusterEnd && !cluster.isEmpty { finish(); cluster = [] }
             cluster.append(i)
-            clusterEnd = max(clusterEnd, items[i].e)
+            clusterEnd = max(clusterEnd, end(items[i]))
         }
         if !cluster.isEmpty { finish() }
         return items
@@ -243,6 +259,7 @@ struct CalendarDayColumn: View {
     let onCreate: (String) -> Void    // "HH:MM"
 
     var hourH: CGFloat { CalendarView.hourHeight }
+    static let minHeight: CGFloat = 22   // kürzeste Kästchen-Höhe (damit Titel lesbar bleibt)
     func y(_ min: Double) -> CGFloat { CGFloat(min - Double(startMin)) * hourH / 60 }
 
     var body: some View {
@@ -266,9 +283,10 @@ struct CalendarDayColumn: View {
                     }
 
                     ForEach(store.calendarItems(on: day, from: Double(startMin), to: Double(endMin),
-                                                now: ctx.date.timeIntervalSince1970 * 1000)) { it in
+                                                now: ctx.date.timeIntervalSince1970 * 1000,
+                                                minSpan: Double(Self.minHeight / hourH * 60))) { it in
                         let laneW = w / CGFloat(it.lanes)
-                        let h = max(22, y(it.e) - y(it.s) - 2)
+                        let h = max(Self.minHeight, y(it.e) - y(it.s) - 2)
                         CalEventView(store: store, item: it, short: h < 36)
                             .frame(width: max(10, laneW - 4), height: h, alignment: .topLeading)
                             .offset(x: CGFloat(it.lane) * laneW + 2, y: y(it.s))

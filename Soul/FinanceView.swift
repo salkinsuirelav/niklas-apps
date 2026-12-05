@@ -23,9 +23,8 @@ struct FinanceView: View {
                 default: SubsSection(fin: fin)
                 }
             }
-            .padding(16)
-            .frame(maxWidth: 760)
-            .frame(maxWidth: .infinity)
+            .padding(.vertical, 16)
+            .page(mac: 1000)
         }
         .background(Theme.background)
         .navigationTitle("Finanzen")

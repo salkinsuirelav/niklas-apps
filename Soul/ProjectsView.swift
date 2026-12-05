@@ -84,7 +84,8 @@ struct ProjectsView: View {
                     }
                 }
             }
-            .padding(16)
+            .padding(.vertical, 16)
+            .page(maxWidth: .infinity)
         }
         .background(Theme.background)
         .navigationTitle("Projekte")

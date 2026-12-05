@@ -1,8 +1,9 @@
-// RootView.swift – die Leiste unten (iPhone) bzw. oben (Mac)
+// RootView.swift – iPhone: die Leiste unten. Mac: Seitenleiste links (MacRootView.swift).
 //
 // Die Leiste ist anpassbar (wie „Leiste anpassen“ in der PWA):
 //   Alle Bereiche stehen in einer Reihenfolge (@AppStorage "tabOrder").
-//   Die ersten 4 kommen in die Leiste, der Rest steht unter „Mehr“.
+//   iPhone: die ersten 4 kommen in die Leiste, der Rest steht unter „Mehr“.
+//   Mac: alle Bereiche in dieser Reihenfolge in der Seitenleiste.
 
 import SwiftUI
 
@@ -75,9 +76,23 @@ struct RootView: View {
     @State private var selection = AppSection.today.rawValue
 
     var body: some View {
+        Group {
+            #if os(macOS)
+            MacRootView(store: store)
+            #else
+            tabs
+            #endif
+        }
+        // Grundschrift wie die PWA (15 pt) und nicht größer als "Standard", auch wenn
+        // am iPhone eine größere Textgröße eingestellt ist – sonst wird alles riesig.
+        .font(.body15)
+        .dynamicTypeSize(...DynamicTypeSize.large)
+    }
+
+    var tabs: some View {
         let order = AppSection.order(from: orderRaw)
         let bar = Array(order.prefix(AppSection.barCount))
-        TabView(selection: $selection) {
+        return TabView(selection: $selection) {
             ForEach(bar) { s in
                 Tab(s.title, systemImage: s.symbol, value: s.rawValue) { s.tab(store: store) }
             }
@@ -90,10 +105,6 @@ struct RootView: View {
             let now = AppSection.order(from: orderRaw).prefix(AppSection.barCount)
             if selection != "more", !now.contains(where: { $0.rawValue == selection }) { selection = "more" }
         }
-        // Grundschrift wie die PWA (15 pt) und nicht größer als "Standard", auch wenn
-        // am iPhone eine größere Textgröße eingestellt ist – sonst wird alles riesig.
-        .font(.body15)
-        .dynamicTypeSize(...DynamicTypeSize.large)
     }
 }
 
@@ -143,6 +154,11 @@ extension View {
 
 struct TabBarEditor: View {
     @AppStorage("tabOrder") private var orderRaw = AppSection.defaultOrder
+    #if os(macOS)
+    static let title = "Seitenleiste sortieren"
+    #else
+    static let title = "Leiste anpassen"
+    #endif
 
     var body: some View {
         let order = AppSection.order(from: orderRaw)
@@ -153,11 +169,13 @@ struct TabBarEditor: View {
                         Image(systemName: s.symbol).frame(width: 24).foregroundStyle(Theme.accent)
                         Text(s.title)
                         Spacer()
+                        #if os(iOS)
                         Text(i < AppSection.barCount ? "Leiste" : "Mehr")
                             .font(.meta.weight(.medium))
                             .foregroundStyle(i < AppSection.barCount ? Theme.accent : Color.secondary)
                             .padding(.horizontal, 8).padding(.vertical, 3)
                             .background(i < AppSection.barCount ? Theme.accent.opacity(0.12) : Theme.field, in: Capsule())
+                        #endif
                     }
                 }
                 .onMove { from, to in
@@ -166,7 +184,11 @@ struct TabBarEditor: View {
                     orderRaw = o.map(\.rawValue).joined(separator: ",")
                 }
             } footer: {
+                #if os(macOS)
+                Text("Ziehen zum Sortieren. So stehen die Bereiche in der Seitenleiste.")
+                #else
                 Text("Ziehen zum Sortieren. Die ersten \(AppSection.barCount) stehen unten in der Leiste, der Rest unter „Mehr“.")
+                #endif
             }
             Section {
                 Button("Standard wiederherstellen") { orderRaw = AppSection.defaultOrder }
@@ -175,6 +197,6 @@ struct TabBarEditor: View {
         #if os(iOS)
         .environment(\.editMode, .constant(.active))
         #endif
-        .navigationTitle("Leiste anpassen")
+        .navigationTitle(TabBarEditor.title)
     }
 }
