@@ -1,90 +1,44 @@
-// TaskListView.swift – die Hauptansicht
-//
-// iPhone: Tabs unten (Heute / Demnächst / Eingang), wie die Leiste in der PWA.
-// Mac:    dieselben Tabs oben – SwiftUI passt das automatisch an.
+// TaskListView.swift – einfache Listen (Eingang, Demnächst) + die Zeile TaskRow
 
 import SwiftUI
 
-struct TaskListView: View {
-    let store: TaskStore
-
-    var body: some View {
-        TabView {
-            Tab("Heute", systemImage: "sun.max") {
-                TaskSection(store: store, title: "Heute", tasks: store.today,
-                            empty: "Nichts mehr für heute 🎉", newDate: DateText.today())
-            }
-            .badge(store.today.count)
-            Tab("Demnächst", systemImage: "calendar") {
-                TaskSection(store: store, title: "Demnächst", tasks: store.upcoming,
-                            empty: "Nichts geplant", newDate: DateText.addDays(DateText.today(), 1))
-            }
-            Tab("Eingang", systemImage: "tray") {
-                TaskSection(store: store, title: "Eingang", tasks: store.inbox,
-                            empty: "Eingang leer", newDate: nil)
-            }
-        }
-    }
-}
-
-/// Eine Liste mit Titel, Neu-Button und Bearbeiten-Fenster. Wird für alle drei Tabs benutzt.
-struct TaskSection: View {
+/// Liste mit Abhaken, Wischen und Bearbeiten – für "Eingang" und "Demnächst" unter "Mehr"
+struct SimpleTaskList: View {
     let store: TaskStore
     let title: String
     let tasks: [TaskItem]
     let empty: String
-    let newDate: String?          // Datum, das ein neuer Task in diesem Tab bekommt
+    var newDate: String? = nil
     @State private var editing: TaskItem?
     @State private var showNew = false
 
     var body: some View {
-        NavigationStack {
-            List {
-                if let error = store.error {
-                    Text(error).foregroundStyle(.red)
-                }
-                ForEach(tasks) { task in
-                    TaskRow(task: task) { store.toggleDone(task) }
-                        .contentShape(Rectangle())
-                        .onTapGesture { editing = task }
-                        // Nach rechts wischen = erledigt (wie in Erinnerungen/Things)
-                        .swipeActions(edge: .leading) {
-                            Button { store.toggleDone(task) } label: { Label("Erledigt", systemImage: "checkmark") }
-                                .tint(.green)
-                        }
-                        .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) { store.delete(task) } label: { Label("Löschen", systemImage: "trash") }
-                        }
-                }
+        List {
+            ForEach(tasks) { task in
+                TaskRow(task: task) { store.toggleDone(task) }
+                    .contentShape(Rectangle())
+                    .onTapGesture { editing = task }
+                    .swipeActions(edge: .leading) {
+                        Button { store.toggleDone(task) } label: { Label("Erledigt", systemImage: "checkmark") }
+                            .tint(.green)
+                    }
+                    .swipeActions(edge: .trailing) {
+                        Button(role: .destructive) { store.delete(task) } label: { Label("Löschen", systemImage: "trash") }
+                    }
             }
-            .overlay {
-                if store.isLoading && store.tasks.isEmpty {
-                    ProgressView()
-                } else if tasks.isEmpty {
-                    ContentUnavailableView(empty, systemImage: "checkmark.circle")
-                }
+        }
+        .overlay { if tasks.isEmpty { ContentUnavailableView(empty, systemImage: "checkmark.circle") } }
+        .navigationTitle(title)
+        .toolbar {
+            Button { showNew = true } label: { Label("Neu", systemImage: "plus") }
+        }
+        .sheet(isPresented: $showNew) {
+            TaskEditor(task: TaskItem(id: "", title: "", date: newDate), projects: store.activeProjects) { new in
+                store.add(title: new.title, date: new.date, time: new.time, repeatRule: new.repeatRule, projectId: new.projectId)
             }
-            .navigationTitle(title)
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button { showNew = true } label: { Label("Neu", systemImage: "plus") }
-                        .keyboardShortcut("n", modifiers: .command)   // Mac: ⌘N
-                }
-                ToolbarItem(placement: .secondaryAction) {
-                    Menu {
-                        Label("\(store.plannedCount) Erinnerungen geplant", systemImage: "bell.badge")
-                        Button("Abmelden", role: .destructive) { store.logout() }
-                    } label: { Label("Mehr", systemImage: "ellipsis.circle") }
-                }
-            }
-            .sheet(isPresented: $showNew) {
-                TaskEditor(task: TaskItem(id: "", title: "", date: newDate)) { new in
-                    store.add(title: new.title, date: new.date, time: new.time, repeatRule: new.repeatRule)
-                }
-            }
-            .sheet(item: $editing) { task in
-                TaskEditor(task: task, onSave: { store.update($0) }, onDelete: { store.delete(task) })
-            }
+        }
+        .sheet(item: $editing) { task in
+            TaskEditor(task: task, projects: store.activeProjects, onSave: { store.update($0) }, onDelete: { store.delete(task) })
         }
     }
 }
