@@ -200,17 +200,17 @@ struct MailDetail: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text(item.subject).font(.title2.bold())
+                Text(item.subject).font(.system(size: 20, weight: .bold))
                 HStack {
                     Text(item.from).bold()
                     Text(item.fromAddress).foregroundStyle(.secondary).lineLimit(1)
                 }
-                .font(.callout)
+                .font(.small)
                 Text(item.date.formatted(date: .long, time: .shortened)).font(.caption).foregroundStyle(.secondary)
                 Divider()
                 if let text { Text(text).textSelection(.enabled) } else { ProgressView() }
             }
-            .padding(20)
+            .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .toolbar {

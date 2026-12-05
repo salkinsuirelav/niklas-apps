@@ -33,12 +33,12 @@ struct SimpleTaskList: View {
             Button { showNew = true } label: { Label("Neu", systemImage: "plus") }
         }
         .sheet(isPresented: $showNew) {
-            TaskEditor(task: TaskItem(id: "", title: "", date: newDate), projects: store.activeProjects) { new in
-                store.add(title: new.title, date: new.date, time: new.time, repeatRule: new.repeatRule, projectId: new.projectId)
+            TaskEditor(store: store, task: TaskItem(id: "", title: "", date: newDate), projects: store.activeProjects) { new in
+                store.add(new)
             }
         }
         .sheet(item: $editing) { task in
-            TaskEditor(task: task, projects: store.activeProjects, onSave: { store.update($0) }, onDelete: { store.delete(task) })
+            TaskEditor(store: store, task: task, projects: store.activeProjects, onSave: { store.update($0) }, onDelete: { store.delete(task) })
         }
     }
 }
@@ -52,7 +52,7 @@ struct TaskRow: View {
         HStack(spacing: 12) {
             Button(action: onToggle) {
                 Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
-                    .font(.title2)
+                    .font(.system(size: 20, weight: .light))
                     .foregroundStyle(task.isDone ? .green : .secondary)
             }
             .buttonStyle(.plain)

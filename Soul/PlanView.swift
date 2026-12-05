@@ -21,13 +21,13 @@ struct PlanView: View {
     var body: some View {
         NavigationStack {
             ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 12) {
                     PageHeader(title: "Woche planen", subtitle: rangeLabel)
-                        .padding(.horizontal, 20)
-                    controls.padding(.horizontal, 20)
+                        .padding(.horizontal, 16)
+                    controls.padding(.horizontal, 16)
 
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(alignment: .top, spacing: 14) {
+                        HStack(alignment: .top, spacing: 10) {
                             if start <= DateText.today(), !store.overdue.isEmpty { overdueColumn }
                             ForEach(days, id: \.self) { d in
                                 DayColumn(store: store, day: d, sort: sort, workStart: workStart, workEnd: workEnd,
@@ -36,7 +36,7 @@ struct PlanView: View {
                             }
                         }
                         .scrollTargetLayout()
-                        .padding(.horizontal, 20)
+                        .padding(.horizontal, 16)
                     }
                     .scrollTargetBehavior(.viewAligned)
                 }
@@ -47,7 +47,7 @@ struct PlanView: View {
             .toolbar(.hidden, for: .navigationBar)
             #endif
             .sheet(item: $editing) { t in
-                TaskEditor(task: t, projects: store.activeProjects,
+                TaskEditor(store: store, task: t, projects: store.activeProjects,
                            onSave: { store.update($0) }, onDelete: { store.delete(t) })
             }
         }
@@ -68,7 +68,7 @@ struct PlanView: View {
             circleButton("chevron.left") { start = DateText.addDays(start, -7) }
             Button("Heute") { start = DateText.today() }
                 .buttonStyle(.plain)
-                .padding(.horizontal, 14).padding(.vertical, 9)
+                .font(.small).padding(.horizontal, 12).padding(.vertical, 7)
                 .background(Theme.card, in: Capsule())
             circleButton("chevron.right") { start = DateText.addDays(start, 7) }
         }
@@ -76,7 +76,7 @@ struct PlanView: View {
 
     func circleButton(_ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).frame(width: 38, height: 38).background(Theme.card, in: Circle())
+            Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).frame(width: 32, height: 32).background(Theme.card, in: Circle())
         }
         .buttonStyle(.plain)
     }
@@ -84,7 +84,7 @@ struct PlanView: View {
     var overdueColumn: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Überfällig").font(.headline).foregroundStyle(.red)
+                Text("Überfällig").font(.cardHeading).foregroundStyle(.red)
                 Spacer()
                 Text("\(store.overdue.count)").foregroundStyle(.secondary)
             }
@@ -97,7 +97,7 @@ struct PlanView: View {
 
     static var columnWidth: CGFloat {
         #if os(iOS)
-        280
+        250
         #else
         250
         #endif
@@ -128,11 +128,11 @@ struct DayColumn: View {
     var body: some View {
         let isToday = day == DateText.today()
         let load = store.dayLoad(day, workStart: workStart, workEnd: workEnd)
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             // Kopf: "Heute 5   4h / 8h"
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(isToday ? "Heute" : weekdayShort).font(.headline).foregroundStyle(isToday ? Theme.accent : .primary)
-                Text(dayNumber).font(.headline).foregroundStyle(.secondary)
+                Text(isToday ? "Heute" : weekdayShort).font(.cardHeading).foregroundStyle(isToday ? Theme.accent : .primary)
+                Text(dayNumber).font(.cardHeading).foregroundStyle(.secondary)
                 Spacer()
                 Text("\(Fmt.minutes(load.planned)) / \(Fmt.minutes(load.cap))")
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -141,7 +141,8 @@ struct DayColumn: View {
 
             TextField("+ Aufgabe", text: $newTitle)
                 .textFieldStyle(.plain)
-                .padding(.horizontal, 12).padding(.vertical, 10)
+                .font(.small)
+                .padding(.horizontal, 10).padding(.vertical, 8)
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .submitLabel(.done)
                 .onSubmit {
@@ -211,32 +212,46 @@ struct PlanCard: View {
 
     var body: some View {
         let p = store.project(task.projectId)
-        HStack(alignment: .top, spacing: 10) {
-            RoundedRectangle(cornerRadius: 2).fill(p?.color ?? Color.secondary.opacity(0.4)).frame(width: 3)
-            if !preview {
-                Button { store.toggleDone(task) } label: {
-                    Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
-                        .font(.title3.weight(.light))
-                        .foregroundStyle(task.isDone ? Theme.accent : .secondary)
-                }
-                .buttonStyle(.plain)
-            }
-            VStack(alignment: .leading, spacing: 5) {
-                Text((task.priority == "frog" ? "🐸 " : "") + task.title)
+        // Wie taskCard() in der PWA: Titel (+ ▶) oben, darunter Haken + Infos in einer Zeile
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .top, spacing: 6) {
+                Text(task.title)
+                    .font(.system(size: 14.5, weight: .medium))
                     .strikethrough(task.isDone)
                     .foregroundStyle(task.isDone ? .secondary : .primary)
                     .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 6) {
-                    if let time = task.time { Text(time).monospacedDigit() }
-                    if task.time == nil { Text(Fmt.minutes(task.duration)) }
-                    if showDate, let when = task.whenText { Text(when).foregroundStyle(.red) }
-                    if !task.repeatRule.isEmpty { Image(systemName: "repeat") }
-                    if let p { Image(systemName: p.symbol).foregroundStyle(p.color) }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                if !preview && !task.isDone { PlayButton(store: store, task: task).padding(.top, -6).padding(.trailing, -6) }
             }
-            Spacer(minLength: 0)
+            HStack(spacing: 6) {
+                if preview {
+                    Image(systemName: "repeat").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                } else {
+                    Button { store.toggleDone(task) } label: {
+                        Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 17, weight: .light))
+                            .foregroundStyle(task.isDone ? Theme.accent : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                if task.priority == "frog" { Text("🐸").font(.meta) }
+                if let p {
+                    HStack(spacing: 3) {
+                        Image(systemName: p.symbol).foregroundStyle(p.color)
+                        Text(p.name).lineLimit(1)
+                    }
+                }
+                if task.priority != "frog" { PrioChip(priority: task.priority) }
+                if let time = task.time { Text(time).monospacedDigit() }
+                if showDate, let when = task.whenText { Text(when).foregroundStyle(.red) }
+                Spacer(minLength: 0)
+                if !task.repeatRule.isEmpty && !preview { Image(systemName: "repeat") }
+            }
+            .font(.meta)
+            .foregroundStyle(.secondary)
+        }
+        .overlay(alignment: .leading) {
+            if let p { RoundedRectangle(cornerRadius: 1.5).fill(p.color).frame(width: 3).padding(.leading, -8) }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
