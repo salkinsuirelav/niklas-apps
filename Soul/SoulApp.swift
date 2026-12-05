@@ -1,4 +1,4 @@
-// MyApp.swift – der Startpunkt der App (iPhone + Mac)
+// SoulApp.swift – der Startpunkt der App (iPhone + Mac)
 //
 //   - Firebase wird direkt beim Start gestartet
 //   - Nur iPhone: Hintergrund-Aktualisierung. iOS weckt die App ab und zu,
@@ -15,11 +15,11 @@ import BackgroundTasks
 #endif
 
 @main
-struct TestApp: App {
+struct SoulApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var store = TaskStore()   // das "Gehirn", einmal für die ganze App
 
-    nonisolated static let refreshID = "com.niklasvalerius.testapp.refresh"
+    nonisolated static let refreshID = "com.niklasvalerius.soul.refresh"
 
     init() {
         if FirebaseApp.app() == nil { FirebaseApp.configure() }
