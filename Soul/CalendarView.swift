@@ -6,6 +6,10 @@
 
 import SwiftUI
 import FirebaseFirestore
+import FirebaseAuth
+#if os(macOS)
+import AppKit
+#endif
 
 struct CalendarView: View {
     let store: TaskStore
@@ -343,6 +347,9 @@ struct CalendarDayColumn: View {
     var onBlock: (TimeBlock) -> Void = { _ in }
     let onCreate: (String) -> Void    // "HH:MM"
 
+    @State private var resizing: String? = nil   // Kästchen, dessen Ende gerade gezogen wird
+    @State private var delta: Double = 0          // so viele Minuten länger/kürzer (während des Ziehens)
+
     var hourH: CGFloat { CalendarView.hourHeight }
     static let minHeight: CGFloat = 22   // kürzeste Kästchen-Höhe (damit Titel lesbar bleibt)
     func y(_ min: Double) -> CGFloat { CGFloat(min - Double(startMin)) * hourH / 60 }
@@ -371,9 +378,13 @@ struct CalendarDayColumn: View {
                                                 now: ctx.date.timeIntervalSince1970 * 1000,
                                                 minSpan: Double(Self.minHeight / hourH * 60))) { it in
                         let laneW = w / CGFloat(it.lanes)
-                        let h = max(Self.minHeight, y(it.e) - y(it.s) - 2)
-                        CalEventView(store: store, item: it, short: h < 36)
+                        let shown = resizing == it.id ? it.withEnd(max(it.s + 15, it.e + delta)) : it
+                        let h = max(Self.minHeight, y(shown.e) - y(shown.s) - 2)
+                        CalEventView(store: store, item: shown, short: h < 36)
                             .frame(width: max(10, laneW - 4), height: h, alignment: .topLeading)
+                            .overlay(alignment: .bottom) {
+                                if let t = resizableTask(it) { resizeHandle(it, t) }
+                            }
                             .offset(x: CGFloat(it.lane) * laneW + 2, y: y(it.s))
                             .onTapGesture {
                                 switch it.kind {
@@ -403,6 +414,61 @@ struct CalendarDayColumn: View {
         }
         .padding(.top, 6)
         .frame(maxWidth: .infinity)
+    }
+}
+
+extension CalendarDayColumn {
+    /// Nur echte, offene Termine (keine Vorschau einer Wiederholung, kein Eintrag, keine Sperrzeit)
+    func resizableTask(_ it: CalItem) -> TaskItem? {
+        guard case .task(let t, let rep) = it.kind, !rep, !t.isDone, !it.cont else { return nil }
+        return t
+    }
+
+    /// Griff am unteren Rand: nach unten/oben ziehen = länger/kürzer (in 15-Minuten-Schritten), wie in der PWA
+    func resizeHandle(_ it: CalItem, _ t: TaskItem) -> some View {
+        ResizeGrip()
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                    .onChanged { v in
+                        resizing = it.id
+                        delta = Double(v.translation.height / hourH * 60)
+                    }
+                    .onEnded { _ in
+                        let base = Double(t.duration > 0 ? t.duration : 30)
+                        let mins = max(15, Int(((base + delta) / 15).rounded()) * 15)
+                        if mins != t.duration { store.setDuration(t.id, mins) }
+                        resizing = nil; delta = 0
+                    }
+            )
+    }
+}
+
+/// Unterer Rand eines Termins: Strich zum Anfassen, am Mac Größen-Cursor
+struct ResizeGrip: View {
+    @State private var hover = false
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            Color.clear.frame(height: 12).contentShape(Rectangle())
+            Capsule().fill(Color.secondary.opacity(hover ? 0.7 : 0.35)).frame(width: 22, height: 3).padding(.bottom, 3)
+        }
+        #if os(macOS)
+        .onHover { h in
+            hover = h
+            if h { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
+        }
+        #endif
+    }
+}
+
+extension CalItem {
+    func withEnd(_ e: Double) -> CalItem { var c = self; c.e = e; return c }
+}
+
+extension TaskStore {
+    /// Dauer eines Termins setzen (Kalender: Ende ziehen)
+    func setDuration(_ id: String, _ minutes: Int) {
+        guard let uid = Auth.auth().currentUser?.uid else { return }
+        Self.tasksRef(uid).document(id).updateData(["duration": minutes, "updatedAt": Self.nowMs()])
     }
 }
 

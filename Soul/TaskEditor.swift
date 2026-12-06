@@ -86,7 +86,7 @@ struct TaskEditor: View {
                     // Aufgeräumt wie das PWA-Blatt: immer zwei Felder pro Zeile
                     HStack(alignment: .top, spacing: 12) {
                         field("Datum") { dateField }
-                        field("Uhrzeit") { timeField }
+                        field(hasTime ? "Von" : "Uhrzeit") { timeField }
                     }
                     if openPicker == .date {
                         DatePicker("Datum", selection: dateBinding, displayedComponents: .date)
@@ -118,6 +118,11 @@ struct TaskEditor: View {
                         if projects.isEmpty { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
                     }
                     if hasTime {
+                        // Zeitrahmen: Ende wählen → Dauer (z. B. 14:00–16:00 = 2 Std im Kalender)
+                        HStack(alignment: .top, spacing: 12) {
+                            field("Bis") { endField }
+                            Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+                        }
                         HStack(alignment: .top, spacing: 12) {
                             field("Erinnerung") {
                                 SelectField(title: remindLabel, symbol: draft.remind == -1 ? "bell.slash" : "bell") {
@@ -286,6 +291,46 @@ struct TaskEditor: View {
     }
     var timeBinding: Binding<Date> {
         Binding(get: { clock }, set: { clock = $0; hasTime = true; hasDate = true })
+    }
+
+    /// Ende = Start + Dauer. Ein Ende vor dem Start zählt als „über Mitternacht“.
+    var endBinding: Binding<Date> {
+        Binding(get: { clock.addingTimeInterval(Double(max(draft.duration, 15)) * 60) }, set: { end in
+            let cal = DateText.calendar
+            let a = cal.component(.hour, from: clock) * 60 + cal.component(.minute, from: clock)
+            let b = cal.component(.hour, from: end) * 60 + cal.component(.minute, from: end)
+            var d = b - a
+            if d <= 0 { d += 1440 }
+            draft.duration = max(5, d)
+        })
+    }
+
+    var durationText: String {
+        let d = max(draft.duration, 15), h = d / 60, m = d % 60
+        if h == 0 { return "\(m) Min" }
+        return m == 0 ? "\(h) Std" : "\(h) Std \(m)"
+    }
+
+    @ViewBuilder var endField: some View {
+        HStack(spacing: 6) {
+            #if os(macOS)
+            ClockField(date: endBinding)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            #else
+            DatePicker("Bis", selection: endBinding, displayedComponents: .hourAndMinute)
+                .labelsHidden()
+                .datePickerStyle(.compact)
+            Spacer(minLength: 0)
+            #endif
+            Text(durationText).font(.meta).foregroundStyle(.secondary).fixedSize()
+        }
+        #if os(macOS)
+        .modifier(FieldBox())
+        #else
+        .padding(.leading, 4).padding(.trailing, 12).padding(.vertical, 3)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .background(Theme.fieldBox, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        #endif
     }
 
     var dateField: some View {
