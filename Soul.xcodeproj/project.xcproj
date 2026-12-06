@@ -51,7 +51,7 @@
       "name": "Products",
       "children": [
         { "path": "<PRODUCTS>/Soul.app", "id": "000000000000000000000120", "type": "wrapper.application", "index": false },
-        { "path": "<PRODUCTS>/SoulWidgetExtension.appex", "id": "6EE8028C30C5343A002CAC50", "type": "wrapper.app-extension", "index": false, "target-membership": [ { "build-phase": "Soul/copy/Embed Foundation Extensions", "header-preservation": "remove-on-copy" } ] },
+        { "path": "<PRODUCTS>/SoulWidgetExtension.appex", "id": "6EE8028C30C5343A002CAC50", "type": "wrapper.app-extension", "index": false, "target-membership": [ { "build-phase": "Soul/copy/Embed Foundation Extensions", "platforms": [ "ios" ], "header-preservation": "remove-on-copy" } ] },
       ],
     },
   ],
@@ -62,7 +62,7 @@
       "product": "Products/Soul.app",
       "product-type": "application",
       "dependencies": [
-        "SoulWidgetExtension",
+        { "target": "SoulWidgetExtension", "platforms": [ "ios" ] },
       ],
       "build-phases": [
         "compile-sources",
