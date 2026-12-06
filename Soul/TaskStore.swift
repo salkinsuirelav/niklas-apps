@@ -125,6 +125,7 @@ final class TaskStore {
         assign(\.appointmentsToday, (byDate[t0] ?? []).filter { $0.time != nil }.sorted { ($0.time ?? "") < ($1.time ?? "") })
         let a = Clock.ms(of: t0)
         assign(\.doneToday, tasks.filter { $0.isDone && ($0.doneAt ?? 0) >= a }.sorted { ($0.doneAt ?? 0) > ($1.doneAt ?? 0) })
+        WidgetSync.push(self)   // Home-Bildschirm-Widget mit den neuen Listen versorgen
     }
 
     /// Nur zuweisen, wenn sich wirklich etwas geändert hat – sonst würden alle Ansichten,

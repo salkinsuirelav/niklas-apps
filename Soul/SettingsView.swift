@@ -25,6 +25,7 @@ struct SettingsView: View {
     @AppStorage("dayEnd") private var dayEnd = 23
     @AppStorage("sortMode") private var sortRaw = PlanSort.time.rawValue
     @AppStorage("appearance") private var appearance = Appearance.system.rawValue
+    @AppStorage(WidgetSync.hideRepeatKey, store: WidgetSync.defaults) private var widgetHideRepeat = false
     @State private var remindOn = true
     @State private var lead = 10
     @State private var loaded = false
@@ -106,6 +107,12 @@ struct SettingsView: View {
                     ForEach(PlanSort.allCases) { Text($0.label).tag($0.rawValue) }
                 }
             }
+            #if os(iOS)
+            Section {
+                Toggle("Wiederkehrende ausblenden", isOn: $widgetHideRepeat)
+            } header: { Text("Widget") } footer: { Text("Das Widget „Soul – Heute“ zeigt die offenen Aufgaben von heute in der Reihenfolge aus dem Plan.") }
+            .onChange(of: widgetHideRepeat) { WidgetSync.reload() }
+            #endif
             Section {
                 Toggle("Erinnerungen", isOn: $remindOn)
                 if remindOn {
