@@ -12,6 +12,8 @@ import FirebaseCore
 import FirebaseAuth
 #if os(iOS)
 import BackgroundTasks
+#else
+import AppKit
 #endif
 
 @main
@@ -23,6 +25,11 @@ struct SoulApp: App {
     nonisolated static let refreshID = "com.niklasvalerius.soul.refresh"
 
     init() {
+        #if os(macOS)
+        // Nur EIN Soul gleichzeitig: Zwei Instanzen sperren sich gegenseitig den Firebase-Speicher
+        // (Absturz „Failed to open DB … LOCK“). Läuft schon eins, holen wir es nach vorne und beenden uns.
+        Self.handOverToRunningInstance()
+        #endif
         if FirebaseApp.app() == nil { FirebaseApp.configure() }
         #if os(macOS)
         // Schmale, helle Scroll-Leisten, die nur beim Scrollen erscheinen (wie in der PWA) –
@@ -61,6 +68,18 @@ struct SoulApp: App {
         }
         #endif
     }
+
+    #if os(macOS)
+    static func handOverToRunningInstance() {
+        guard let id = Bundle.main.bundleIdentifier else { return }
+        let me = ProcessInfo.processInfo.processIdentifier
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+            .filter { $0.processIdentifier != me && !$0.isTerminated }
+        guard let other = others.first else { return }
+        other.activate()
+        exit(0)
+    }
+    #endif
 
     #if os(iOS)
     /// "Weck mich frühestens in 30 Minuten" – wann genau, entscheidet iOS
