@@ -292,15 +292,9 @@ struct PlanCard: View {
                 if !task.isDone { PlayButton(store: store, task: task).padding(.top, -6).padding(.trailing, -6) }
             }
             HStack(spacing: 6) {
-                if preview {
-                    Image(systemName: "repeat").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                } else {
-                    Button { store.toggleDone(task) } label: {
-                        Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 17, weight: .light))
-                            .foregroundStyle(task.isDone ? Theme.accent : .secondary)
-                    }
-                    .buttonStyle(.plain)
+                // Jede Karte hat den Haken (auch künftige Termine einer Serie)
+                CheckButton(done: task.isDone, size: 18) {
+                    if preview, let occ { store.completeOccurrence(task.id, occ: occ) } else { store.toggleDone(task) }
                 }
                 if let p {
                     HStack(spacing: 3) {
@@ -311,7 +305,7 @@ struct PlanCard: View {
                 if let time = task.time { Text(time).monospacedDigit() }
                 if showDate, let when = task.whenText { Text(when).foregroundStyle(.red) }
                 Spacer(minLength: 0)
-                if !task.repeatRule.isEmpty && !preview { Image(systemName: "repeat") }
+                if !task.repeatRule.isEmpty { Image(systemName: "repeat") }
             }
             .font(.meta)
             .foregroundStyle(.secondary)

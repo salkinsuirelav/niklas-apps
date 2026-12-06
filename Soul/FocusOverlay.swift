@@ -8,6 +8,9 @@
 // Geöffnet wird der Fokus über store.focusTaskId (aus Heute oder dem Aufgaben-Blatt).
 
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 extension View {
     /// Fokus-Ebene + Timer-Anzeige über die ganze App legen (einmal an der Wurzel)
@@ -112,7 +115,8 @@ struct FocusView: View {
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
                 #if os(iOS)
-                .padding(.top, geo.safeAreaInsets.top + 8).padding(.leading, 20)
+                // Unter der Statusleiste: echter Abstand vom Fenster (geo kennt ihn hier nicht, weil oben randlos)
+                .padding(.top, Self.topInset + 6).padding(.leading, 20)
                 #else
                 .padding(.top, 44).padding(.leading, 22)   // unter den Fenster-Knöpfen
                 #endif
@@ -129,7 +133,20 @@ struct FocusView: View {
         .ignoresSafeArea(edges: .top)
         .contentShape(Rectangle())
         .onTapGesture { }   // Klicks nicht an die App dahinter durchreichen
+        #if os(iOS)
+        // Zusätzlich: nach unten wischen schließt den Fokus
+        .gesture(DragGesture(minimumDistance: 30).onEnded { if $0.translation.height > 120 { onClose() } })
+        #endif
     }
+
+    #if os(iOS)
+    /// Höhe von Statusleiste/Dynamic Island am aktuellen Fenster
+    static var topInset: CGFloat {
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        let top = (windows.first(where: \.isKeyWindow) ?? windows.first)?.safeAreaInsets.top ?? 0
+        return max(top, 20)
+    }
+    #endif
 }
 
 // MARK: - Kleine Timer-Anzeige unten rechts

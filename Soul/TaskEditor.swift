@@ -40,6 +40,8 @@ struct TaskEditor: View {
     @State private var openPicker: OpenPicker? = nil   // ob der Kalender gerade aufgeklappt ist
     @State private var focusTime = false               // Uhrzeit gerade hinzugefügt → Feld gleich zum Tippen fokussieren
     enum OpenPicker { case date }
+    enum TypingField { case title, notes }
+    @FocusState private var typing: TypingField?      // welches Textfeld gerade die Tastatur hat
     var projects: [Project] = []
     let onSave: (TaskItem) -> Void
     var onDelete: (() -> Void)? = nil
@@ -78,6 +80,7 @@ struct TaskEditor: View {
                         .font(.system(size: 19, weight: .semibold))
                         .lineLimit(1...4)
                         .submitLabel(.done)
+                        .focused($typing, equals: .title)
 
                     field("Status") { pills(TaskOptions.statuses, selection: $draft.status) }
                     // Aufgeräumt wie das PWA-Blatt: immer zwei Felder pro Zeile
@@ -136,10 +139,14 @@ struct TaskEditor: View {
                     }
 
                     field("Notizen") {
-                        TextField("Details, Links, Gedanken…", text: $draft.notes, axis: .vertical)
-                            .textFieldStyle(.plain)
-                            .lineLimit(5...20)
+                        notesField
+                            .focused($typing, equals: .notes)
                             .modifier(FieldBox())
+                            // "- " → "• ", Enter setzt Aufzählung / Nummerierung fort
+                            .onChange(of: draft.notes) { old, new in
+                                let f = NotesFormat.apply(old: old, new: new)
+                                if f != new { draft.notes = f }
+                            }
                     }
 
                     if let store, !isNew { field("Zeiterfassung") { tracking(store) } }
@@ -148,6 +155,8 @@ struct TaskEditor: View {
                 }
                 .font(.body15)
                 .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 40)
+                // Daneben tippen schließt die Tastatur (iPhone)
+                .background(Color.clear.contentShape(Rectangle()).onTapGesture { typing = nil })
             }
             .scrollDismissesKeyboard(.interactively)
         }
@@ -183,6 +192,13 @@ struct TaskEditor: View {
                 CheckButton(done: draft.isDone) { withAnimation { draft.status = draft.isDone ? "todo" : "done" } }
                 Text(draft.isDone ? "Erledigt" : "Aufgabe").font(.small).foregroundStyle(.secondary)
                 Spacer()
+                #if os(iOS)
+                if typing != nil {
+                    Button("Fertig") { typing = nil }
+                        .font(.small.weight(.semibold)).foregroundStyle(Theme.accent)
+                        .buttonStyle(.plain)
+                }
+                #endif
                 Button { dismiss() } label: {
                     Image(systemName: "xmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
                         .frame(width: 32, height: 32).background(Theme.field, in: Circle())
@@ -193,6 +209,27 @@ struct TaskEditor: View {
         }
         .font(.body15)
         .padding(.horizontal, 16).padding(.vertical, 12)
+    }
+
+    /// Notizen: iPhone = mitwachsendes Textfeld (Enter = neue Zeile).
+    /// Mac = TextEditor, weil Enter im Mac-TextField nur „absenden“ würde.
+    @ViewBuilder var notesField: some View {
+        #if os(macOS)
+        TextEditor(text: $draft.notes)
+            .font(.body15)
+            .scrollContentBackground(.hidden)
+            .frame(minHeight: 110)
+            .padding(.horizontal, -5)
+            .overlay(alignment: .topLeading) {
+                if draft.notes.isEmpty {
+                    Text("Details, Links, Gedanken…").foregroundStyle(.tertiary).allowsHitTesting(false)
+                }
+            }
+        #else
+        TextField("Details, Links, Gedanken…", text: $draft.notes, axis: .vertical)
+            .textFieldStyle(.plain)
+            .lineLimit(5...20)
+        #endif
     }
 
     var footer: some View {

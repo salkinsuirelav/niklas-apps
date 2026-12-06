@@ -343,13 +343,14 @@ struct CountBadge: View {
 /// Runder Haken zum Abhaken
 struct CheckButton: View {
     let done: Bool
+    var size: CGFloat = 22
     let action: () -> Void
     @State private var hover = false
     var body: some View {
         Button(action: action) {
             // Drüberfahren: Kreis wird blau (wie .check:hover in der PWA)
             Image(systemName: done ? "checkmark.circle.fill" : (hover ? "circle.inset.filled" : "circle"))
-                .font(.system(size: 22, weight: .light))
+                .font(.system(size: size, weight: .light))
                 .foregroundStyle(done || hover ? Theme.accent : .secondary)
                 .symbolRenderingMode(.hierarchical)
                 .contentShape(Circle())

@@ -130,15 +130,15 @@ extension TaskStore {
     /// Einen einzelnen Termin einer Serie verschieben (wie moveOneOccurrence() in der PWA):
     /// Kopie ohne Wiederholung am neuen Tag anlegen, in der Serie diesen Termin auslassen. Gibt die neue ID zurück.
     @discardableResult
-    func moveOccurrence(_ id: String, occ: String, to day: String) -> String? {
-        guard let uid = currentUID, let t = task(id), !occ.isEmpty, occ != day else { return nil }
+    func moveOccurrence(_ id: String, occ: String, to day: String, done: Bool = false) -> String? {
+        guard let uid = currentUID, let t = task(id), !occ.isEmpty, done || occ != day else { return nil }
         let ref = Self.tasksRef(uid)
         let nid = Self.newID(), now = Self.nowMs()
         ref.document(nid).setData([
             "id": nid, "title": t.title, "notes": t.notes, "projectId": t.projectId ?? NSNull(),
             "date": day, "time": t.time ?? NSNull(), "duration": t.duration, "priority": t.priority,
-            "status": "todo", "repeat": "", "seriesId": t.id, "remind": t.remind ?? NSNull(),
-            "doneAt": NSNull(), "ai": false, "createdAt": now, "updatedAt": now,
+            "status": done ? "done" : "todo", "repeat": "", "seriesId": t.id, "remind": t.remind ?? NSNull(),
+            "doneAt": done ? now : NSNull(), "ai": false, "createdAt": now, "updatedAt": now,
         ])
         if occ == t.date, let next = RepeatRule.next(after: t.date, rule: t.repeatRule) {
             ref.document(id).updateData(["date": next, "skip": t.skip.filter { $0 > next }, "updatedAt": now])
@@ -147,6 +147,11 @@ extension TaskStore {
             ref.document(id).updateData(["skip": (t.skip + [occ]).filter { $0 > start }, "updatedAt": now])
         }
         return nid
+    }
+
+    /// Einen künftigen Termin einer Serie abhaken: erledigte Kopie für diesen Tag, Serie überspringt ihn
+    func completeOccurrence(_ id: String, occ: String) {
+        _ = moveOccurrence(id, occ: occ, to: occ, done: true)
     }
 
     /// Alles, was in einer Plan-Spalte offen steht: echte Aufgaben + künftige Termine von Wiederholungen,
