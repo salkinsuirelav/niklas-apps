@@ -305,6 +305,7 @@ struct PlanCard: View {
                 if let time = task.time { Text(time).monospacedDigit() }
                 if showDate, let when = task.whenText { Text(when).foregroundStyle(.red) }
                 Spacer(minLength: 0)
+                if !task.attachments.isEmpty { Image(systemName: "paperclip") }
                 if !task.repeatRule.isEmpty { Image(systemName: "repeat") }
             }
             .font(.meta)
