@@ -95,13 +95,15 @@ struct SoulWidgetView: View {
     @Environment(\.widgetFamily) private var family
     let entry: DayEntry
 
-    /// Wie viele Zeilen passen? Mittel: 4 (+ „weitere“), Groß: 10
-    private var maxRows: Int { family == .systemLarge ? 10 : 4 }
+    /// Wie viele Zeilen passen? Mittel: 5, Groß: 12
+    private var maxRows: Int { family == .systemLarge ? 12 : 5 }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: 10) {
+            // Datum: schmale Spalte, mittig (waagrecht + senkrecht) – mittel ganze Höhe, groß oben
             dateBlock
-                .frame(width: family == .systemLarge ? 104 : 96, alignment: .leading)
+                .frame(width: 92)
+                .frame(maxHeight: family == .systemLarge ? nil : .infinity)
             taskList
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
@@ -111,15 +113,15 @@ struct SoulWidgetView: View {
 
     // Links: „Sa Dez“ + große Zahl (wie Bild 1)
     private var dateBlock: some View {
-        VStack(alignment: .leading, spacing: -4) {
+        VStack(alignment: .center, spacing: -6) {
             HStack(spacing: 4) {
                 Text(Look.weekday(entry.date)).foregroundStyle(Look.red).widgetAccentable()
                 Text(Look.month(entry.date)).foregroundStyle(.primary)
             }
-            .font(.system(size: 17, weight: .semibold))
+            .font(.system(size: 19, weight: .semibold))
             Text(entry.date.formatted(.dateTime.day()))
-                .font(.system(size: 60, weight: .semibold))
-                .minimumScaleFactor(0.6)
+                .font(.system(size: 84, weight: .semibold))
+                .minimumScaleFactor(0.5)
                 .lineLimit(1)
         }
     }
@@ -134,14 +136,16 @@ struct SoulWidgetView: View {
                 }
                 .padding(.top, 4)
             } else {
-                VStack(alignment: .leading, spacing: 7) {
-                    ForEach(Array(tasks.prefix(maxRows).enumerated()), id: \.element.id) { i, t in
+                // Passt nicht alles: eine Zeile weniger, dafür „+N weitere“
+                let shown = tasks.count > maxRows ? maxRows - 1 : maxRows
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(tasks.prefix(shown).enumerated()), id: \.element.id) { i, t in
                         row(t)
                             // die unterste Zeile macht Platz für den +-Knopf
-                            .padding(.trailing, i == maxRows - 1 ? 40 : 0)
+                            .padding(.trailing, i == shown - 1 ? 40 : 0)
                     }
-                    if tasks.count > maxRows {
-                        Text("+\(tasks.count - maxRows) weitere")
+                    if tasks.count > shown {
+                        Text("+\(tasks.count - shown) weitere")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(.secondary)
                             .padding(.leading, 24)
