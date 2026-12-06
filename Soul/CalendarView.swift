@@ -82,7 +82,8 @@ struct CalendarView: View {
             navButton("chevron.left") { anchor = DateText.addDays(anchor, -step) }
             Button("Heute") { anchor = DateText.today() }
                 .buttonStyle(.plain)
-                .font(.small).padding(.horizontal, 12).padding(.vertical, 7)
+                .font(.small.weight(.medium)).lineLimit(1).fixedSize()
+                .padding(.horizontal, 14).frame(height: 32)
                 .background(Theme.card, in: Capsule())
                 .hoverTint(Capsule())
             navButton("chevron.right") { anchor = DateText.addDays(anchor, step) }

@@ -231,7 +231,8 @@ struct ReviewView: View {
             navButton("chevron.left") { weekStart = DateText.addDays(weekStart, -7) }
             Button("Diese Woche") { weekStart = TaskStore.weekStart(DateText.today()) }
                 .buttonStyle(.plain)
-                .font(.small).padding(.horizontal, 12).padding(.vertical, 7)
+                .font(.small.weight(.medium)).lineLimit(1).fixedSize()
+                .padding(.horizontal, 14).frame(height: 32)
                 .background(Theme.card, in: Capsule())
             navButton("chevron.right") { weekStart = DateText.addDays(weekStart, 7) }
         }

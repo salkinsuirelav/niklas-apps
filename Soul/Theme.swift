@@ -206,13 +206,15 @@ struct PageHeader<Trailing: View>: View {
         .frame(height: 56)
         .padding(.top, 16)
         #else
-        HStack(alignment: .top) {
+        // iPhone: Knöpfe rechts behalten ihre Breite (kein Umbruch), Titel wird notfalls etwas kleiner
+        HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.pageTitle)
-                Text(subtitle).font(.small).foregroundStyle(.secondary)
+                Text(title).font(.pageTitle).lineLimit(1).minimumScaleFactor(0.7)
+                Text(subtitle).font(.small).foregroundStyle(.secondary).lineLimit(1)
             }
-            Spacer()
-            trailing
+            .layoutPriority(0)
+            Spacer(minLength: 8)
+            trailing.fixedSize().layoutPriority(1)
         }
         .padding(.top, 8)
         #endif
