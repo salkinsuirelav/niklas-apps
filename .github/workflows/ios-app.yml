@@ -102,3 +102,51 @@ jobs:
             CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | grep -E "error:|BUILD" || true
           grep -q "BUILD SUCCEEDED" build.log
           grep -E "SwiftCompile|CompileSwift" build.log | grep -q "SoulWidget.swift"
+
+  # Pulse (native Health-App) – eigenes Target, nur iPhone
+  pulse:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prüfpaket erzeugen
+        run: |
+          mkdir -p pcheck/Sources/PulseApp
+          cp ios/Pulse/*.swift pcheck/Sources/PulseApp/
+          cat > pcheck/Package.swift <<'SWIFT'
+          // swift-tools-version: 6.2
+          import PackageDescription
+          let package = Package(
+            name: "PulseCheck",
+            platforms: [.iOS(.v18)],
+            products: [.library(name: "PulseApp", targets: ["PulseApp"])],
+            dependencies: [.package(url: "https://github.com/firebase/firebase-ios-sdk", "12.0.0"..<"14.0.0")],
+            targets: [.target(
+              name: "PulseApp",
+              dependencies: [
+                .product(name: "FirebaseAuth", package: "firebase-ios-sdk"),
+                .product(name: "FirebaseFirestore", package: "firebase-ios-sdk"),
+              ],
+              swiftSettings: [
+                .swiftLanguageMode(.v5),
+                .defaultIsolation(MainActor.self),
+                .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+                .enableUpcomingFeature("InferIsolatedConformances"),
+                .enableUpcomingFeature("MemberImportVisibility"),
+              ]
+            )]
+          )
+          SWIFT
+      - name: Bauen (iOS)
+        working-directory: pcheck
+        run: |
+          set -o pipefail
+          xcodebuild -list -json > schemes.json || true
+          SCHEME=$(python3 -c "import json;d=json.load(open('schemes.json'));s=(d.get('workspace') or d.get('project') or {}).get('schemes',[]);print(next((x for x in ['PulseApp','PulseCheck-Package','PulseCheck'] if x in s), s[0] if s else 'PulseApp'))")
+          echo "Scheme: $SCHEME"
+          xcodebuild -scheme "$SCHEME" -destination 'generic/platform=iOS' \
+            -skipMacroValidation -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | grep -E "error:|warning: .*PulseApp|BUILD" || true
+          grep -q "BUILD SUCCEEDED" build.log
+          grep -E "SwiftCompile|CompileSwift" build.log | grep -o "PulseApp/[A-Za-z]*\.swift" | sort -u | tee compiled.txt
+          grep -q "PulseStore.swift" compiled.txt
