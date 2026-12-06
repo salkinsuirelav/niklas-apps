@@ -379,6 +379,8 @@ final class TaskStore {
     func delete(_ t: TaskItem) {
         guard let uid = Auth.auth().currentUser?.uid else { return }
         Self.tasksRef(uid).document(t.id).delete()
+        // Anhänge der Aufgabe auch aus iCloud entfernen
+        for a in t.attachments { Task { await AttachmentStore.deleteFile(a) } }
     }
 
     // MARK: Netzwerk-Helfer (laufen im Hintergrund)

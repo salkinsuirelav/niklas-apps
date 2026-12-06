@@ -2,6 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- iCloud (CloudKit): Anhänge an Aufgaben (Attachments.swift) -->
+	<key>com.apple.developer.icloud-container-identifiers</key>
+	<array>
+		<string>iCloud.com.niklasvalerius.soul</string>
+	</array>
+	<key>com.apple.developer.icloud-services</key>
+	<array>
+		<string>CloudKit</string>
+	</array>
 	<!-- App Group: gemeinsamer Speicher mit dem Widget (WidgetSync.swift) -->
 	<key>com.apple.security.application-groups</key>
 	<array>

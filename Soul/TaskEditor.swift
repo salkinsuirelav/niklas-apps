@@ -149,6 +149,8 @@ struct TaskEditor: View {
                             }
                     }
 
+                    if let store, !isNew { field("Anhänge") { AttachmentsSection(store: store, taskId: draft.id) } }
+
                     if let store, !isNew { field("Zeiterfassung") { tracking(store) } }
 
                     if !isNew { footer }
