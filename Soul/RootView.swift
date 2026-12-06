@@ -77,6 +77,10 @@ struct RootView: View {
     let store: TaskStore
     @AppStorage("tabOrder") private var orderRaw = AppSection.defaultOrder
     @State private var selection = AppSection.today.rawValue
+    // Aus dem Widget geöffnet: neue Aufgabe anlegen bzw. eine Aufgabe bearbeiten
+    @State private var linkNew: TaskItem?
+    @State private var linkEdit: TaskItem?
+    @State private var pendingTaskId: String?
 
     var body: some View {
         Group {
@@ -86,6 +90,18 @@ struct RootView: View {
             tabs
             #endif
         }
+        .onOpenURL { open($0) }
+        // Kaltstart über das Widget: Aufgaben sind evtl. noch nicht geladen → öffnen, sobald sie da sind
+        .onChange(of: store.tasks.count) {
+            if let id = pendingTaskId, let t = store.task(id) { pendingTaskId = nil; linkEdit = t }
+        }
+        .sheet(item: $linkNew) { t in
+            TaskEditor(store: store, task: t, projects: store.activeProjects) { store.add($0) }
+        }
+        .sheet(item: $linkEdit) { t in
+            TaskEditor(store: store, task: t, projects: store.activeProjects,
+                       onSave: { store.update($0) }, onDelete: { store.delete(t) })
+        }
         // Grundschrift wie die PWA (15 pt) und nicht größer als "Standard", auch wenn
         // am iPhone eine größere Textgröße eingestellt ist – sonst wird alles riesig.
         .font(.body15)
@@ -93,6 +109,21 @@ struct RootView: View {
         #if os(iOS)
         .focusLayer(store)
         #endif
+    }
+
+    /// soul://new → neue Aufgabe für heute, soul://task/<id> → diese Aufgabe öffnen
+    func open(_ url: URL) {
+        guard url.scheme == "soul" else { return }
+        switch url.host() {
+        case "new":
+            linkEdit = nil
+            linkNew = TaskItem(id: "", title: "", date: DateText.today())
+        case "task":
+            let id = url.lastPathComponent
+            linkNew = nil
+            if let t = store.task(id) { linkEdit = t } else { pendingTaskId = id }
+        default: break
+        }
     }
 
     var tabs: some View {

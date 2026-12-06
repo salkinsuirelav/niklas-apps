@@ -6,6 +6,18 @@
 	<array>
 		<string>com.niklasvalerius.soul.refresh</string>
 	</array>
+	<!-- soul://new (neue Aufgabe) und soul://task/<id> – damit das Widget direkt in die App springen kann -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.niklasvalerius.soul</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>soul</string>
+			</array>
+		</dict>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
