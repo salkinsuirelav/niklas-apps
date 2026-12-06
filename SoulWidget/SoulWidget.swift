@@ -95,15 +95,13 @@ struct SoulWidgetView: View {
     @Environment(\.widgetFamily) private var family
     let entry: DayEntry
 
-    /// Wie viele Zeilen passen? Mittel: 5, Groß: 12
-    private var maxRows: Int { family == .systemLarge ? 12 : 5 }
+    /// Wie viele Zeilen passen? Mittel: 4, Groß: 12
+    private var maxRows: Int { family == .systemLarge ? 12 : 4 }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            // Datum: schmale Spalte, mittig (waagrecht + senkrecht) – mittel ganze Höhe, groß oben
-            dateBlock
-                .frame(width: 92)
-                .frame(maxHeight: family == .systemLarge ? nil : .infinity)
+        // Oben das Datum als Kopfzeile, darunter die Aufgaben über die volle Breite
+        VStack(alignment: .leading, spacing: 8) {
+            dateLine
             taskList
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
@@ -111,19 +109,17 @@ struct SoulWidgetView: View {
         .containerBackground(for: .widget) { Look.background }
     }
 
-    // Links: „Sa Dez“ + große Zahl (wie Bild 1)
-    private var dateBlock: some View {
-        VStack(alignment: .center, spacing: -6) {
-            HStack(spacing: 4) {
-                Text(Look.weekday(entry.date)).foregroundStyle(Look.red).widgetAccentable()
-                Text(Look.month(entry.date)).foregroundStyle(.primary)
+    // Kopfzeile: „So 6. Dez“ – Wochentag rot wie im Kalender-Widget
+    private var dateLine: some View {
+        HStack(spacing: 5) {
+            Text(Look.weekday(entry.date)).foregroundStyle(Look.red).widgetAccentable()
+            Text("\(entry.date.formatted(.dateTime.day())). \(Look.month(entry.date))").foregroundStyle(.primary)
+            Spacer(minLength: 0)
+            if let n = entry.tasks?.count, n > 0 {
+                Text("\(n)").font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
             }
-            .font(.system(size: 19, weight: .semibold))
-            Text(entry.date.formatted(.dateTime.day()))
-                .font(.system(size: 84, weight: .semibold))
-                .minimumScaleFactor(0.5)
-                .lineLimit(1)
         }
+        .font(.system(size: 18, weight: .bold))
     }
 
     @ViewBuilder private var taskList: some View {
@@ -151,7 +147,6 @@ struct SoulWidgetView: View {
                             .padding(.leading, 24)
                     }
                 }
-                .padding(.top, 3)
             }
         } else {
             Text("Öffne Soul einmal, dann erscheinen hier deine Aufgaben.")
