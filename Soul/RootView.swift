@@ -9,12 +9,13 @@ import SwiftUI
 
 /// Alle Bereiche der App
 enum AppSection: String, CaseIterable, Identifiable {
-    case today, plan, calendar, review, projects, mail, finance
+    case today, journal, plan, calendar, review, projects, mail, finance
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .today: "Heute"
+        case .journal: "Journal"
         case .plan: "Plan"
         case .calendar: "Kalender"
         case .review: "Rückblick"
@@ -26,6 +27,7 @@ enum AppSection: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .today: "sun.max"
+        case .journal: "book.closed"
         case .plan: "rectangle.split.3x1"
         case .calendar: "calendar"
         case .review: "chart.bar"
@@ -55,6 +57,7 @@ enum AppSection: String, CaseIterable, Identifiable {
     func content(store: TaskStore) -> some View {
         switch self {
         case .today: TodayView(store: store)
+        case .journal: JournalView(store: store)
         case .plan: PlanView(store: store)
         case .calendar: CalendarView(store: store)
         case .review: ReviewView(store: store)
@@ -243,6 +246,7 @@ extension AppSection {
     var pwaIcon: String {
         switch self {
         case .today: "sun"
+        case .journal: "journal"
         case .mail: "mail"
         case .plan: "board"
         case .calendar: "calendar"
