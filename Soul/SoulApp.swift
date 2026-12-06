@@ -34,8 +34,16 @@ struct SoulApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView(store: store)
+                #if os(iOS)
+                .scrollDismissesKeyboard(.interactively)   // beim Scrollen geht die Tastatur mit runter
+                #endif
                 // Hell / Dunkel / Auto aus den Einstellungen – beim Start und bei jeder Änderung
-                .onAppear { (Appearance(rawValue: appearance) ?? .system).apply() }
+                .onAppear {
+                    (Appearance(rawValue: appearance) ?? .system).apply()
+                    #if os(iOS)
+                    DispatchQueue.main.async { KeyboardDismisser.shared.install() }   // daneben tippen = Tastatur zu
+                    #endif
+                }
                 .onChange(of: appearance) { (Appearance(rawValue: appearance) ?? .system).apply() }
         }
         #if os(macOS)
@@ -45,6 +53,7 @@ struct SoulApp: App {
         #if os(iOS)
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { Self.scheduleRefresh() }
+            if phase == .active { KeyboardDismisser.shared.install() }
         }
         .backgroundTask(.appRefresh(Self.refreshID)) {
             Self.scheduleRefresh()
