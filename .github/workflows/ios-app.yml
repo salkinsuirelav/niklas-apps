@@ -69,3 +69,33 @@ jobs:
           # Sicherstellen, dass wirklich UNSERE Dateien kompiliert wurden (nicht nur Firebase)
           grep -E "SwiftCompile|CompileSwift" build.log | grep -o "TasksApp/[A-Za-z]*\.swift" | sort -u | tee compiled.txt
           grep -q "TaskStore.swift" compiled.txt
+      - name: Widget prüfen (nur iOS)
+        if: matrix.destination == 'generic/platform=iOS'
+        run: |
+          set -o pipefail
+          mkdir -p wcheck/Sources/SoulWidget
+          cp ios/SoulWidget/*.swift wcheck/Sources/SoulWidget/
+          cat > wcheck/Package.swift <<'SWIFT'
+          // swift-tools-version: 6.2
+          import PackageDescription
+          let package = Package(
+            name: "WidgetCheck",
+            platforms: [.iOS(.v18)],
+            products: [.library(name: "SoulWidget", targets: ["SoulWidget"])],
+            targets: [.target(
+              name: "SoulWidget",
+              swiftSettings: [
+                // wie das Widget-Target im Xcode-Projekt: Swift 5, Approachable Concurrency
+                .swiftLanguageMode(.v5),
+                .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+                .enableUpcomingFeature("InferIsolatedConformances"),
+                .enableUpcomingFeature("MemberImportVisibility"),
+              ]
+            )]
+          )
+          SWIFT
+          cd wcheck
+          xcodebuild -scheme SoulWidget -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | grep -E "error:|BUILD" || true
+          grep -q "BUILD SUCCEEDED" build.log
+          grep -E "SwiftCompile|CompileSwift" build.log | grep -q "SoulWidget.swift"
