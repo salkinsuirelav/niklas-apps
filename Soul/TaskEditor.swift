@@ -41,7 +41,8 @@ struct TaskEditor: View {
     @State private var focusTime = false               // Uhrzeit gerade hinzugefügt → Feld gleich zum Tippen fokussieren
     enum OpenPicker { case date }
     enum TypingField { case title, notes }
-    @FocusState private var typing: TypingField?      // welches Textfeld gerade die Tastatur hat
+    @FocusState private var typing: TypingField?
+    @State private var editingEntry: TimeEntry? = nil      // welches Textfeld gerade die Tastatur hat
     var projects: [Project] = []
     let onSave: (TaskItem) -> Void
     var onDelete: (() -> Void)? = nil
@@ -158,7 +159,18 @@ struct TaskEditor: View {
 
                     if let store, !isNew { field("Anhänge") { AttachmentsSection(store: store, taskId: draft.id) } }
 
-                    if let store, !isNew { field("Zeiterfassung") { tracking(store) } }
+                    if let store, !isNew {
+                        field("Zeiterfassung") {
+                            VStack(alignment: .leading, spacing: 4) {
+                                tracking(store)
+                                // Einzelne Einträge: antippen = Beginn/Ende ändern oder löschen
+                                ForEach(store.taskEntries(draft.id).prefix(12)) { e in
+                                    EntryLine(entry: e).onTapGesture { editingEntry = e }
+                                }
+                                .padding(.horizontal, 4)
+                            }
+                        }
+                    }
 
                     if !isNew { footer }
                 }
@@ -172,6 +184,7 @@ struct TaskEditor: View {
         .background(Theme.card)
         .focusEffectDisabled()          // Mac: kein blauer Fokus-Rahmen um den ersten Knopf (◯) beim Öffnen
         .onDisappear(perform: autosave)
+        .sheet(item: $editingEntry) { e in if let store { EntryEditor(store: store, entry: e) } }
         #if os(iOS)
         .presentationDragIndicator(.visible)
         #endif
@@ -416,7 +429,7 @@ struct TaskEditor: View {
 
     /// "1h 20m erfasst   [▶ Start] [Fokus]" in grauer Box (wie .box in der PWA)
     func tracking(_ store: TaskStore) -> some View {
-        let isLive = store.running?.taskId == draft.id
+        let isLive = store.isLive(draft.id)
         return HStack(spacing: 8) {
             TimelineView(.periodic(from: .now, by: isLive ? 1 : 60)) { _ in
                 let ms = store.tracked(task: draft.id)
@@ -425,7 +438,7 @@ struct TaskEditor: View {
             }
             Spacer()
             Button {
-                if isLive { store.stopTimer() } else if let t = store.task(draft.id) { store.startTimer(t) }
+                if isLive { store.stopTimer(draft.id) } else if let t = store.task(draft.id) { store.startTimer(t) }
             } label: {
                 Label(isLive ? "Stopp" : "Start", systemImage: isLive ? "stop.fill" : "play.fill")
                     .font(.small.weight(.semibold))

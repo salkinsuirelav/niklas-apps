@@ -347,6 +347,7 @@ struct CalendarDayColumn: View {
     var onBlock: (TimeBlock) -> Void = { _ in }
     let onCreate: (String) -> Void    // "HH:MM"
 
+    @State private var editingEntry: TimeEntry? = nil  // Eintrag antippen → Zeiten ändern / löschen
     @State private var resizing: String? = nil   // Kästchen, dessen Ende gerade gezogen wird
     @State private var delta: Double = 0          // so viele Minuten länger/kürzer (während des Ziehens)
 
@@ -389,7 +390,7 @@ struct CalendarDayColumn: View {
                             .onTapGesture {
                                 switch it.kind {
                                 case .task(let t, _): onOpen(t)
-                                case .entry(_, let t): if let t { onOpen(t) }
+                                case .entry(let e, _): editingEntry = e
                                 case .block(let b): onBlock(b)
                                 }
                             }
@@ -414,6 +415,7 @@ struct CalendarDayColumn: View {
         }
         .padding(.top, 6)
         .frame(maxWidth: .infinity)
+        .sheet(item: $editingEntry) { e in EntryEditor(store: store, entry: e) }
     }
 }
 

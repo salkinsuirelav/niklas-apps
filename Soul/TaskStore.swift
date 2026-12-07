@@ -63,7 +63,8 @@ final class TaskStore {
     private(set) var tasksByDate: [String: [TaskItem]] = [:]
     /// Offene Aufgaben mit Wiederholung (für die Vorschau im Plan)
     private(set) var repeating: [TaskItem] = []
-    private(set) var running: TimeEntry? = nil
+    private(set) var running: TimeEntry? = nil          // zuletzt gestarteter Timer
+    private(set) var runningAll: [TimeEntry] = []       // alle laufenden Timer (mehrere gleichzeitig möglich), neuester zuerst
     private var tasksById: [String: TaskItem] = [:]
     private var projectsById: [String: Project] = [:]
     private var openEntries: [TimeEntry] = []
@@ -89,6 +90,7 @@ final class TaskStore {
         closedMsByTask = closed
         openEntries = live
         assign(\.running, live.max { $0.start < $1.start })
+        assign(\.runningAll, live.sorted { $0.start > $1.start })
     }
 
     /// Nach Mitternacht oder beim Zurückkehren in die App: "Heute" neu einteilen
@@ -286,15 +288,17 @@ final class TaskStore {
         ])
     }
 
-    /// Timer starten: laufende Einträge beenden, neuen anlegen, Task auf "doing" (wie startTimer())
+    /// Läuft für diese Aufgabe gerade ein Timer?
+    func isLive(_ taskId: String?) -> Bool { taskId != nil && runningAll.contains { $0.taskId == taskId } }
+    func liveEntry(_ taskId: String?) -> TimeEntry? { taskId == nil ? nil : runningAll.first { $0.taskId == taskId } }
+
+    /// Timer starten: neuen Eintrag anlegen, Task auf "doing". Andere laufende Timer laufen weiter
+    /// (Niklas arbeitet oft an mehreren Aufgaben gleichzeitig, 07.12.).
     func startTimer(_ t: TaskItem) {
-        guard let uid = Auth.auth().currentUser?.uid else { return }
+        guard let uid = Auth.auth().currentUser?.uid, !isLive(t.id) else { return }
         let db = Firestore.firestore().collection("users").document(uid)
         let now = Self.nowMs()
         let batch = Firestore.firestore().batch()
-        for e in entries where e.isRunning {
-            batch.updateData(["end": now, "updatedAt": now], forDocument: db.collection("entries").document(e.id))
-        }
         let id = Self.newID()
         batch.setData(["id": id, "taskId": t.id, "projectId": t.projectId ?? NSNull(), "start": now, "end": NSNull(),
                        "createdAt": now, "updatedAt": now], forDocument: db.collection("entries").document(id))
@@ -304,10 +308,11 @@ final class TaskStore {
         batch.commit()
     }
 
-    func stopTimer() {
+    /// Timer stoppen: nur den dieser Aufgabe (taskId) oder – ohne Angabe – alle
+    func stopTimer(_ taskId: String? = nil) {
         guard let uid = Auth.auth().currentUser?.uid else { return }
         let now = Self.nowMs()
-        for e in entries where e.isRunning {
+        for e in entries where e.isRunning && (taskId == nil || e.taskId == taskId) {
             Firestore.firestore().collection("users").document(uid).collection("entries").document(e.id)
                 .updateData(["end": now, "updatedAt": now])
         }
@@ -328,7 +333,7 @@ final class TaskStore {
         let becameDone = t.isDone && old?.isDone == false
         if becameDone { data["doneAt"] = now }
         if !t.isDone && old?.isDone == true { data["doneAt"] = NSNull() }
-        if becameDone && running?.taskId == t.id { stopTimer() }
+        if becameDone && isLive(t.id) { stopTimer(t.id) }
         Self.tasksRef(uid).document(t.id).updateData(data)
         if becameDone && !t.repeatRule.isEmpty {
             Task { await Self.createNextOccurrence(uid: uid, taskID: t.id) }
@@ -363,7 +368,7 @@ final class TaskStore {
             ref.updateData(["status": "todo", "doneAt": NSNull(), "updatedAt": now])
             return
         }
-        if running?.taskId == t.id { stopTimer() }
+        if isLive(t.id) { stopTimer(t.id) }
         ref.updateData(["status": "done", "doneAt": now, "updatedAt": now])
         if !t.repeatRule.isEmpty {
             Task { await Self.createNextOccurrence(uid: uid, taskID: t.id) }
