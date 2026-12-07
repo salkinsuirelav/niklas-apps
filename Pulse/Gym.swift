@@ -45,7 +45,7 @@ struct Sport: Identifiable, Hashable { let id: String; let icon: String; let nam
 let sports: [Sport] = [
     ("gym", "🏋️", "Gym"), ("fussball", "⚽", "Fußball"), ("laufen", "🏃", "Laufen"), ("rad", "🚴", "Radfahren"),
     ("schwimmen", "🏊", "Schwimmen"), ("tennis", "🎾", "Tennis"), ("basketball", "🏀", "Basketball"), ("wandern", "🥾", "Wandern"),
-    ("spazieren", "🚶", "Spazieren"), ("yoga", "🧘", "Yoga"), ("kampfsport", "🥊", "Kampfsport"), ("sonst", "⭐", "Sonstiges"),
+    ("spazieren", "🚶", "Spazieren"), ("yoga", "🧘", "Yoga"), ("kampfsport", "🥊", "Kampfsport"), ("sex", "❤️", "Sex"), ("sonst", "⭐", "Sonstiges"),
 ].map { Sport(id: $0.0, icon: $0.1, name: $0.2) }
 func sport(_ id: String) -> Sport { sports.first { $0.id == id } ?? sports[sports.count - 1] }
 

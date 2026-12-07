@@ -13,11 +13,12 @@ struct HistoryView: View {
         NavigationStack(path: $ui.historyPath) {
             Page {
                 TopHeader(title: "Verlauf")
-                Seg(options: [("cal", "Kalender"), ("ex", "Übungen"), ("days", "Trainingstage")], selection: $ui.histMode)
+                Seg(options: [("cal", "Kalender"), ("ex", "Übungen"), ("days", "Tage"), ("weight", "Gewicht")], selection: $ui.histMode)
                 Group {
                     switch ui.histMode {
                     case "cal": SportCalendar()
                     case "days": TrainingDays()
+                    case "weight": WeightHistory()
                     default: ExerciseList()
                     }
                 }
@@ -212,6 +213,85 @@ struct SportDaySheet: View {
             }
         }
         .presentationDetents([.large])
+    }
+}
+
+// MARK: - Gewicht
+
+/// Körpergewicht: Wochenschnitt, Trend, Kurve, alle Einträge (gleiche Daten wie ⚖️ in der Ernährung: nut_weight)
+struct WeightHistory: View {
+    @Environment(PulseStore.self) private var store
+    @State private var sheetDate: String? = nil
+
+    var body: some View {
+        let ws = store.weights
+        let t = Day.today()
+        let avg = { (from: Int, to: Int) -> Double? in
+            let xs = ws.filter { $0.id > Day.add(t, from) && $0.id <= Day.add(t, to) }
+            return xs.isEmpty ? nil : xs.reduce(0) { $0 + $1.kg } / Double(xs.count)
+        }
+        let a7 = avg(-7, 0), aPrev = avg(-14, -7)
+        VStack(spacing: 12) {
+            Button { sheetDate = t } label: {
+                Label(ws.contains { $0.id == t } ? "Heutiges Gewicht ändern" : "Gewicht eintragen", systemImage: "scalemass")
+            }
+            .buttonStyle(.pill(primary: true, wide: true))
+            if ws.isEmpty {
+                EmptyHint(symbol: "scalemass", text: "Noch kein Gewicht eingetragen. Am besten morgens nach dem Aufstehen wiegen, aussagekräftig ist der Wochenschnitt.")
+            } else {
+                HStack(spacing: 10) {
+                    stat("Aktuell", "\(Num.r1(ws[ws.count - 1].kg)) kg")
+                    stat("Ø 7 Tage", a7.map { "\(Num.r1($0)) kg" } ?? "–")
+                    stat("Trend", (a7 != nil && aPrev != nil) ? ((a7! - aPrev! > 0 ? "+" : "") + Num.r1(a7! - aPrev!) + " kg") : "–")
+                }
+                if ws.count > 1 {
+                    let pts = Array(ws.suffix(90))
+                    Chart(Array(pts.enumerated()), id: \.offset) { i, w in
+                        AreaMark(x: .value("Tag", i), y: .value("kg", w.kg)).interpolationMethod(.monotone).foregroundStyle(Theme.accent.opacity(0.1))
+                        LineMark(x: .value("Tag", i), y: .value("kg", w.kg)).interpolationMethod(.monotone)
+                            .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round)).foregroundStyle(Theme.accent)
+                        PointMark(x: .value("Tag", i), y: .value("kg", w.kg)).symbolSize(30).foregroundStyle(Theme.accent)
+                    }
+                    .chartYScale(domain: .automatic(includesZero: false))
+                    .chartXAxis {
+                        AxisMarks(values: Array(Set([0, (pts.count - 1) / 2, pts.count - 1])).sorted()) { v in
+                            AxisValueLabel { if let i = v.as(Int.self), pts.indices.contains(i) { Text(Day.short(pts[i].id)) } }
+                        }
+                    }
+                    .chartYAxisLabel("kg")
+                    .frame(height: 180)
+                    .card()
+                }
+                VStack(spacing: 0) {
+                    ForEach(ws.reversed()) { w in
+                        HStack {
+                            Button { sheetDate = w.id } label: {
+                                HStack {
+                                    Text(Day.label(w.id))
+                                    Spacer()
+                                    Text("\(Num.r1(w.kg)) kg").bold().monospacedDigit()
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            IconButton(symbol: "xmark", size: 32, faint: true) { store.remove("nut_weight", w.id) }
+                        }
+                        .padding(.vertical, 6)
+                        .overlay(alignment: .bottom) { Rectangle().fill(Theme.hair).frame(height: 1) }
+                    }
+                }
+                .card()
+            }
+        }
+        .sheet(item: Binding(get: { sheetDate.map(DateBox.init) }, set: { sheetDate = $0?.id })) { b in WeightSheet(date: b.id) }
+    }
+
+    private func stat(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
+            Text(value).font(.system(size: 17, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .card(radius: 18, padding: 12)
     }
 }
 
