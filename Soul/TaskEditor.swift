@@ -84,9 +84,23 @@ struct TaskEditor: View {
 
                     field("Status") { pills(TaskOptions.statuses, selection: $draft.status) }
                     // Aufgeräumt wie das PWA-Blatt: immer zwei Felder pro Zeile
+                    // Mit Uhrzeit:  Datum | Erinnerung,  darunter  Von | Bis
+                    // Ohne Uhrzeit: Datum | Uhrzeit
                     HStack(alignment: .top, spacing: 12) {
                         field("Datum") { dateField }
-                        field(hasTime ? "Von" : "Uhrzeit") { timeField }
+                        if hasTime {
+                            field("Erinnerung") {
+                                SelectField(title: remindLabel, symbol: draft.remind == -1 ? "bell.slash" : "bell") {
+                                    Picker("Erinnerung", selection: $draft.remind) {
+                                        Text("Standard").tag(Int?.none)
+                                        Text("Keine").tag(Int?.some(-1))
+                                        ForEach(TaskOptions.leads, id: \.self) { Text($0.label).tag(Int?.some($0.min)) }
+                                    }
+                                }
+                            }
+                        } else {
+                            field("Uhrzeit") { timeField }
+                        }
                     }
                     if openPicker == .date {
                         DatePicker("Datum", selection: dateBinding, displayedComponents: .date)
@@ -95,6 +109,13 @@ struct TaskEditor: View {
                             .padding(8)
                             .background(Theme.fieldBox, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .transition(.opacity)
+                    }
+                    if hasTime {
+                        // Zeitrahmen: Ende wählen → Dauer (z. B. 14:00–16:00 = 2 Std im Kalender)
+                        HStack(alignment: .top, spacing: 12) {
+                            field("Von") { timeField }
+                            field("Bis") { endField }
+                        }
                     }
                     HStack(alignment: .top, spacing: 12) {
                         if !projects.isEmpty {
@@ -116,25 +137,6 @@ struct TaskEditor: View {
                             }
                         }
                         if projects.isEmpty { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
-                    }
-                    if hasTime {
-                        // Zeitrahmen: Ende wählen → Dauer (z. B. 14:00–16:00 = 2 Std im Kalender)
-                        HStack(alignment: .top, spacing: 12) {
-                            field("Bis") { endField }
-                            Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
-                        }
-                        HStack(alignment: .top, spacing: 12) {
-                            field("Erinnerung") {
-                                SelectField(title: remindLabel, symbol: draft.remind == -1 ? "bell.slash" : "bell") {
-                                    Picker("Erinnerung", selection: $draft.remind) {
-                                        Text("Standard").tag(Int?.none)
-                                        Text("Keine").tag(Int?.some(-1))
-                                        ForEach(TaskOptions.leads, id: \.self) { Text($0.label).tag(Int?.some($0.min)) }
-                                    }
-                                }
-                            }
-                            Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
-                        }
                     }
                     if repeatKind == "days" { field("An diesen Tagen") { weekdayPicker } }
                     if hasDate || hasTime {
