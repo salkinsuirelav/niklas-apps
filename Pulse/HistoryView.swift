@@ -244,24 +244,7 @@ struct WeightHistory: View {
                     stat("Ø 7 Tage", a7.map { "\(Num.r1($0)) kg" } ?? "–")
                     stat("Trend", (a7 != nil && aPrev != nil) ? ((a7! - aPrev! > 0 ? "+" : "") + Num.r1(a7! - aPrev!) + " kg") : "–")
                 }
-                if ws.count > 1 {
-                    let pts = Array(ws.suffix(90))
-                    Chart(Array(pts.enumerated()), id: \.offset) { i, w in
-                        AreaMark(x: .value("Tag", i), y: .value("kg", w.kg)).interpolationMethod(.monotone).foregroundStyle(Theme.accent.opacity(0.1))
-                        LineMark(x: .value("Tag", i), y: .value("kg", w.kg)).interpolationMethod(.monotone)
-                            .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round)).foregroundStyle(Theme.accent)
-                        PointMark(x: .value("Tag", i), y: .value("kg", w.kg)).symbolSize(30).foregroundStyle(Theme.accent)
-                    }
-                    .chartYScale(domain: .automatic(includesZero: false))
-                    .chartXAxis {
-                        AxisMarks(values: Array(Set([0, (pts.count - 1) / 2, pts.count - 1])).sorted()) { v in
-                            AxisValueLabel { if let i = v.as(Int.self), pts.indices.contains(i) { Text(Day.short(pts[i].id)) } }
-                        }
-                    }
-                    .chartYAxisLabel("kg")
-                    .frame(height: 180)
-                    .card()
-                }
+                WeightChart(weights: ws)
                 VStack(spacing: 0) {
                     ForEach(ws.reversed()) { w in
                         HStack {
@@ -292,6 +275,81 @@ struct WeightHistory: View {
             Text(value).font(.system(size: 17, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7)
         }
         .card(radius: 18, padding: 12)
+    }
+}
+
+/// Gewichtskurve über die Zeit: Zeitraum wählbar, Datumsachse, gestrichelt der Ø der letzten 7 Tage
+struct WeightChart: View {
+    let weights: [Weight]
+    @AppStorage("pulse-weight-range") private var range = "3m"
+
+    private struct Pt: Identifiable { let id: String; let date: Date; let kg: Double; let avg: Double }
+
+    var body: some View {
+        let days = ["1m": 30, "3m": 91, "1y": 365][range]
+        let from = days.map { Day.add(Day.today(), -$0) } ?? ""
+        // Ø 7 Tage je Eintrag (gleitend, über alle Einträge gerechnet)
+        let pts: [Pt] = weights.filter { $0.id > from }.map { w in
+            let win = weights.filter { $0.id > Day.add(w.id, -7) && $0.id <= w.id }
+            return Pt(id: w.id, date: Day.date(w.id), kg: w.kg, avg: win.reduce(0) { $0 + $1.kg } / Double(max(1, win.count)))
+        }
+        let lo = (pts.map(\.kg).min() ?? 0), hi = (pts.map(\.kg).max() ?? 0)
+        let pad = max(0.5, (hi - lo) * 0.15)
+        VStack(alignment: .leading, spacing: 10) {
+            Seg(options: [("1m", "1 Monat"), ("3m", "3 Monate"), ("1y", "1 Jahr"), ("all", "Alle")], selection: $range)
+            if pts.count < 2 {
+                Text(weights.count < 2 ? "Ab dem 2. Eintrag siehst du hier deine Kurve." : "In diesem Zeitraum gibt es weniger als 2 Einträge.")
+                    .font(.system(size: 14)).foregroundStyle(Theme.muted)
+                    .frame(maxWidth: .infinity).frame(height: 120)
+            } else {
+                Chart {
+                    ForEach(pts) { p in
+                        AreaMark(x: .value("Datum", p.date, unit: .day), yStart: .value("kg", lo - pad), yEnd: .value("kg", p.kg))
+                            .interpolationMethod(.monotone)
+                            .foregroundStyle(LinearGradient(colors: [Theme.accent.opacity(0.22), Theme.accent.opacity(0.02)], startPoint: .top, endPoint: .bottom))
+                        LineMark(x: .value("Datum", p.date, unit: .day), y: .value("kg", p.kg), series: .value("Linie", "Gewicht"))
+                            .interpolationMethod(.monotone)
+                            .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                            .foregroundStyle(Theme.accent)
+                        if pts.count <= 40 {
+                            PointMark(x: .value("Datum", p.date, unit: .day), y: .value("kg", p.kg)).symbolSize(28).foregroundStyle(Theme.accent)
+                        }
+                        LineMark(x: .value("Datum", p.date, unit: .day), y: .value("kg", p.avg), series: .value("Linie", "Ø 7 Tage"))
+                            .interpolationMethod(.monotone)
+                            .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
+                            .foregroundStyle(Theme.muted)
+                    }
+                }
+                .chartYScale(domain: (lo - pad)...(hi + pad))
+                .chartXAxis {
+                    AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+                        AxisGridLine().foregroundStyle(Theme.hair)
+                        AxisValueLabel(format: range == "1m" ? Date.FormatStyle.dateTime.day().month(.abbreviated) : Date.FormatStyle.dateTime.month(.abbreviated).year(.twoDigits))
+                    }
+                }
+                .chartYAxis {
+                    AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { _ in
+                        AxisGridLine().foregroundStyle(Theme.hair)
+                        AxisValueLabel()
+                    }
+                }
+                .environment(\.locale, Locale(identifier: "de_DE"))
+                .frame(height: 220)
+                .animation(.snappy, value: range)
+                HStack(spacing: 14) {
+                    Label("Gewicht", systemImage: "circle.fill").foregroundStyle(Theme.accent)
+                    Label("Ø 7 Tage", systemImage: "line.diagonal").foregroundStyle(Theme.muted)
+                    Spacer()
+                    if let f = pts.first, let l = pts.last {
+                        let d = l.kg - f.kg
+                        Text("\(d > 0 ? "+" : "")\(Num.r1(d)) kg im Zeitraum").foregroundStyle(Theme.muted)
+                    }
+                }
+                .font(.system(size: 12))
+                .labelStyle(.titleAndIcon)
+            }
+        }
+        .card()
     }
 }
 
