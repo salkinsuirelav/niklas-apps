@@ -319,6 +319,8 @@ struct PlanCard: View {
         // Wiederholungen sehen aus wie normale Aufgaben (nicht mehr ausgegraut) – antippen öffnet die Serie
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.fieldBox))
         .hoverTint(RoundedRectangle(cornerRadius: 12, style: .continuous), 0.04)
+        .runningBorder(!preview && (store.isLive(task.id) || store.aiBusy.contains(task.id)),
+                       color: store.aiBusy.contains(task.id) ? Theme.claude : (p?.color ?? Theme.accent), radius: 12)
         .opacity(task.isDone ? 0.6 : 1)
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpen)
@@ -330,6 +332,9 @@ struct PlanCard: View {
                 Button(role: .destructive) { store.delete(task) } label: { Label("Serie löschen", systemImage: "trash") }
             } else {
                 Button { store.move(task.id, to: DateText.today(), manual: false) } label: { Label("Heute", systemImage: "sun.max") }
+                if !task.isDone && !store.aiBusy.contains(task.id) {
+                    Button { store.sendToClaude(task) } label: { Label("An Claude geben", systemImage: "sparkles") }
+                }
                 Button { store.move(task.id, to: DateText.addDays(DateText.today(), 1), manual: false) } label: { Label("Morgen", systemImage: "arrow.right") }
                 Button { store.move(task.id, to: DateText.addDays(task.date ?? DateText.today(), 7), manual: false) } label: { Label("Eine Woche später", systemImage: "calendar.badge.plus") }
                 Button { store.move(task.id, to: nil, manual: false) } label: { Label("In Eingang", systemImage: "tray") }

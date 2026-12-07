@@ -346,3 +346,50 @@ extension View {
     }
     func hoverLift() -> some View { modifier(HoverLift()) }
 }
+
+// MARK: - Laufende Linie um eine Karte (Timer läuft oder Claude arbeitet)
+
+extension Theme {
+    /// Claude-Orange für alles, was Claude gerade macht
+    static let claude = Color(hex: "#d97757")
+}
+
+/// Ein heller Lichtstreifen läuft am Rand der Karte entlang. Darunter ein ruhiger, blasser Rand.
+struct RunningBorder: ViewModifier {
+    let active: Bool
+    var color: Color = Theme.accent
+    var radius: CGFloat = Theme.radius
+    var lineWidth: CGFloat = 2
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if active {
+                let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+                // 30 Bilder pro Sekunde reichen und schonen den Akku
+                TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
+                    let t = ctx.date.timeIntervalSinceReferenceDate
+                    let angle = t.truncatingRemainder(dividingBy: 2.6) / 2.6 * 360
+                    ZStack {
+                        shape.strokeBorder(color.opacity(0.22), lineWidth: lineWidth)
+                        shape.strokeBorder(
+                            AngularGradient(stops: [
+                                .init(color: color.opacity(0), location: 0),
+                                .init(color: color.opacity(0), location: 0.6),
+                                .init(color: color, location: 0.92),
+                                .init(color: color.opacity(0), location: 1),
+                            ], center: .center, angle: .degrees(angle)),
+                            lineWidth: lineWidth)
+                    }
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+        }
+    }
+}
+
+extension View {
+    func runningBorder(_ active: Bool, color: Color = Theme.accent, radius: CGFloat = Theme.radius) -> some View {
+        modifier(RunningBorder(active: active, color: color, radius: radius))
+    }
+}

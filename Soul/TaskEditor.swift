@@ -184,6 +184,13 @@ struct TaskEditor: View {
         .background(Theme.card)
         .focusEffectDisabled()          // Mac: kein blauer Fokus-Rahmen um den ersten Knopf (◯) beim Öffnen
         .onDisappear(perform: autosave)
+        // Claude (oder ein anderes Gerät) hat die Notizen geändert, während das Blatt offen ist:
+        // übernehmen, solange hier nichts an den Notizen getippt wurde – sonst würde das Speichern sie überschreiben.
+        .onChange(of: store?.task(draft.id)?.notes) { _, new in
+            guard let new, !isNew, draft.notes == lastSaved.notes, new != draft.notes else { return }
+            draft.notes = new
+            lastSaved.notes = new
+        }
         .sheet(item: $editingEntry) { e in if let store { EntryEditor(store: store, entry: e) } }
         #if os(iOS)
         .presentationDragIndicator(.visible)
