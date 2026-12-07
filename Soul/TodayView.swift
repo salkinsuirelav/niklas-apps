@@ -66,16 +66,38 @@ struct TodayView: View {
             }
         }
         #else
+        // iPhone wie Things: keine Eingabefelder, neue Aufgabe über das + unten rechts.
+        // Ohne Projekt landet sie automatisch unter „Sonstiges“, mit Projekt unter „Projekt-Aufgaben“.
         ScrollView {
             VStack(alignment: .leading, spacing: Gap.section) {
                 header
                 mainColumn
             }
             .page()
-            .padding(.bottom, 40)
+            .padding(.bottom, 100)
         }
+        .overlay(alignment: .bottomTrailing) { addButton }
         #endif
     }
+
+    #if os(iOS)
+    var addButton: some View {
+        Button { creating = TaskItem(id: "", title: "", date: DateText.today()) } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 24, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 56, height: 56)
+                .background(Theme.accent, in: Circle())
+                .shadow(color: Theme.accent.opacity(0.35), radius: 10, y: 4)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Neue Aufgabe")
+        .padding(.trailing, 20)
+        // Laufende Timer-Streifen liegen auch unten rechts → + entsprechend höher
+        .padding(.bottom, 20 + CGFloat(store.runningAll.count) * 50)
+        .animation(.snappy(duration: 0.2), value: store.runningAll.count)
+    }
+    #endif
 
     var header: some View {
         PageHeader(title: "Heute", subtitle: "\(longDate) · \(store.doneToday.count) erledigt") {
@@ -93,16 +115,18 @@ struct TodayView: View {
     var mainColumn: some View {
         VStack(alignment: .leading, spacing: Gap.section) {
             statsCard
-            if let live = liveOutsideList { card(live) }
+            ForEach(liveOutsideList) { live in card(live) }
 
             section("Projekt-Aufgaben", count: store.todayProjectTasks.count) {
                 if store.activeProjects.isEmpty {
                     Text("Noch kein Projekt. Leg eins unter Mehr → Projekte an, dann landen hier deine Projekt-Aufgaben.")
                         .font(.small).foregroundStyle(.secondary).card()
                 } else {
+                    #if os(macOS)
                     CaptureCard(placeholder: "Projekt Aufgabe anlegen…", title: $projectTitle,
                                 projects: store.activeProjects,
                                 projectId: selectedProjectBinding) { addProjectTask() }
+                    #endif
                 }
                 ForEach(store.todayProjectTasks) { t in card(t) }
             }
@@ -112,11 +136,13 @@ struct TodayView: View {
                     Text(store.todayOtherTasks.isEmpty ? "Ausgeblendet" : "\(store.todayOtherTasks.count) ausgeblendet")
                         .font(.small).foregroundStyle(.secondary)
                 } else {
+                    #if os(macOS)
                     CaptureCard(placeholder: "Sonstige Aufgabe anlegen…", title: $otherTitle,
                                 projects: [], projectId: .constant(nil)) {
                         store.addToday(title: otherTitle, projectId: nil, duration: 60)
                         otherTitle = ""
                     }
+                    #endif
                     ForEach(store.todayOtherTasks) { t in card(t) }
                 }
             }
@@ -302,9 +328,8 @@ struct TodayView: View {
     }
 
     /// Läuft ein Timer für etwas, das nicht in der Heute-Liste steht? Dann oben extra anzeigen.
-    var liveOutsideList: TaskItem? {
-        guard let r = store.running, let t = store.task(r.taskId) else { return nil }
-        return store.todayList.contains { $0.id == t.id } ? nil : t
+    var liveOutsideList: [TaskItem] {
+        store.runningAll.compactMap { store.task($0.taskId) }.filter { t in !store.todayList.contains { $0.id == t.id } }
     }
 
     var selectedProjectBinding: Binding<String?> {
@@ -368,8 +393,8 @@ struct PlayButton: View {
     let task: TaskItem
     @State private var hover = false
     var body: some View {
-        let isLive = store.running?.taskId == task.id
-        Button { isLive ? store.stopTimer() : store.startTimer(task) } label: {
+        let isLive = store.isLive(task.id)
+        Button { isLive ? store.stopTimer(task.id) : store.startTimer(task) } label: {
             // Drüberfahren: ▶ wird blau (wie .play:hover in der PWA)
             Image(systemName: isLive ? "stop.fill" : (hover ? "play.fill" : "play"))
                 .font(.system(size: 14, weight: .medium))
@@ -511,7 +536,7 @@ struct TaskCard: View {
 
     var body: some View {
         let p = store.project(task.projectId)
-        let isLive = store.running?.taskId == task.id
+        let isLive = store.isLive(task.id)
         HStack(alignment: .center, spacing: 10) {
             RoundedRectangle(cornerRadius: 1.5).fill(p?.color ?? Color.secondary.opacity(0.35)).frame(width: 3)
             CheckButton(done: task.isDone) { store.toggleDone(task) }

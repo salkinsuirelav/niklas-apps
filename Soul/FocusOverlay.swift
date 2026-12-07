@@ -22,8 +22,11 @@ struct FocusLayer: ViewModifier {
     func body(content: Content) -> some View {
         content
             .overlay(alignment: .bottomTrailing) {
-                if store.focusTaskId == nil, let r = store.running {
-                    TimerPill(store: store, entry: r)
+                if store.focusTaskId == nil, !store.runningAll.isEmpty {
+                    // Ein Streifen pro laufendem Timer, übereinander
+                    VStack(alignment: .trailing, spacing: 8) {
+                        ForEach(store.runningAll) { r in TimerPill(store: store, entry: r) }
+                    }
                         #if os(iOS)
                         .padding(.trailing, 12).padding(.bottom, 64)   // über der Leiste
                         #else
@@ -39,7 +42,7 @@ struct FocusLayer: ViewModifier {
                 }
             }
             .animation(.snappy(duration: 0.22), value: store.focusTaskId)
-            .animation(.snappy(duration: 0.22), value: store.running?.id)
+            .animation(.snappy(duration: 0.22), value: store.runningAll.map(\.id))
     }
 }
 
@@ -52,7 +55,7 @@ struct FocusView: View {
 
     var body: some View {
         let task = store.task(taskId)
-        let live = store.running?.taskId == taskId ? store.running : nil
+        let live = store.liveEntry(taskId)
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 VStack(spacing: 0) {
@@ -83,7 +86,7 @@ struct FocusView: View {
                     }
                     HStack(spacing: 12) {
                         Button {
-                            if live != nil { store.stopTimer() } else if let task { store.startTimer(task) }
+                            if live != nil { store.stopTimer(taskId) } else if let task { store.startTimer(task) }
                         } label: {
                             Label(live == nil ? "Fortsetzen" : "Pausieren", systemImage: live == nil ? "play.fill" : "pause.fill")
                                 .font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
@@ -170,7 +173,7 @@ struct TimerPill: View {
             TimelineView(.periodic(from: .now, by: 1)) { _ in
                 Text(Fmt.clock(Clock.nowMs() - entry.start)).font(.system(size: 14, design: .monospaced))
             }
-            Button { store.stopTimer() } label: {
+            Button { store.stopTimer(entry.taskId) } label: {
                 Image(systemName: "stop.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
                     .frame(width: 30, height: 30)
                     .background(Color.red, in: Circle())
