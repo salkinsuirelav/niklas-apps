@@ -68,17 +68,68 @@ struct TodayView: View {
         #else
         // iPhone wie Things: keine Eingabefelder, neue Aufgabe über das + unten rechts.
         // Ohne Projekt landet sie automatisch unter „Sonstiges“, mit Projekt unter „Projekt-Aufgaben“.
-        ScrollView {
-            VStack(alignment: .leading, spacing: Gap.section) {
-                header
-                mainColumn
+        // Eine echte List (statt ScrollView): Umsortieren mit dem System-Ziehen (flüssig) und Wischen.
+        List {
+            row(header, top: 0)
+            row(statsCard, top: Gap.section)
+            ForEach(liveOutsideList) { t in row(card(t), top: Gap.item) }
+
+            row(sectionHead("Projekt-Aufgaben", count: store.todayProjectTasks.count) { EmptyView() }, top: Gap.section)
+            if store.activeProjects.isEmpty {
+                row(Text("Noch kein Projekt. Leg eins unter Mehr → Projekte an, dann landen hier deine Projekt-Aufgaben.")
+                    .font(.small).foregroundStyle(.secondary).card(), top: Gap.head)
             }
-            .page()
-            .padding(.bottom, 100)
+            ForEach(Array(store.todayProjectTasks.enumerated()), id: \.element.id) { i, t in
+                row(card(t), top: i == 0 ? Gap.head : Gap.item)
+            }
+            .onMove { move($0, to: $1, in: store.todayProjectTasks) }
+
+            row(sectionHead("Sonstiges", count: store.todayOtherTasks.count) { eye($hideOther) }, top: Gap.section)
+            if hideOther {
+                row(Text(store.todayOtherTasks.isEmpty ? "Ausgeblendet" : "\(store.todayOtherTasks.count) ausgeblendet")
+                    .font(.small).foregroundStyle(.secondary), top: Gap.head)
+            } else {
+                ForEach(Array(store.todayOtherTasks.enumerated()), id: \.element.id) { i, t in
+                    row(card(t), top: i == 0 ? Gap.head : Gap.item)
+                }
+                .onMove { move($0, to: $1, in: store.todayOtherTasks) }
+            }
+
+            if !store.appointmentsToday.isEmpty {
+                row(sectionHead("Termine heute", count: store.appointmentsToday.count) { eye($hideApps) }, top: Gap.section)
+                if !hideApps { row(appointments, top: Gap.head) }
+            }
+            if !store.doneToday.isEmpty {
+                row(sectionHead("Erledigt heute", count: store.doneToday.count) { eye($hideDone) }, top: Gap.section)
+                if !hideDone { row(doneList, top: Gap.head) }
+            }
+            let undated = store.inbox.sorted(by: Prio.byPrio)
+            if !undated.isEmpty { row(pullSection(undated), top: Gap.section) }
+            Color.clear.frame(height: 100).listRowBackground(Color.clear).listRowSeparator(.hidden)   // Platz für das +
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .environment(\.defaultMinListRowHeight, 0)
         .overlay(alignment: .bottomTrailing) { addButton }
         #endif
     }
+
+    #if os(iOS)
+    /// Eine Zeile der Liste: ohne Trennlinie, ohne Hintergrund, Abstand wie vorher in der ScrollView
+    func row<V: View>(_ v: V, top: CGFloat) -> some View {
+        v.listRowInsets(EdgeInsets(top: top, leading: Gap.page, bottom: 0, trailing: Gap.page))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+    }
+
+    /// Systemziehen in einem Abschnitt → in die gemeinsame Heute-Reihenfolge übersetzen
+    func move(_ from: IndexSet, to dest: Int, in list: [TaskItem]) {
+        guard let i = from.first, list.indices.contains(i) else { return }
+        let before = dest < list.count ? list[dest].id : nil
+        guard before != list[i].id else { return }
+        store.reorderToday(list[i].id, before: before)
+    }
+    #endif
 
     #if os(iOS)
     var addButton: some View {
@@ -167,6 +218,7 @@ struct TodayView: View {
     // MARK: Teile
 
     func card(_ t: TaskItem) -> some View {
+        #if os(macOS)
         TaskCard(store: store, task: t, onOpen: { editing = t }, onFocus: { store.focusTaskId = t.id })
             .draggable(t.id)
             .dropDestination(for: String.self) { ids, _ in
@@ -174,6 +226,20 @@ struct TodayView: View {
                 store.reorderToday(id, before: t.id)
                 return true
             }
+        #else
+        // Nach links wischen = erledigt, nach rechts wischen = an Claude geben (ganz durchwischen reicht)
+        TaskCard(store: store, task: t, onOpen: { editing = t }, onFocus: { store.focusTaskId = t.id })
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                Button { store.toggleDone(t) } label: { Label("Erledigt", systemImage: "checkmark") }
+                    .tint(.green)
+            }
+            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                if !store.aiBusy.contains(t.id) {
+                    Button { store.sendToClaude(t) } label: { Label("Claude", systemImage: "sparkles") }
+                        .tint(Theme.claude)
+                }
+            }
+        #endif
     }
 
     /// "2,2h heute   16h / 20h diese Woche" + Balken (wie .daystats). Läuft der Timer, alle 30 s neu.
@@ -537,9 +603,13 @@ struct TaskCard: View {
     var body: some View {
         let p = store.project(task.projectId)
         let isLive = store.isLive(task.id)
+        let aiBusy = store.aiBusy.contains(task.id)
         HStack(alignment: .center, spacing: 10) {
             RoundedRectangle(cornerRadius: 1.5).fill(p?.color ?? Color.secondary.opacity(0.35)).frame(width: 3)
+            #if os(macOS)
             CheckButton(done: task.isDone) { store.toggleDone(task) }
+            #endif
+            // iPhone: kein Kreis mehr – nach links wischen = erledigt, nach rechts = an Claude
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(task.title).font(.taskTitle).lineLimit(3)
@@ -578,15 +648,14 @@ struct TaskCard: View {
         .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
         .hoverTint(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous), 0.025)
         .shadow(color: .black.opacity(0.04), radius: 6, y: 1)
-        .overlay {
-            if isLive {
-                RoundedRectangle(cornerRadius: Theme.radius, style: .continuous).stroke(p?.color ?? Theme.accent, lineWidth: 1.5)
-            }
-        }
+        // Laufende Linie: Claude arbeitet (orange) oder Timer läuft (Projektfarbe)
+        .runningBorder(isLive || aiBusy, color: aiBusy ? Theme.claude : (p?.color ?? Theme.accent))
+        .animation(.easeInOut(duration: 0.25), value: isLive || aiBusy)
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpen)
         .contextMenu {
             Button { store.toggleDone(task) } label: { Label("Erledigt", systemImage: "checkmark") }
+            if !aiBusy { Button { store.sendToClaude(task) } label: { Label("An Claude geben", systemImage: "sparkles") } }
             if let onFocus { Button(action: onFocus) { Label("Fokus", systemImage: "scope") } }
             Button(role: .destructive) { store.delete(task) } label: { Label("Löschen", systemImage: "trash") }
         }

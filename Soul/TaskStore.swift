@@ -65,6 +65,8 @@ final class TaskStore {
     private(set) var repeating: [TaskItem] = []
     private(set) var running: TimeEntry? = nil          // zuletzt gestarteter Timer
     private(set) var runningAll: [TimeEntry] = []       // alle laufenden Timer (mehrere gleichzeitig möglich), neuester zuerst
+    /// Aufgaben, an denen Claude gerade arbeitet (ClaudeJobs.swift)
+    var aiBusy: Set<String> = []
     private var tasksById: [String: TaskItem] = [:]
     private var projectsById: [String: Project] = [:]
     private var openEntries: [TimeEntry] = []
@@ -184,6 +186,7 @@ final class TaskStore {
         setProjects([])
         setEntries([])
         blocks = []
+        aiBusy = []
         reminderSignature = ""
         userEmail = nil
     }
@@ -208,6 +211,7 @@ final class TaskStore {
                 Task { @MainActor in if let items { self?.blocks = items } }
             },
         ]
+        otherListeners.append(listenToJobs(uid: uid))
         isLoading = true
         listener = Self.tasksRef(uid).addSnapshotListener { [weak self] snap, err in
             // Dieser Block läuft bei jeder Änderung. Erst Daten übersetzen, dann auf dem Haupt-Thread übernehmen.
@@ -347,8 +351,14 @@ final class TaskStore {
         let j = before.flatMap { b in list.firstIndex { $0.id == b } } ?? list.count
         list.insert(moved, at: j)
         let now = Self.nowMs()
+        var changed: [String: Double] = [:]
         for (k, x) in list.enumerated() where x.order != Double(k) {
+            changed[x.id] = Double(k)
             Self.tasksRef(uid).document(x.id).updateData(["order": k, "updatedAt": now])
+        }
+        // Sofort lokal übernehmen, damit die Liste beim Loslassen nicht kurz zurückspringt
+        if !changed.isEmpty {
+            setTasks(tasks.map { t in var t = t; if let o = changed[t.id] { t.order = o }; return t })
         }
     }
 
