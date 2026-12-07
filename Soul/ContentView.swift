@@ -19,6 +19,14 @@ struct ContentView: View {
                 RootView(store: store)
             }
         }
+        // Tageswechsel auch merken, wenn die App einfach offen bleibt (Mac über Nacht):
+        // jede halbe Minute prüfen, ob „heute“ noch stimmt – sonst Heute/Erledigt neu einteilen.
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                store.refreshDayIfNeeded()
+            }
+        }
         // Zurück in die App → Erinnerungen frisch planen (die Liste selbst ist ja live)
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
