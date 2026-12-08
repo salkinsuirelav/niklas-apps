@@ -64,3 +64,13 @@ enum Cot {
 private extension Double {
     var nonZero: Double? { self == 0 ? nil : self }
 }
+
+extension Cot {
+    /// „2026-12-02“ → Date (für die Anzeige).
+    static func date(_ s: String) -> Date {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f.date(from: s) ?? Date()
+    }
+}

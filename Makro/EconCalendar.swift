@@ -1,6 +1,6 @@
 import Foundation
 
-/// Wirtschaftskalender von investing.com (nur USA, Wichtigkeit ★★ und ★★★).
+/// Wirtschaftskalender von investing.com (nur USA, alle Wichtigkeiten; gefiltert wird in der App).
 /// Gleiche Abfrage wie in der Vorlage-App: POST an getCalendarFilteredData, Antwort = JSON {"data": "<tr …>"}.
 enum EconCalendar {
     struct Row {
@@ -24,7 +24,7 @@ enum EconCalendar {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd"
-        let body = "dateFrom=\(f.string(from: from))&dateTo=\(f.string(from: to))&timeZone=58&timeFilter=timeOnly&currentTab=custom&limit_from=0&country[]=5&importance[]=2&importance[]=3"
+        let body = "dateFrom=\(f.string(from: from))&dateTo=\(f.string(from: to))&timeZone=58&timeFilter=timeOnly&currentTab=custom&limit_from=0&country[]=5&importance[]=1&importance[]=2&importance[]=3"
 
         var req = URLRequest(url: URL(string: "https://www.investing.com/economic-calendar/Service/getCalendarFilteredData")!)
         req.httpMethod = "POST"

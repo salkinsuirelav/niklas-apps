@@ -146,4 +146,21 @@ enum Fmt {
         (v > 0 ? "+" : v < 0 ? "−" : "") + num(abs(v), digits)
     }
     static func pct(_ v: Double) -> String { signed(v, 2) + " %" }
+
+    private static let timeF: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "de_DE"); f.dateFormat = "HH:mm"; return f
+    }()
+    private static let dayF: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "de_DE"); f.dateFormat = "EE d.M."; return f
+    }()
+    /// 08:30
+    static func time(_ d: Date) -> String { timeF.string(from: d) }
+    /// Di 8.12.
+    static func day(_ d: Date) -> String { dayF.string(from: d) }
+    /// „vor 3 min“
+    static func ago(_ d: Date?, now: Date = Date()) -> String {
+        guard let d else { return "lädt …" }
+        let s = Int(now.timeIntervalSince(d))
+        return s < 60 ? "gerade eben" : s < 3600 ? "vor \(s / 60) min" : "vor \(s / 3600) h"
+    }
 }
