@@ -1,4 +1,4 @@
-// MoreView.swift – Tab „Mehr“: Sync, Trainings-Timer-Projekt, Design, Ernährungsziele, Claude-Helfer, Übungen
+// MoreView.swift – Tab „Mehr“: Sync, Geräte & Versionen, Trainings-Timer-Projekt, Design, Ernährungsziele, Claude-Helfer, Übungen
 // (settingsView aus gym/app.js)
 
 import SwiftUI
@@ -73,6 +73,12 @@ struct MoreView: View {
                             .overlay(alignment: .bottom) { Rectangle().fill(Theme.hair).frame(height: 1) }
                         }
                     }
+                }
+
+                section("Geräte & Versionen") {
+                    DeviceVersionsList(currentApp: "Pulse").tint(Theme.accent)
+                    Text("„Update fehlt“ = auf GitHub gibt es neueren Code als auf dem Gerät. Dann git pull und in Xcode ▶.")
+                        .font(.system(size: 13)).foregroundStyle(Theme.muted)
                 }
 
                 Text("Pulse · Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")")
