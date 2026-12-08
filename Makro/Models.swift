@@ -14,7 +14,7 @@ struct Quote {
 
 /// Wirtschaftstermin (Quelle später: investing.com).
 struct EconEvent: Identifiable {
-    enum Effect { case positive, negative, inLine, open }
+    enum Effect { case positive, negative, inLine, open, none }
     let id = UUID()
     var date: Date
     var name: String
@@ -75,7 +75,38 @@ final class MakroStore {
     var events: [EconEvent] = []
     var headlines: [Headline] = []
 
+    /// Status der echten Datenquellen (für kleine Hinweise in der Oberfläche).
+    var calendarError: String?
+    var calendarUpdated: Date?
+    private var calendarRows: [EconCalendar.Row] = []
+
     init() { loadMock() }
+
+    /// Lädt alle echten Quellen, die schon angebunden sind. Rest bleibt Testdaten.
+    func refresh() async {
+        do {
+            let rows = try await EconCalendar.fetch()
+            calendarRows = rows
+            calendarUpdated = Date()
+            calendarError = nil
+            applyCalendar()
+        } catch {
+            calendarError = "Kalender nicht erreichbar"
+        }
+    }
+
+    private func applyCalendar() {
+        events = calendarRows.map { r in
+            EconEvent(date: r.date, name: r.name, importance: r.bulls, actual: r.actual.isEmpty ? nil : r.actual,
+                      forecast: r.forecast.isEmpty ? "–" : r.forecast, previous: r.previous.isEmpty ? "–" : r.previous,
+                      effect: MacroModel.effect(r))
+        }
+        for sym in Instrument.allCases {
+            let m = MacroModel.evaluate(calendarRows, cot: nil)   // COT kommt in Schritt 4
+            bias[sym] = Bias(total: Int((m.total * 100).rounded()), week1: Int((m.week1 * 100).rounded()),
+                             week2: Int((m.week2 * 100).rounded()), cot: 0, confidence: m.confidence)
+        }
+    }
 
     var currentBias: Bias { bias[instrument] ?? Bias(total: 0, week1: 0, week2: 0, cot: 0, confidence: 0) }
     var currentGamma: GammaLevels? { gamma[instrument] }

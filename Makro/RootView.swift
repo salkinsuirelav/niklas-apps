@@ -62,6 +62,7 @@ struct RootView: View {
 #if os(macOS)
 struct MacHeader: View {
     @Binding var page: AppPage
+    @Environment(MakroStore.self) private var store
 
     var body: some View {
         ZStack {
@@ -74,7 +75,7 @@ struct MacHeader: View {
                 HStack(spacing: 8) {
                     InstrumentPicker()
                     CircleButton(icon: "bell")
-                    CircleButton(icon: "arrow.clockwise")
+                    CircleButton(icon: "arrow.clockwise") { Task { await store.refresh() } }
                 }
             }
             HStack(spacing: 6) {

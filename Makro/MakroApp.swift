@@ -10,6 +10,7 @@ struct MakroApp: App {
         WindowGroup {
             RootView()
                 .environment(store)
+                .task { await store.refresh() }
         }
         #if os(macOS)
         .windowStyle(.hiddenTitleBar)

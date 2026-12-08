@@ -366,10 +366,20 @@ struct HeadlinesCard: View {
 struct EventsTableCard: View {
     @Environment(MakroStore.self) private var store
 
+    private var thisWeek: [EconEvent] {
+        var cal = Calendar(identifier: .gregorian)
+        cal.firstWeekday = 2
+        guard let week = cal.dateInterval(of: .weekOfYear, for: Date()) else { return store.events }
+        return store.events.filter { week.contains($0.date) }.sorted { $0.date < $1.date }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("Wirtschaftstermine").font(.system(size: 15, weight: .medium))
+                if let err = store.calendarError {
+                    Text("· " + err).font(.system(size: 12)).foregroundStyle(MT.neg)
+                }
                 Spacer()
                 Text("Diese Woche").font(.system(size: 12)).foregroundStyle(MT.muted)
                     .padding(.horizontal, 14).padding(.vertical, 8).background(Capsule().fill(Color.black.opacity(0.04)))
@@ -382,7 +392,7 @@ struct EventsTableCard: View {
                 })
                 .padding(.vertical, 8)
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.035)))
-                ForEach(store.events.sorted { $0.date < $1.date }) { e in
+                ForEach(thisWeek) { e in
                     row([
                         AnyView(Text(e.date, format: .dateTime.weekday(.abbreviated).day().month(.twoDigits).locale(Locale(identifier: "de_DE")))),
                         AnyView(Text(e.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute())),
@@ -433,6 +443,7 @@ struct EffectTag: View {
         case .negative: ("negativ", MT.neg)
         case .inLine: ("in line", MT.muted)
         case .open: ("offen", MT.amber)
+        case .none: ("–", MT.muted)
         }
         Text(text).font(.system(size: 11.5, weight: .medium)).foregroundStyle(color)
             .padding(.horizontal, 10).padding(.vertical, 3)
