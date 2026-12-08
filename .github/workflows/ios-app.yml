@@ -150,3 +150,49 @@ jobs:
           grep -q "BUILD SUCCEEDED" build.log
           grep -E "SwiftCompile|CompileSwift" build.log | grep -o "PulseApp/[A-Za-z]*\.swift" | sort -u | tee compiled.txt
           grep -q "PulseStore.swift" compiled.txt
+
+  # Makro Terminal – eigenes Target, iPhone + Mac, ohne Firebase
+  makro:
+    strategy:
+      fail-fast: false
+      matrix:
+        destination: ["generic/platform=iOS", "platform=macOS"]
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prüfpaket erzeugen
+        run: |
+          mkdir -p mcheck/Sources/MakroApp
+          cp ios/Makro/*.swift mcheck/Sources/MakroApp/
+          cat > mcheck/Package.swift <<'SWIFT'
+          // swift-tools-version: 6.2
+          import PackageDescription
+          let package = Package(
+            name: "MakroCheck",
+            platforms: [.iOS(.v18), .macOS(.v15)],
+            products: [.library(name: "MakroApp", targets: ["MakroApp"])],
+            targets: [.target(
+              name: "MakroApp",
+              swiftSettings: [
+                .swiftLanguageMode(.v5),
+                .defaultIsolation(MainActor.self),
+                .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+                .enableUpcomingFeature("InferIsolatedConformances"),
+                .enableUpcomingFeature("MemberImportVisibility"),
+              ]
+            )]
+          )
+          SWIFT
+      - name: Bauen (${{ matrix.destination }})
+        working-directory: mcheck
+        run: |
+          set -o pipefail
+          xcodebuild -list -json > schemes.json || true
+          SCHEME=$(python3 -c "import json;d=json.load(open('schemes.json'));s=(d.get('workspace') or d.get('project') or {}).get('schemes',[]);print(next((x for x in ['MakroApp','MakroCheck-Package','MakroCheck'] if x in s), s[0] if s else 'MakroApp'))")
+          echo "Scheme: $SCHEME"
+          xcodebuild -scheme "$SCHEME" -destination '${{ matrix.destination }}' \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | grep -E "error:|warning: .*MakroApp|BUILD" || true
+          grep -q "BUILD SUCCEEDED" build.log
+          grep -E "SwiftCompile|CompileSwift" build.log | grep -o "MakroApp/[A-Za-z]*\.swift" | sort -u | tee compiled.txt
+          grep -q "DashboardView.swift" compiled.txt
