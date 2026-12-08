@@ -45,7 +45,7 @@ struct Sport: Identifiable, Hashable { let id: String; let icon: String; let nam
 let sports: [Sport] = [
     ("gym", "🏋️", "Gym"), ("fussball", "⚽", "Fußball"), ("laufen", "🏃", "Laufen"), ("rad", "🚴", "Radfahren"),
     ("schwimmen", "🏊", "Schwimmen"), ("tennis", "🎾", "Tennis"), ("basketball", "🏀", "Basketball"), ("wandern", "🥾", "Wandern"),
-    ("spazieren", "🚶", "Spazieren"), ("yoga", "🧘", "Yoga"), ("kampfsport", "🥊", "Kampfsport"), ("sonst", "⭐", "Sonstiges"),
+    ("spazieren", "🚶", "Spazieren"), ("yoga", "🧘", "Yoga"), ("kampfsport", "🥊", "Kampfsport"), ("sex", "❤️", "Sex"), ("sonst", "⭐", "Sonstiges"),
 ].map { Sport(id: $0.0, icon: $0.1, name: $0.2) }
 func sport(_ id: String) -> Sport { sports.first { $0.id == id } ?? sports[sports.count - 1] }
 
@@ -302,9 +302,9 @@ extension PulseStore {
     func isGymDay(_ date: String) -> Bool { !setsOfDay(date).isEmpty || !gymEntries(date).isEmpty }
     /// Sportarten eines Tages (Gym zuerst)
     func sportsOf(_ date: String) -> [String] { (isGymDay(date) ? ["gym"] : []) + activitiesOf(date).map(\.type) }
-    /// Wochen in Folge mit mindestens einem Sport-Tag
+    /// Wochen in Folge mit mindestens einem Sport-Tag (Sex zählt nicht mit)
     func weekStreak() -> Int {
-        func has(_ monday: String) -> Bool { (0..<7).contains { !sportsOf(Day.add(monday, $0)).isEmpty } }
+        func has(_ monday: String) -> Bool { (0..<7).contains { sportsOf(Day.add(monday, $0)).contains { $0 != "sex" } } }
         var w = Day.monday(Day.today()), n = 0
         if !has(w) { w = Day.add(w, -7) }
         while has(w) && n < 520 { n += 1; w = Day.add(w, -7) }
