@@ -130,7 +130,9 @@ struct SettingsView: View {
                 Button("Abmelden", role: .destructive) { store.logout() }
             }
             Section {
-                LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–")
+                DeviceVersionsList(currentApp: "Soul")
+            } header: { Text("Geräte & Versionen") } footer: {
+                Text("„Update fehlt“ = auf GitHub gibt es neueren Code als auf dem Gerät. Dann im Terminal git pull und in Xcode ▶.")
             }
         }
         .formStyle(.grouped)

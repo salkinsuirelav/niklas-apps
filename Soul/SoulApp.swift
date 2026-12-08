@@ -31,6 +31,7 @@ struct SoulApp: App {
         Self.handOverToRunningInstance()
         #endif
         if FirebaseApp.app() == nil { FirebaseApp.configure() }
+        DeviceVersions.startReporting(app: "Soul")    // Stand dieses Geräts nach Firebase (Einstellungen → Geräte & Versionen)
         #if os(macOS)
         // Schmale, helle Scroll-Leisten, die nur beim Scrollen erscheinen (wie in der PWA) –
         // auch wenn am Mac „Rollbalken: Immer“ eingestellt ist. Gilt nur für Soul.
