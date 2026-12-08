@@ -1,7 +1,7 @@
 import SwiftUI
 
-// Makro Terminal – natives Makro-Dashboard für ES/NQ (Mac + iPhone).
-// Schritt 1: Gerüst mit Testdaten. Die echten Datenquellen kommen Stück für Stück dazu.
+// Mood – natives Makro-Dashboard für ES/NQ (Mac + iPhone).
+// Alle Daten sind echt und aktualisieren sich selbst (siehe MakroStore.run).
 @main
 struct MakroApp: App {
     @State private var store = MakroStore()
@@ -10,7 +10,7 @@ struct MakroApp: App {
         WindowGroup {
             RootView()
                 .environment(store)
-                .task { await store.refresh() }
+                .task { await store.run() }
         }
         #if os(macOS)
         .windowStyle(.hiddenTitleBar)

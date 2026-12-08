@@ -16,6 +16,7 @@ enum AppPage: String, CaseIterable, Identifiable {
 
 struct RootView: View {
     @State private var page: AppPage = .overview
+    @State private var claudeAutoStart = false
 
     var body: some View {
         #if os(macOS)
@@ -29,6 +30,7 @@ struct RootView: View {
         }
         .background(AppBackground())
         .frame(minWidth: 1100, minHeight: 720)
+        .focusEffectDisabled()
         #else
         TabView(selection: $page) {
             ForEach(AppPage.allCases) { p in
@@ -51,11 +53,16 @@ struct RootView: View {
 
     @ViewBuilder private func content(_ p: AppPage) -> some View {
         switch p {
-        case .overview: DashboardView(openChart: { page = .chart }, openMacro: { page = .macro })
-        case .macro: PlaceholderView(title: "Makro & COT", text: "Kommt mit den echten Kalender- und COT-Daten.")
-        case .chart: PlaceholderView(title: "Chart", text: "Kerzen und Gamma-Levels kommen nach Zero Gamma.")
-        case .claude: PlaceholderView(title: "Claude", text: "Die Claude-Analyse kommt zum Schluss.")
+        case .overview: DashboardView(openChart: { page = .chart }, openMacro: { page = .macro }, openClaude: openClaude)
+        case .macro: MacroPage(openClaude: openClaude)
+        case .chart: ChartPage()
+        case .claude: ClaudePage(autoStart: $claudeAutoStart)
         }
+    }
+
+    private func openClaude() {
+        claudeAutoStart = true
+        page = .claude
     }
 }
 
@@ -88,6 +95,7 @@ struct MacHeader: View {
                             .foregroundStyle(page == p ? Color.white : MT.ink)
                     }
                     .buttonStyle(.plain)
+                    .focusable(false)
                 }
             }
         }
@@ -121,17 +129,3 @@ struct PhoneHeader: View {
     }
 }
 #endif
-
-struct PlaceholderView: View {
-    var title: String
-    var text: String
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.system(size: 15, weight: .medium))
-            Text(text).font(.system(size: 13)).foregroundStyle(MT.muted)
-        }
-        .card()
-        .frame(height: 140)
-        .padding(.top, 24)
-    }
-}

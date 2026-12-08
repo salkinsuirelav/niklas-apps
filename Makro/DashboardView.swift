@@ -4,6 +4,7 @@ struct DashboardView: View {
     @Environment(MakroStore.self) private var store
     var openChart: () -> Void
     var openMacro: () -> Void
+    var openClaude: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: MT.gap) {
@@ -12,12 +13,12 @@ struct DashboardView: View {
             HStack(spacing: MT.gap) {
                 RiskCard()
                 BiasCard(action: openMacro)
-                TodayCard(action: openMacro)
+                CotCard(action: openMacro)
                 GammaCard(action: openChart)
             }
             .frame(height: 300)
             HStack(alignment: .top, spacing: MT.gap) {
-                EventsTableCard()
+                EventsCard(openClaude: openClaude)
                     .frame(maxWidth: .infinity)
                 HeadlinesCard()
                     .frame(width: 330)
@@ -74,7 +75,8 @@ struct Hero: View {
     private var quoteLine: String {
         Instrument.allCases.compactMap { sym in
             store.quotes[sym].map { "\(sym.rawValue) \(Fmt.num($0.price, 2)) \(Fmt.pct($0.change))" }
-        }.joined(separator: " · ") + " · VIX \(Fmt.num(store.vix.price, 2))"
+        }.joined(separator: " · ") + (store.vix.map { " · VIX \(Fmt.num($0.price, 2))" } ?? "")
+            + (store.quotesError.map { " · " + $0 } ?? "")
     }
 }
 
@@ -100,14 +102,24 @@ struct RiskCard: View {
             Spacer(minLength: 0)
             #if os(macOS)
             HStack {
-                stat("VIX", Fmt.num(r.vix, 2))
-                stat("Aktien", Fmt.signed(r.equities, 1) + " %")
-                stat("Gold", Fmt.signed(r.gold, 1) + " %")
-                stat("Gamma", r.aboveZeroGamma ? "über ZG" : "unter ZG")
+                stat("VIX", store.vix.map { Fmt.num($0.price, 2) } ?? "–")
+                stat("Aktien", equities.map { Fmt.signed($0, 1) + " %" } ?? "–")
+                stat("Gold", store.gold.map { Fmt.signed($0.change, 1) + " %" } ?? "–")
+                stat("Gamma", gammaSide)
             }
             #endif
         }
         .card(.glass)
+    }
+
+    private var equities: Double? {
+        guard let es = store.quotes[.es], let nq = store.quotes[.nq] else { return nil }
+        return (es.change + nq.change) / 2
+    }
+
+    private var gammaSide: String {
+        guard let g = store.gamma[.es], let zg = g.zeroGamma else { return "–" }
+        return g.spot >= zg ? "über ZG" : "unter ZG"
     }
 
     private var compact: Bool {
@@ -229,10 +241,11 @@ struct BiasCard: View {
 
 struct TodayCard: View {
     @Environment(MakroStore.self) private var store
+    @AppStorage("calMinStars") private var minStars = 2
     var action: () -> Void
 
     var body: some View {
-        let list = store.todaysEvents
+        let list = store.events(in: .today, minStars: minStars)
         VStack(alignment: .leading, spacing: 0) {
             CardHeader(title: "Heute", accent: "\(list.count) Termine", action: action)
             VStack(spacing: 0) {
@@ -244,7 +257,7 @@ struct TodayCard: View {
                             Text("Prognose \(e.forecast) · Vorher \(e.previous)").font(.system(size: 11)).foregroundStyle(MT.muted)
                         }
                         Spacer()
-                        Text(e.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute())
+                        Text(Fmt.time(e.date)).monospacedDigit()
                             .font(.system(size: 11.5)).foregroundStyle(MT.muted)
                     }
                     .padding(.vertical, 11)
@@ -262,6 +275,72 @@ struct TodayCard: View {
     }
 }
 
+// MARK: - COT (Mac, statt doppelter Termine)
+
+struct CotCard: View {
+    @Environment(MakroStore.self) private var store
+    var action: () -> Void
+
+    var body: some View {
+        let a = Cot.analyze(store.cot[store.instrument] ?? [])
+        VStack(alignment: .leading, spacing: 0) {
+            CardHeader(title: "COT · \(store.instrument.rawValue)", action: action)
+            if let a {
+                Text(Fmt.signed(a.current.net / 1000, 1) + " K")
+                    .font(.system(size: 40, weight: .medium)).tracking(-1.6)
+                    .padding(.top, 18)
+                Text("Non-Commercials netto · \(Fmt.day(Cot.date(a.current.date)))").font(.system(size: 12)).foregroundStyle(MT.muted)
+                    .padding(.top, 4)
+                CotBars(reports: Array((store.cot[store.instrument] ?? []).suffix(26)))
+                    .frame(height: 54).padding(.top, 14)
+                Spacer(minLength: 0)
+                HStack {
+                    stat(Fmt.signed(a.change2w / 1000, 1) + " K", "2 Wochen")
+                    stat("\(Int(a.index52w.rounded()))", "52W-Index")
+                    stat(Fmt.signed(Double(store.currentBias.cot)), "Score", color: store.currentBias.cot < 0 ? MT.neg : MT.ink)
+                }
+            } else {
+                Spacer()
+                Text(store.cotError ?? "COT wird geladen …").font(.system(size: 13)).foregroundStyle(MT.muted)
+                Spacer()
+            }
+        }
+        .card(.warm)
+    }
+
+    private func stat(_ value: String, _ label: String, color: Color = MT.ink) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value).font(.system(size: 15, weight: .medium)).foregroundStyle(color)
+            Text(label).font(.system(size: 11)).foregroundStyle(MT.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Netto-Positionen als kleine Balken (positiv dunkel, negativ rot).
+struct CotBars: View {
+    var reports: [Cot.Report]
+    var body: some View {
+        GeometryReader { geo in
+            let m = max(1, reports.map { abs($0.net) }.max() ?? 1)
+            let w = geo.size.width / CGFloat(max(1, reports.count))
+            HStack(alignment: .center, spacing: 0) {
+                ForEach(reports) { r in
+                    let h = CGFloat(abs(r.net) / m) * geo.size.height / 2
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        RoundedRectangle(cornerRadius: 1.5).fill(r.net >= 0 ? MT.ink : MT.neg)
+                            .frame(width: max(2, w - 3), height: max(1, h))
+                            .offset(y: r.net >= 0 ? -h / 2 : h / 2)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(width: w)
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Zero Gamma (dunkle Karte)
 
 struct GammaCard: View {
@@ -269,66 +348,75 @@ struct GammaCard: View {
     var action: () -> Void
 
     var body: some View {
-        if let g = store.currentGamma {
-            #if os(macOS)
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    LiveLabel(text: "Live · vor 1 min")
-                    Spacer()
-                    CardHeader(title: "", dark: true, action: action).frame(width: 40)
-                }
-                HStack(spacing: 6) {
-                    Text("Zero Gamma").font(.system(size: 15, weight: .medium))
-                    Text(store.instrument.rawValue).font(.system(size: 11, weight: .medium))
-                        .padding(.horizontal, 7).padding(.vertical, 2)
-                        .background(Capsule().fill(MT.lime.opacity(0.15))).foregroundStyle(MT.lime)
-                }
-                .padding(.top, 8)
-                Text(Fmt.num(g.zeroGamma)).font(.system(size: 40, weight: .medium)).tracking(-1.6).padding(.top, 14)
-                Text(spotText(g)).font(.system(size: 12)).foregroundStyle(MT.darkMuted).padding(.top, 4)
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(Array(g.profile.enumerated()), id: \.offset) { _, v in
-                        Capsule().fill(v >= 0 ? MT.lime : Color(red: 1, green: 0.54, blue: 0.48))
-                            .frame(width: max(14, 200 * abs(v)), height: 5)
-                    }
-                }
-                .padding(.top, 14)
-                Spacer(minLength: 0)
-                HStack(spacing: 8) {
-                    Button(action: action) {
-                        Text("Chart öffnen").frame(maxWidth: .infinity).padding(.vertical, 10)
-                            .background(Capsule().fill(Color.white)).foregroundStyle(MT.ink)
-                    }
-                    Button(action: action) {
-                        Text("Levels").frame(maxWidth: .infinity).padding(.vertical, 10)
-                            .background(Capsule().fill(Color.white.opacity(0.08)))
-                    }
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 12.5, weight: .medium))
-            }
-            .card(.dark)
-            #else
+        let g = store.currentGamma
+        #if os(macOS)
+        VStack(alignment: .leading, spacing: 0) {
             HStack {
-                VStack(alignment: .leading, spacing: 6) {
-                    LiveLabel(text: "Zero Gamma \(store.instrument.rawValue) · Live")
-                    Text(Fmt.num(g.zeroGamma)).font(.system(size: 34, weight: .medium)).tracking(-1.4)
-                    Text(spotText(g)).font(.system(size: 11)).foregroundStyle(MT.darkMuted)
-                }
+                LiveLabel(text: g == nil ? (store.gammaError ?? "lädt …") : "CBOE · \(Fmt.ago(g?.updated))")
                 Spacer()
-                Button(action: action) {
-                    Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
-                        .frame(width: 40, height: 40).background(Circle().fill(MT.lime)).foregroundStyle(MT.ink)
-                }
-                .buttonStyle(.plain)
+                CardHeader(title: "", dark: true, action: action).frame(width: 40)
             }
-            .card(.dark)
-            #endif
+            HStack(spacing: 6) {
+                Text("Zero Gamma").font(.system(size: 15, weight: .medium))
+                Text(store.instrument.rawValue).font(.system(size: 11, weight: .medium))
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(Capsule().fill(MT.lime.opacity(0.15))).foregroundStyle(MT.lime)
+            }
+            .padding(.top, 8)
+            Text(g?.zeroGamma.map { Fmt.num($0) } ?? "–").font(.system(size: 40, weight: .medium)).tracking(-1.6).padding(.top, 14)
+            Text(g.map(spotText) ?? " ").font(.system(size: 12)).foregroundStyle(MT.darkMuted).padding(.top, 4)
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(Array((g?.profile ?? []).enumerated()), id: \.offset) { _, v in
+                    Capsule().fill(v >= 0 ? MT.lime : Color(red: 1, green: 0.54, blue: 0.48))
+                        .frame(width: max(14, 200 * abs(v)), height: 5)
+                }
+            }
+            .padding(.top, 14)
+            Spacer(minLength: 0)
+            if let g {
+                HStack {
+                    level("Call Wall", g.callWall)
+                    level("Put Wall", g.putWall)
+                }
+                .padding(.bottom, 12)
+            }
+            Button(action: action) {
+                Text("Chart öffnen").frame(maxWidth: .infinity).padding(.vertical, 10)
+                    .background(Capsule().fill(Color.white)).foregroundStyle(MT.ink)
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 12.5, weight: .medium))
         }
+        .card(.dark)
+        #else
+        HStack {
+            VStack(alignment: .leading, spacing: 6) {
+                LiveLabel(text: "Zero Gamma \(store.instrument.rawValue) · \(g == nil ? (store.gammaError ?? "lädt …") : Fmt.ago(g?.updated))")
+                Text(g?.zeroGamma.map { Fmt.num($0) } ?? "–").font(.system(size: 34, weight: .medium)).tracking(-1.4)
+                Text(g.map(spotText) ?? " ").font(.system(size: 11)).foregroundStyle(MT.darkMuted)
+            }
+            Spacer()
+            Button(action: action) {
+                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
+                    .frame(width: 40, height: 40).background(Circle().fill(MT.lime)).foregroundStyle(MT.ink)
+            }
+            .buttonStyle(.plain)
+        }
+        .card(.dark)
+        #endif
+    }
+
+    private func level(_ label: String, _ v: Double) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.system(size: 11)).foregroundStyle(MT.darkMuted)
+            Text(Fmt.num(v)).font(.system(size: 14, weight: .medium))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func spotText(_ g: GammaLevels) -> String {
-        let diff = g.spot - g.zeroGamma
+        guard let zg = g.zeroGamma else { return "Spot \(Fmt.num(g.spot)) · kein Nulldurchgang" }
+        let diff = g.spot - zg
         let where_ = abs(diff) / g.spot < 0.002 ? (diff >= 0 ? "knapp darüber" : "knapp darunter") : (diff >= 0 ? "darüber" : "darunter")
         return "Spot \(Fmt.num(g.spot)) · \(where_)"
     }
@@ -338,20 +426,30 @@ struct GammaCard: View {
 
 struct HeadlinesCard: View {
     @Environment(MakroStore.self) private var store
+    @Environment(\.openURL) private var openURL
+    var limit = 6
 
     var body: some View {
+        let list = Array(store.currentHeadlines.prefix(limit))
         VStack(alignment: .leading, spacing: 0) {
-            LiveLabel(text: "Headlines · \(store.headlines.filter { -$0.time.timeIntervalSinceNow < 3600 }.count) neu")
+            LiveLabel(text: store.newsError ?? "Headlines · \(store.currentHeadlines.filter { -$0.time.timeIntervalSinceNow < 3600 }.count) neu in 1 h")
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(store.headlines) { h in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(h.title).font(.system(size: 13, weight: .medium)).lineLimit(2)
-                        Text("\(h.time.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute())) · \(h.source)")
-                            .font(.system(size: 11)).foregroundStyle(MT.darkMuted)
+                ForEach(list) { h in
+                    Button { if let u = URL(string: h.link) { openURL(u) } } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(h.title).font(.system(size: 13, weight: .medium)).lineLimit(2).multilineTextAlignment(.leading)
+                            Text("\(Fmt.time(h.time)) · \(h.source)\(h.direct ? "" : " · Makro")")
+                                .font(.system(size: 11)).foregroundStyle(MT.darkMuted)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 11)
+                        .contentShape(Rectangle())
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 11)
+                    .buttonStyle(.plain)
                     .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1) }
+                }
+                if list.isEmpty {
+                    Text("Headlines werden geladen …").font(.system(size: 13)).foregroundStyle(MT.darkMuted).padding(.vertical, 12)
                 }
             }
             .padding(.top, 4)
@@ -359,95 +457,3 @@ struct HeadlinesCard: View {
         .card(.dark)
     }
 }
-
-// MARK: - Wirtschaftstermine (nur Mac)
-
-#if os(macOS)
-struct EventsTableCard: View {
-    @Environment(MakroStore.self) private var store
-
-    private var thisWeek: [EconEvent] {
-        var cal = Calendar(identifier: .gregorian)
-        cal.firstWeekday = 2
-        guard let week = cal.dateInterval(of: .weekOfYear, for: Date()) else { return store.events }
-        return store.events.filter { week.contains($0.date) }.sorted { $0.date < $1.date }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Wirtschaftstermine").font(.system(size: 15, weight: .medium))
-                if let err = store.calendarError {
-                    Text("· " + err).font(.system(size: 12)).foregroundStyle(MT.neg)
-                }
-                Spacer()
-                Text("Diese Woche").font(.system(size: 12)).foregroundStyle(MT.muted)
-                    .padding(.horizontal, 14).padding(.vertical, 8).background(Capsule().fill(Color.black.opacity(0.04)))
-                Label("Claude-Analyse", systemImage: "sparkle").font(.system(size: 12, weight: .medium))
-                    .padding(.horizontal, 14).padding(.vertical, 8).background(Capsule().fill(MT.ink)).foregroundStyle(.white)
-            }
-            VStack(spacing: 0) {
-                row(["Tag", "Zeit", "Termin", "Wichtigkeit", "Ist", "Prognose", "Vorher", "Wirkung \(store.instrument.rawValue)"].map {
-                    AnyView(Text($0).font(.system(size: 11, weight: .medium)).foregroundStyle(MT.muted))
-                })
-                .padding(.vertical, 8)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.035)))
-                ForEach(thisWeek) { e in
-                    row([
-                        AnyView(Text(e.date, format: .dateTime.weekday(.abbreviated).day().month(.twoDigits).locale(Locale(identifier: "de_DE")))),
-                        AnyView(Text(e.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute())),
-                        AnyView(Text(e.name).lineLimit(1)),
-                        AnyView(HStack(spacing: 3) {
-                            ForEach(0..<3, id: \.self) { i in
-                                RoundedRectangle(cornerRadius: 2).fill(i < e.importance ? MT.ink : Color.black.opacity(0.12)).frame(width: 6, height: 6)
-                            }
-                        }),
-                        AnyView(Text(e.actual ?? "–").foregroundStyle(e.actual == nil ? MT.muted : MT.ink)),
-                        AnyView(Text(e.forecast)),
-                        AnyView(Text(e.previous).foregroundStyle(MT.muted)),
-                        AnyView(EffectTag(effect: e.effect)),
-                    ])
-                    .font(.system(size: 13))
-                    .padding(.vertical, 10)
-                    .overlay(alignment: .bottom) { Rectangle().fill(MT.line).frame(height: 1) }
-                }
-            }
-        }
-        .card()
-    }
-}
-
-/// Spaltenbreiten der Tabelle: Termin dehnt sich, Zahlen rechtsbündig.
-private let columns: [(width: CGFloat?, align: Alignment)] = [
-    (90, .leading), (52, .leading), (nil, .leading), (90, .leading), (70, .trailing), (80, .trailing), (70, .trailing), (110, .leading),
-]
-
-private func row(_ cells: [AnyView]) -> some View {
-    HStack(spacing: 14) {
-        ForEach(Array(cells.enumerated()), id: \.offset) { i, cell in
-            if let w = columns[i].width {
-                cell.frame(width: w, alignment: columns[i].align)
-            } else {
-                cell.frame(maxWidth: .infinity, alignment: columns[i].align)
-            }
-        }
-    }
-    .padding(.horizontal, 12)
-}
-
-struct EffectTag: View {
-    var effect: EconEvent.Effect
-    var body: some View {
-        let (text, color): (String, Color) = switch effect {
-        case .positive: ("positiv", MT.pos)
-        case .negative: ("negativ", MT.neg)
-        case .inLine: ("in line", MT.muted)
-        case .open: ("offen", MT.amber)
-        case .none: ("–", MT.muted)
-        }
-        Text(text).font(.system(size: 11.5, weight: .medium)).foregroundStyle(color)
-            .padding(.horizontal, 10).padding(.vertical, 3)
-            .overlay(Capsule().stroke(color, lineWidth: 1))
-    }
-}
-#endif
