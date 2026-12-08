@@ -46,7 +46,7 @@ struct ChartPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: MT.gap) {
-            PageTitle(title: "Chart \(store.instrument.rawValue)", sub: error ?? "Yahoo Finance · \(Fmt.ago(updated)) · Levels aus CBOE-Optionen, auf den Future umgerechnet")
+            PageTitle(title: "Chart \(store.instrument.rawValue)", sub: error ?? "Yahoo Finance · \(Fmt.ago(updated)) · Gamma: \(gamma?.source ?? "lädt") auf den Future umgerechnet")
             VStack(alignment: .leading, spacing: 12) {
                 #if os(macOS)
                 HStack(spacing: 10) {
@@ -243,6 +243,7 @@ struct ChartPage: View {
     }
 
     private static let vwapColor = Color(red: 0.42, green: 0.36, blue: 0.82)
+    private static let moveColor = Color(red: 0.16, green: 0.47, blue: 0.75)
 
     private var session: SessionLevels { SessionLevels.compute(bars: bars, daily: daily) }
 
@@ -253,6 +254,22 @@ struct ChartPage: View {
             if on(.walls) {
                 l.append(Level(name: "Call Wall", value: g.callWall, color: MT.pos, dash: [5, 3], width: 1.3))
                 l.append(Level(name: "Put Wall", value: g.putWall, color: MT.neg, dash: [5, 3], width: 1.3))
+            }
+        }
+        if let g = gamma, on(.major) {
+            if let v = g.majorPos { l.append(Level(name: "Major +", value: v, color: MT.pos.opacity(0.8), dash: [1, 2], width: 1.4)) }
+            if let v = g.majorNeg { l.append(Level(name: "Major −", value: v, color: MT.neg.opacity(0.8), dash: [1, 2], width: 1.4)) }
+        }
+        if let g = gamma, on(.implied) {
+            // Erwartete Spanne um den Vortagesschluss (sonst um den aktuellen Kurs).
+            let base = s.pdc ?? g.spot
+            if let m = g.move1 {
+                l.append(Level(name: "1T +", value: base + m, color: Self.moveColor, dash: [6, 4]))
+                l.append(Level(name: "1T −", value: base - m, color: Self.moveColor, dash: [6, 4]))
+            }
+            if let m = g.move5 {
+                l.append(Level(name: "5T +", value: base + m, color: Self.moveColor.opacity(0.6), dash: [6, 4]))
+                l.append(Level(name: "5T −", value: base - m, color: Self.moveColor.opacity(0.6), dash: [6, 4]))
             }
         }
         let grey = MT.ink.opacity(0.55)
@@ -419,7 +436,7 @@ struct ChartPage: View {
                     if !oiLevels.isEmpty {
                         Text("gepunktet: größte OI-Strikes").font(.system(size: 12)).foregroundStyle(MT.muted)
                     }
-                    if gamma == nil && (on(.zeroGamma) || on(.walls) || on(.oi)) {
+                    if gamma == nil && (on(.zeroGamma) || on(.walls) || on(.oi) || on(.major) || on(.implied)) {
                         Text(store.gammaError ?? "Gamma-Levels werden geladen …").font(.system(size: 12)).foregroundStyle(MT.muted)
                     }
                 }

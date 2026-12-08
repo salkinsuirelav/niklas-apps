@@ -2,14 +2,16 @@ import SwiftUI
 
 /// Level-Gruppen im Chart. Jede lässt sich in den Einstellungen und im Chart-Menü ausschalten.
 enum ChartLevel: String, CaseIterable, Identifiable {
-    case zeroGamma, walls, oi, prevDay, overnight, rthOpen, vwap
+    case zeroGamma, walls, major, oi, implied, prevDay, overnight, rthOpen, vwap
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .zeroGamma: "Zero Gamma"
         case .walls: "Call- und Put-Wall"
+        case .major: "Major + / − (größtes Netto-GEX)"
         case .oi: "Open-Interest-Strikes"
+        case .implied: "Implied Move 1 T / 5 T"
         case .prevDay: "Vortag Hoch, Tief, Schluss"
         case .overnight: "Overnight Hoch und Tief"
         case .rthOpen: "Cash-Open 9:30 NY"
