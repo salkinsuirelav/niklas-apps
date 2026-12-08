@@ -41,7 +41,7 @@
       ],
     },
     { "kind": "folder", "path": "Pulse", "target-membership": [ "Pulse" ] },
-    { "kind": "folder", "path": "Makro", "target-membership": [ "Makro" ] },
+    { "kind": "folder", "path": "Mood", "target-membership": [ "Mood" ] },
     {
       "kind": "group",
       "name": "Frameworks",
@@ -56,7 +56,7 @@
         { "path": "<PRODUCTS>/Soul.app", "id": "000000000000000000000120", "type": "wrapper.application", "index": false },
         { "path": "<PRODUCTS>/SoulWidgetExtension.appex", "id": "6EE8028C30C5343A002CAC50", "type": "wrapper.app-extension", "index": false, "target-membership": [ { "build-phase": "Soul/copy/Embed Foundation Extensions", "platforms": [ "ios" ], "header-preservation": "remove-on-copy" } ] },
         { "path": "<PRODUCTS>/Pulse.app", "id": "6E55646330C5575700292278", "type": "wrapper.application", "index": false },
-        { "path": "<PRODUCTS>/Makro.app", "id": "4D414B524F00000000000002", "type": "wrapper.application", "index": false },
+        { "path": "<PRODUCTS>/Mood.app", "id": "4D414B524F00000000000002", "type": "wrapper.application", "index": false },
       ],
     },
   ],
@@ -225,9 +225,9 @@
         "VALIDATE_PRODUCT[config=Release]": "YES",
       },
     }, {
-      "name": "Makro",
+      "name": "Mood",
       "id": "4D414B524F00000000000001",
-      "product": "Products/Makro.app",
+      "product": "Products/Mood.app",
       "product-type": "application",
       "build-phases": [
         "compile-sources",
