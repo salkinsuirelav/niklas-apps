@@ -68,7 +68,7 @@ struct MacHeader: View {
         ZStack {
             HStack {
                 HStack(alignment: .top, spacing: 2) {
-                    Text("Makro Terminal").font(.system(size: 21, weight: .semibold)).tracking(-0.6)
+                    Text("Mood").font(.system(size: 21, weight: .semibold)).tracking(-0.6)
                     Text("ES·NQ").font(.system(size: 9, weight: .medium)).foregroundStyle(MT.muted)
                 }
                 Spacer()
@@ -112,7 +112,7 @@ struct CircleButton: View {
 struct PhoneHeader: View {
     var body: some View {
         HStack {
-            Text("Makro Terminal").font(.system(size: 17, weight: .semibold)).tracking(-0.3)
+            Text("Mood").font(.system(size: 17, weight: .semibold)).tracking(-0.3)
             Spacer()
             InstrumentPicker()
         }
