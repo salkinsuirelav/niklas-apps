@@ -10,6 +10,7 @@ struct SettingsView: View {
     @AppStorage(Pref.gammaWeight) private var gWeight = GammaCalc.Weight.oi.rawValue
     @AppStorage(Pref.claudeAccess) private var access = ClaudeAccess.defaultValue.rawValue
     @AppStorage(Pref.claudeModel) private var model = "claude-opus-5-5"
+    @AppStorage(ChartLevel.storageKey) private var levelsOff = ""
     @State private var key = ""
     @State private var hasKey = KeyStore.read() != nil
     @State private var cli: String?
@@ -59,6 +60,13 @@ struct SettingsView: View {
                     ForEach(GammaCalc.Weight.allCases) { Text($0.rawValue).tag($0.rawValue) }
                 }
                 Text("„Nächster Verfall“ ist meist 0DTE und reagiert schneller. Volumen zeigt, wo heute gehandelt wird, Open Interest die stehenden Positionen.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Section("Chart-Levels") {
+                ForEach(ChartLevel.allCases) { l in
+                    Toggle(l.title, isOn: ChartLevel.binding(l, $levelsOff))
+                }
+                Text("Gilt auch für das Levels-Menü über dem Chart. Vortag, Overnight, Cash-Open und VWAP rechnet Mood aus den Kerzen (Zeiten New York).")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section("Claude") {

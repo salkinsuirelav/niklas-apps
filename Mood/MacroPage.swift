@@ -236,27 +236,25 @@ struct CotTableCard: View {
         let rows = Array(zip(reports.dropFirst(), reports).reversed())
         VStack(alignment: .leading, spacing: 10) {
             CardHeader(title: "COT \(store.instrument.rawValue) · letzte 3 Reports")
-            HStack {
-                Text("Datum").frame(maxWidth: .infinity, alignment: .leading)
-                Text("Long").frame(width: 80, alignment: .trailing)
-                Text("Short").frame(width: 80, alignment: .trailing)
-                Text("Netto").frame(width: 80, alignment: .trailing)
-                Text("Δ Woche").frame(width: 80, alignment: .trailing)
-            }
-            .font(.system(size: 11, weight: .medium)).foregroundStyle(MT.muted)
-            ForEach(rows.indices, id: \.self) { i in
-                let (cur, prev) = rows[i]
-                HStack {
-                    Text(Fmt.day(Cot.date(cur.date))).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(Fmt.num(cur.long)).frame(width: 80, alignment: .trailing)
-                    Text(Fmt.num(cur.short)).frame(width: 80, alignment: .trailing)
-                    Text(Fmt.signed(cur.net)).frame(width: 80, alignment: .trailing).foregroundStyle(cur.net < 0 ? MT.neg : MT.ink)
-                    Text(Fmt.signed(cur.net - prev.net)).frame(width: 80, alignment: .trailing).foregroundStyle(cur.net - prev.net < 0 ? MT.neg : MT.pos)
+            Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 12) {
+                GridRow {
+                    Text("Datum").gridColumnAlignment(.leading)
+                    Text("Long"); Text("Short"); Text("Netto"); Text("Δ Woche")
                 }
-                .font(.system(size: 12.5)).monospacedDigit()
-                .padding(.vertical, 6)
-                .hoverRow()
+                .font(.system(size: 11, weight: .medium)).foregroundStyle(MT.muted)
+                ForEach(rows.indices, id: \.self) { i in
+                    let (cur, prev) = rows[i]
+                    GridRow {
+                        Text(Fmt.day(Cot.date(cur.date))).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(Fmt.num(cur.long))
+                        Text(Fmt.num(cur.short))
+                        Text(Fmt.signed(cur.net)).foregroundStyle(cur.net < 0 ? MT.neg : MT.ink)
+                        Text(Fmt.signed(cur.net - prev.net)).foregroundStyle(cur.net - prev.net < 0 ? MT.neg : MT.pos)
+                    }
+                    .font(.system(size: 12.5)).monospacedDigit()
+                }
             }
+            .lineLimit(1)
             if rows.isEmpty { Text(store.cotError ?? "COT wird geladen …").font(.system(size: 13)).foregroundStyle(MT.muted) }
         }
         .card()
