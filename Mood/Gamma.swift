@@ -169,7 +169,9 @@ nonisolated enum GammaCalc {
         }
         guard let s = spot, s > 0,
               let rows = (d["table"] as? [String: Any])?["rows"] as? [[String: Any]] else { throw Failure.noData }
-        var out: [Option] = []
+        // 1. Zeilen je Verfall sammeln.
+        struct Row { var k: Double; var cBid, cAsk, pBid, pAsk, cOI, cVol, pOI, pVol: Double }
+        var byExp: [Date: [Row]] = [:]
         let ny = TimeZone(identifier: "America/New_York")!
         for r in rows {
             guard let k = nq(r["strike"]), k > 0, let url = r["drillDownURL"] as? String,
@@ -177,22 +179,41 @@ nonisolated enum GammaCalc {
             let ds = String(url[m].prefix(6))
             guard let y = Int(ds.prefix(2)), let mo = Int(ds.dropFirst(2).prefix(2)), let dd = Int(ds.suffix(2)) else { continue }
             var c = DateComponents(); c.year = 2000 + y; c.month = mo; c.day = dd; c.hour = 16; c.timeZone = ny
-            guard let exp = Calendar(identifier: .gregorian).date(from: c), exp > now else { continue }
-            let t = max(exp.timeIntervalSince(now), 3600) / (365 * 86400)
-            guard t <= 45.0 / 365 else { continue }
-            // IV aus dem OTM-Mittelkurs (Call über, Put unter dem Spot), für beide Seiten des Strikes.
-            let callOTM = k >= s
-            let bid = nq(r[callOTM ? "c_Bid" : "p_Bid"]) ?? 0, ask = nq(r[callOTM ? "c_Ask" : "p_Ask"]) ?? 0
-            let iv = (bid > 0 && ask >= bid) ? impliedVol(price: (bid + ask) / 2, spot: s, strike: k, years: t, rate: rate, call: callOTM) : 0
-            for call in [true, false] {
-                let p = call ? "c_" : "p_"
-                let oi = nq(r[p + "Openinterest"]) ?? 0, vol = nq(r[p + "Volume"]) ?? 0
-                guard oi > 0 || vol > 0 else { continue }
-                out.append(Option(strike: k, call: call, expiry: exp, years: t, iv: iv, oi: oi, volume: vol, gamma: 0))
+            guard let exp = Calendar(identifier: .gregorian).date(from: c), exp > now,
+                  exp.timeIntervalSince(now) <= 45 * 86400 else { continue }
+            byExp[exp, default: []].append(Row(k: k,
+                cBid: nq(r["c_Bid"]) ?? 0, cAsk: nq(r["c_Ask"]) ?? 0, pBid: nq(r["p_Bid"]) ?? 0, pAsk: nq(r["p_Ask"]) ?? 0,
+                cOI: nq(r["c_Openinterest"]) ?? 0, cVol: nq(r["c_Volume"]) ?? 0, pOI: nq(r["p_Openinterest"]) ?? 0, pVol: nq(r["p_Volume"]) ?? 0))
+        }
+        // 2. Je Verfall den Forward aus der Put-Call-Parität (Strike mit kleinster |C − P|),
+        //    dann IV aus dem OTM-Mittelkurs relativ zu diesem Forward. Robust gegen einen veralteten Spot.
+        var out: [Option] = []
+        var nearest: (Date, Double)?
+        for (expiry, list) in byExp {
+            let t = max(expiry.timeIntervalSince(now), 3600) / (365 * 86400)
+            func mid(_ b: Double, _ a: Double) -> Double? { b > 0 && a >= b ? (b + a) / 2 : nil }
+            let parity = list.compactMap { r -> (Double, Double)? in
+                guard let c = mid(r.cBid, r.cAsk), let p = mid(r.pBid, r.pAsk) else { return nil }
+                return (r.k, c - p)
+            }.min { abs($0.1) < abs($1.1) }
+            let fwd = parity.map { $0.0 + $0.1 * exp(rate * t) } ?? s * exp(rate * t)
+            guard abs(fwd / s - 1) < 0.1 else { continue }
+            if parity != nil, nearest == nil || expiry < nearest!.0 { nearest = (expiry, fwd) }
+            for r in list {
+                let callOTM = r.k >= fwd
+                var iv = 0.0
+                if let price = callOTM ? mid(r.cBid, r.cAsk) : mid(r.pBid, r.pAsk) {
+                    // Preis auf den Forward bezogen: Zins 0, Spot = Forward, Prämie aufgezinst.
+                    iv = impliedVol(price: price * exp(rate * t), spot: fwd, strike: r.k, years: t, rate: 0, call: callOTM)
+                    if iv > 1.5 { iv = 0 }
+                }
+                if r.cOI > 0 || r.cVol > 0 { out.append(Option(strike: r.k, call: true, expiry: expiry, years: t, iv: iv, oi: r.cOI, volume: r.cVol, gamma: 0)) }
+                if r.pOI > 0 || r.pVol > 0 { out.append(Option(strike: r.k, call: false, expiry: expiry, years: t, iv: iv, oi: r.pOI, volume: r.pVol, gamma: 0)) }
             }
         }
         guard !out.isEmpty else { throw Failure.noData }
-        return (s, out)
+        // Spot = Forward des nächsten Verfalls (aktueller als „Last Trade“ des Index).
+        return (nearest?.1 ?? s, out)
     }
 
     /// Tagesaktueller SOFR (NY Fed) als Dezimalzahl, z. B. 0.043.
@@ -287,8 +308,9 @@ nonisolated enum GammaCalc {
             let gex = g * w(o) * 100 * spot * spot * 0.01
             if o.call { callBy[o.strike, default: 0] += gex } else { putBy[o.strike, default: 0] += gex }
         }
-        let callWall = callBy.filter { $0.key >= spot * 0.97 }.max { $0.value < $1.value }?.key ?? spot
-        let putWall = putBy.filter { $0.key <= spot * 1.03 }.max { $0.value < $1.value }?.key ?? spot
+        // Wie üblich (Call Resistance / Put Support): Call Wall über, Put Wall unter dem Spot.
+        let callWall = callBy.filter { $0.key >= spot && $0.key <= spot * 1.1 }.max { $0.value < $1.value }?.key ?? spot
+        let putWall = putBy.filter { $0.key <= spot && $0.key >= spot * 0.9 }.max { $0.value < $1.value }?.key ?? spot
 
         var buckets = [Double](repeating: 0, count: 6)
         var net: [Double: Double] = [:]
