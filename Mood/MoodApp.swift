@@ -3,7 +3,7 @@ import SwiftUI
 // Mood – natives Makro-Dashboard für ES/NQ (Mac + iPhone).
 // Alle Daten sind echt und aktualisieren sich selbst (siehe MakroStore.run).
 @main
-struct MakroApp: App {
+struct MoodApp: App {
     @State private var store = MakroStore()
 
     var body: some Scene {

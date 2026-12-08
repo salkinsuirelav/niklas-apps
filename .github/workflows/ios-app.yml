@@ -151,7 +151,7 @@ jobs:
           grep -E "SwiftCompile|CompileSwift" build.log | grep -o "PulseApp/[A-Za-z]*\.swift" | sort -u | tee compiled.txt
           grep -q "PulseStore.swift" compiled.txt
 
-  # Makro Terminal – eigenes Target, iPhone + Mac, ohne Firebase
+  # Mood (früher Makro Terminal) – eigenes Target, iPhone + Mac, ohne Firebase
   makro:
     strategy:
       fail-fast: false
@@ -164,7 +164,7 @@ jobs:
       - name: Prüfpaket erzeugen
         run: |
           mkdir -p mcheck/Sources/MakroApp
-          cp ios/Makro/*.swift mcheck/Sources/MakroApp/
+          cp ios/Mood/*.swift mcheck/Sources/MakroApp/
           cat > mcheck/Package.swift <<'SWIFT'
           // swift-tools-version: 6.2
           import PackageDescription
