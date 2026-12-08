@@ -17,6 +17,7 @@ enum AppPage: String, CaseIterable, Identifiable {
 struct RootView: View {
     @State private var page: AppPage = .overview
     @State private var claudeAutoStart = false
+    @Environment(MakroStore.self) private var store
 
     var body: some View {
         #if os(macOS)
@@ -24,13 +25,18 @@ struct RootView: View {
             MacHeader(page: $page)
                 .padding(.horizontal, 30).padding(.top, 14)
             ScrollView {
-                content(page).padding(.horizontal, 30).padding(.bottom, 24)
+                content(page)
+                    .id(page)
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 10)), removal: .opacity))
+                    .padding(.horizontal, 30).padding(.bottom, 24)
             }
             .scrollIndicators(.never)
+            .animation(.smooth(duration: 0.3), value: page)
         }
         .background(AppBackground())
         .frame(minWidth: 1100, minHeight: 720)
         .focusEffectDisabled()
+        .animation(.smooth(duration: 0.3), value: store.instrument)
         #else
         TabView(selection: $page) {
             ForEach(AppPage.allCases) { p in
@@ -44,10 +50,14 @@ struct RootView: View {
                     }
                     .scrollIndicators(.never)
                     .background(AppBackground())
+                    .refreshable { await store.refresh() }
                 }
             }
         }
         .tint(MT.ink)
+        .sensoryFeedback(.selection, trigger: page)
+        .sensoryFeedback(.selection, trigger: store.instrument)
+        .animation(.smooth(duration: 0.3), value: store.instrument)
         #endif
     }
 
@@ -66,23 +76,78 @@ struct RootView: View {
     }
 }
 
+/// Uhrzeit hier + New York und US-Kassa-Status (wie die Uhr im Aenigma-Board).
+struct SessionClock: View {
+    var compact = false
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            let s = Session.state(ctx.date)
+            HStack(spacing: 10) {
+                if !compact {
+                    Text(Session.time(ctx.date, TimeZone.current)).monospacedDigit()
+                    Text("NY " + Session.time(ctx.date, Session.ny)).monospacedDigit().foregroundStyle(MT.muted)
+                }
+                HStack(spacing: 5) {
+                    Circle().fill(s.color).frame(width: 6, height: 6)
+                    Text(s.label)
+                }
+                .foregroundStyle(MT.muted)
+            }
+            .font(.system(size: 11.5, weight: .medium))
+        }
+    }
+}
+
+enum Session {
+    static let ny = TimeZone(identifier: "America/New_York") ?? .current
+    static func time(_ d: Date, _ tz: TimeZone) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        f.timeZone = tz
+        return f.string(from: d)
+    }
+    /// US-Kassa 9:30–16:00 ET, Premarket ab 4:00 ET, Mo–Fr.
+    static func state(_ d: Date) -> (label: String, color: Color) {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = ny
+        let c = cal.dateComponents([.weekday, .hour, .minute], from: d)
+        let m = (c.hour ?? 0) * 60 + (c.minute ?? 0), wd = c.weekday ?? 1
+        let weekday = wd >= 2 && wd <= 6
+        if weekday && m >= 570 && m < 960 { return ("US-Kassa offen", MT.pos) }
+        if weekday && m >= 240 && m < 570 { return ("Premarket", MT.amber) }
+        return ("US-Kassa zu", MT.muted)
+    }
+}
+
 #if os(macOS)
 struct MacHeader: View {
     @Binding var page: AppPage
     @Environment(MakroStore.self) private var store
+    @Environment(\.openSettings) private var openSettings
+    @Namespace private var nav
+    @State private var spinning = false
 
     var body: some View {
         ZStack {
-            HStack {
+            HStack(spacing: 18) {
                 HStack(alignment: .top, spacing: 2) {
                     Text("Mood").font(.system(size: 21, weight: .semibold)).tracking(-0.6)
                     Text("ES·NQ").font(.system(size: 9, weight: .medium)).foregroundStyle(MT.muted)
                 }
+                SessionClock()
                 Spacer()
                 HStack(spacing: 8) {
                     InstrumentPicker()
-                    CircleButton(icon: "bell")
-                    CircleButton(icon: "arrow.clockwise") { Task { await store.refresh() } }
+                    CircleButton(icon: "arrow.clockwise", rotation: spinning ? 360 : 0) {
+                        Task {
+                            withAnimation(.linear(duration: 0.8)) { spinning = true }
+                            await store.refresh()
+                            spinning = false
+                        }
+                    }
+                    .help("Jetzt aktualisieren")
+                    CircleButton(icon: "gearshape") { openSettings() }
+                        .help("Einstellungen (⌘,)")
                 }
             }
             HStack(spacing: 6) {
@@ -91,13 +156,21 @@ struct MacHeader: View {
                         Label(p.rawValue, systemImage: p.icon)
                             .font(.system(size: 13, weight: .medium))
                             .padding(.horizontal, 16).padding(.vertical, 9)
-                            .background(Capsule().fill(page == p ? MT.ink : Color.white.opacity(0.55)))
+                            .background {
+                                if page == p {
+                                    Capsule().fill(MT.ink).matchedGeometryEffect(id: "pill", in: nav)
+                                } else {
+                                    Capsule().fill(Color.white.opacity(0.55))
+                                }
+                            }
                             .foregroundStyle(page == p ? Color.white : MT.ink)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.soft)
                     .focusable(false)
+                    .keyboardShortcut(KeyEquivalent(Character("\(AppPage.allCases.firstIndex(of: p)! + 1)")), modifiers: .command)
                 }
             }
+            .animation(.snappy(duration: 0.3), value: page)
         }
         .foregroundStyle(MT.ink)
     }
@@ -105,27 +178,37 @@ struct MacHeader: View {
 
 struct CircleButton: View {
     var icon: String
+    var rotation: Double = 0
     var action: () -> Void = {}
     var body: some View {
         Button(action: action) {
             Image(systemName: icon).font(.system(size: 13, weight: .medium))
+                .rotationEffect(.degrees(rotation))
                 .frame(width: 36, height: 36)
                 .background(Circle().fill(Color.white.opacity(0.55)))
                 .foregroundStyle(MT.ink)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.soft)
     }
 }
 #else
 struct PhoneHeader: View {
+    @State private var settings = false
     var body: some View {
-        HStack {
+        HStack(spacing: 10) {
             Text("Mood").font(.system(size: 17, weight: .semibold)).tracking(-0.3)
+            SessionClock(compact: true)
             Spacer()
             InstrumentPicker()
+            Button { settings = true } label: {
+                Image(systemName: "gearshape").font(.system(size: 14, weight: .medium))
+                    .frame(width: 32, height: 32).background(Circle().fill(Color.white.opacity(0.55)))
+            }
+            .buttonStyle(.soft)
         }
         .foregroundStyle(MT.ink)
         .padding(.top, 8)
+        .sheet(isPresented: $settings) { SettingsView() }
     }
 }
 #endif

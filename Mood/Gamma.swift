@@ -2,27 +2,59 @@ import Foundation
 
 /// Gamma-Exposure aus der CBOE-Optionskette (SPX für ES, NDX für NQ, 15 min verzögert).
 /// Annahme wie üblich: Händler sind Calls long Gamma, Puts short Gamma (Vorzeichen + / −).
-/// Zero Gamma = Indexstand, an dem das Netto-Gamma aller Optionen (bis 45 Tage Laufzeit, gewichtet mit Open Interest)
-/// das Vorzeichen wechselt; dafür wird Black-Scholes-Gamma über ±8 % um den Spot neu gerechnet.
+/// Zero Gamma = Indexstand, an dem das Netto-Gamma das Vorzeichen wechselt (Black-Scholes über ±8 % neu gerechnet).
+/// Varianten wie im Aenigma-Board: Laufzeit „Alle ≤ 45 T“ oder „Nächster Verfall“, gewichtet mit Open Interest oder Volumen.
 nonisolated enum GammaCalc {
-    struct Chain {
-        var spot: Double
+    enum Mode: String, CaseIterable, Identifiable {
+        case all = "Alle ≤ 45 T", next = "Nächster Verfall"
+        var id: String { rawValue }
+    }
+    enum Weight: String, CaseIterable, Identifiable {
+        case oi = "Open Interest", volume = "Volumen"
+        var id: String { rawValue }
+    }
+
+    struct StrikeGex: Identifiable {
+        var id: Double { strike }
+        var strike: Double
+        var net: Double
+    }
+
+    struct Variant {
         var zeroGamma: Double?
         var callWall: Double
         var putWall: Double
         var profile: [Double]
+        var byStrike: [StrikeGex]     // Netto-GEX je Strike, ±5 % um den Spot
+    }
+
+    struct OiStrike: Identifiable {
+        var id: Double { strike }
+        var strike: Double
+        var call: Double
+        var put: Double
+    }
+
+    struct Chain {
+        var spot: Double
+        var variants: [String: Variant]
+        var oi: [OiStrike]           // größte Open-Interest-Strikes (alle Laufzeiten ≤ 45 T)
     }
 
     struct Option {
         var strike: Double
         var call: Bool
+        var expiry: Date
         var years: Double
         var iv: Double
         var oi: Double
+        var volume: Double
         var gamma: Double
     }
 
     enum Failure: Error { case noData }
+
+    static func key(_ m: Mode, _ w: Weight) -> String { "\(m.rawValue)|\(w.rawValue)" }
 
     @concurrent static func load(_ symbol: String, now: Date = Date()) async throws -> Chain {
         var req = URLRequest(url: URL(string: "https://cdn.cboe.com/api/global/delayed_quotes/options/\(symbol).json")!)
@@ -33,9 +65,25 @@ nonisolated enum GammaCalc {
               let d = obj["data"] as? [String: Any],
               let spot = num(d["current_price"]), spot > 0,
               let list = d["options"] as? [[String: Any]] else { throw Failure.noData }
-        let opts = list.compactMap { parse($0, now: now) }.filter { $0.years <= 45.0 / 365 && $0.oi > 0 }
+        let opts = list.compactMap { parse($0, now: now) }.filter { $0.years <= 45.0 / 365 }
         guard !opts.isEmpty else { throw Failure.noData }
-        return compute(opts, spot: spot)
+        let nextExp = opts.map(\.expiry).min()
+        var variants: [String: Variant] = [:]
+        for m in Mode.allCases {
+            let set = m == .all ? opts : opts.filter { $0.expiry == nextExp }
+            for w in Weight.allCases {
+                variants[key(m, w)] = compute(set, spot: spot, weight: w)
+            }
+        }
+        var byStrike: [Double: (Double, Double)] = [:]
+        for o in opts where abs(o.strike / spot - 1) < 0.06 {
+            var e = byStrike[o.strike] ?? (0, 0)
+            if o.call { e.0 += o.oi } else { e.1 += o.oi }
+            byStrike[o.strike] = e
+        }
+        let oi = byStrike.map { OiStrike(strike: $0.key, call: $0.value.0, put: $0.value.1) }
+            .sorted { $0.call + $0.put > $1.call + $1.put }
+        return Chain(spot: spot, variants: variants, oi: Array(oi.prefix(12)))
     }
 
     static func num(_ v: Any?) -> Double? {
@@ -55,11 +103,10 @@ nonisolated enum GammaCalc {
         var comps = DateComponents()
         comps.year = 2000 + y; comps.month = m; comps.day = dd; comps.hour = 16
         comps.timeZone = TimeZone(identifier: "America/New_York")
-        guard let exp = Calendar(identifier: .gregorian).date(from: comps) else { return nil }
+        guard let exp = Calendar(identifier: .gregorian).date(from: comps), exp > now else { return nil }
         let years = max(exp.timeIntervalSince(now), 3600) / (365 * 86400)
-        guard exp > now else { return nil }
-        return Option(strike: strikeI / 1000, call: cp == "C", years: years,
-                      iv: num(o["iv"]) ?? 0, oi: num(o["open_interest"]) ?? 0, gamma: num(o["gamma"]) ?? 0)
+        return Option(strike: strikeI / 1000, call: cp == "C", expiry: exp, years: years,
+                      iv: num(o["iv"]) ?? 0, oi: num(o["open_interest"]) ?? 0, volume: num(o["volume"]) ?? 0, gamma: num(o["gamma"]) ?? 0)
     }
 
     static func bsGamma(spot s: Double, strike k: Double, years t: Double, iv: Double) -> Double {
@@ -69,48 +116,46 @@ nonisolated enum GammaCalc {
         return exp(-0.5 * d1 * d1) / (2 * Double.pi).squareRoot() / (s * st)
     }
 
-    /// Netto-GEX in $ je 1 % Bewegung bei Indexstand `s`.
-    static func netGex(_ opts: [Option], at s: Double) -> Double {
-        var sum = 0.0
-        for o in opts {
-            let g = bsGamma(spot: s, strike: o.strike, years: o.years, iv: o.iv)
-            sum += (o.call ? 1 : -1) * g * o.oi * 100 * s * s * 0.01
-        }
-        return sum
-    }
+    static func compute(_ all: [Option], spot: Double, weight: Weight) -> Variant {
+        let w: (Option) -> Double = { weight == .oi ? $0.oi : $0.volume }
+        let opts = all.filter { w($0) > 0 }
+        guard !opts.isEmpty else { return Variant(zeroGamma: nil, callWall: spot, putWall: spot, profile: [], byStrike: []) }
 
-    static func compute(_ opts: [Option], spot: Double) -> Chain {
-        // Zero Gamma: Profil über ±8 %, Nulldurchgang am nächsten zum Spot.
-        let steps = 80
-        let lo = spot * 0.92, hi = spot * 1.08
+        func netGex(at s: Double) -> Double {
+            var sum = 0.0
+            for o in opts {
+                sum += (o.call ? 1 : -1) * bsGamma(spot: s, strike: o.strike, years: o.years, iv: o.iv) * w(o) * 100 * s * s * 0.01
+            }
+            return sum
+        }
+        let steps = 80, lo = spot * 0.92, hi = spot * 1.08
         var prev: (Double, Double)?
         var crossings: [Double] = []
         for i in 0...steps {
             let s = lo + (hi - lo) * Double(i) / Double(steps)
-            let v = netGex(opts, at: s)
-            if let (ps, pv) = prev, (pv < 0) != (v < 0), pv != v {
-                crossings.append(ps + (s - ps) * (-pv) / (v - pv))
-            }
+            let v = netGex(at: s)
+            if let (ps, pv) = prev, (pv < 0) != (v < 0), pv != v { crossings.append(ps + (s - ps) * (-pv) / (v - pv)) }
             prev = (s, v)
         }
         let zg = crossings.min { abs($0 - spot) < abs($1 - spot) }
 
-        // Walls: Strike mit dem größten Call- bzw. Put-Gamma beim aktuellen Spot (CBOE-Gamma, sonst Black-Scholes).
         var callBy: [Double: Double] = [:], putBy: [Double: Double] = [:]
         for o in opts {
             let g = o.gamma > 0 ? o.gamma : bsGamma(spot: spot, strike: o.strike, years: o.years, iv: o.iv)
-            let gex = g * o.oi * 100 * spot * spot * 0.01
+            let gex = g * w(o) * 100 * spot * spot * 0.01
             if o.call { callBy[o.strike, default: 0] += gex } else { putBy[o.strike, default: 0] += gex }
         }
         let callWall = callBy.filter { $0.key >= spot * 0.97 }.max { $0.value < $1.value }?.key ?? spot
         let putWall = putBy.filter { $0.key <= spot * 1.03 }.max { $0.value < $1.value }?.key ?? spot
 
-        // Profil für die Mini-Balken: Netto-Gamma je 1-%-Bereich von +3 % bis −3 %.
         var buckets = [Double](repeating: 0, count: 6)
-        for (k, v) in callBy { if let b = bucket(k, spot) { buckets[b] += v } }
-        for (k, v) in putBy { if let b = bucket(k, spot) { buckets[b] -= v } }
+        var net: [Double: Double] = [:]
+        for (k, v) in callBy { if let b = bucket(k, spot) { buckets[b] += v }; net[k, default: 0] += v }
+        for (k, v) in putBy { if let b = bucket(k, spot) { buckets[b] -= v }; net[k, default: 0] -= v }
         let m = buckets.map(abs).max() ?? 0
-        return Chain(spot: spot, zeroGamma: zg, callWall: callWall, putWall: putWall, profile: m > 0 ? buckets.map { $0 / m } : buckets)
+        let strikes = net.filter { abs($0.key / spot - 1) < 0.05 }.map { StrikeGex(strike: $0.key, net: $0.value) }.sorted { $0.strike < $1.strike }
+        return Variant(zeroGamma: zg, callWall: callWall, putWall: putWall,
+                       profile: m > 0 ? buckets.map { $0 / m } : buckets, byStrike: strikes)
     }
 
     static func bucket(_ k: Double, _ spot: Double) -> Int? {

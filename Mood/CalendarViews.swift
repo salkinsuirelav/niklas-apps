@@ -17,18 +17,21 @@ struct CalendarFilterBar: View {
 struct PillMenu<V: Hashable>: View {
     var options: [(V, String)]
     @Binding var selection: V
+    @Namespace private var ns
 
     var body: some View {
         HStack(spacing: 0) {
             ForEach(options.indices, id: \.self) { i in
                 let (value, label) = options[i]
-                Button { selection = value } label: {
+                Button { withAnimation(.snappy(duration: 0.25)) { selection = value } } label: {
                     Text(label).font(.system(size: 11.5, weight: .medium))
                         .padding(.horizontal, 11).padding(.vertical, 6)
-                        .background(Capsule().fill(selection == value ? MT.ink : .clear))
+                        .background {
+                            if selection == value { Capsule().fill(MT.ink).matchedGeometryEffect(id: "sel", in: ns) }
+                        }
                         .foregroundStyle(selection == value ? Color.white : MT.muted)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.soft)
             }
         }
         .padding(3)
@@ -71,6 +74,8 @@ struct EventsCard: View {
     var openClaude: (() -> Void)? = nil
 
     private var list: [EconEvent] { store.events(in: CalRange(rawValue: range) ?? .week, minStars: minStars) }
+    /// Nächster offener Termin (goldene Markierung wie im Aenigma-Board).
+    private var nextId: String? { list.first { $0.actual == nil && $0.date > Date() }?.id }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -89,7 +94,7 @@ struct EventsCard: View {
                         Label("Claude-Analyse", systemImage: "sparkle").font(.system(size: 12, weight: .medium))
                             .padding(.horizontal, 14).padding(.vertical, 8).background(Capsule().fill(MT.ink)).foregroundStyle(.white)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.soft)
                 }
             }
             table
@@ -124,7 +129,11 @@ struct EventsCard: View {
                 .font(.system(size: 13))
                 .padding(.vertical, 10)
                 .opacity(e.date < Date() && e.actual == nil ? 0.6 : 1)
+                .hoverRow()
                 .overlay(alignment: .bottom) { Rectangle().fill(MT.line).frame(height: 1) }
+                .overlay(alignment: .leading) {
+                    if e.id == nextId { Capsule().fill(MT.amber).frame(width: 3).padding(.vertical, 8) }
+                }
             }
             if list.isEmpty { empty }
         }

@@ -102,7 +102,7 @@ extension MakroStore {
         }
         l.append("\n## Gamma (Future-Punkte, Basis aus Future − Index)")
         for s in Instrument.allCases {
-            if let g = gamma[s] { l.append("- \(s.rawValue): Spot \(Fmt.num(g.spot)), Zero Gamma \(g.zeroGamma.map { Fmt.num($0) } ?? "–"), Call Wall \(Fmt.num(g.callWall)), Put Wall \(Fmt.num(g.putWall))") }
+            if let g = gamma(s, Pref.mode, Pref.weight) { l.append("- \(s.rawValue): Spot \(Fmt.num(g.spot)), Zero Gamma \(g.zeroGamma.map { Fmt.num($0) } ?? "–"), Call Wall \(Fmt.num(g.callWall)), Put Wall \(Fmt.num(g.putWall))") }
         }
         l.append("\n## US-Wirtschaftstermine (★ = Wichtigkeit 1–3)")
         let cal = Calendar.current
@@ -116,3 +116,64 @@ extension MakroStore {
         return l.joined(separator: "\n")
     }
 }
+
+#if os(macOS)
+/// Claude über das Abo: startet Claude Code (`claude -p`) auf diesem Mac. Läuft nur ohne App-Sandbox.
+enum ClaudeCLI {
+    enum Failure: LocalizedError {
+        case notFound, failed(String)
+        var errorDescription: String? {
+            switch self {
+            case .notFound: "Claude Code nicht gefunden. Im Terminal installieren und einmal `claude` starten und anmelden."
+            case let .failed(msg): "Claude Code: \(msg)"
+            }
+        }
+    }
+
+    /// Pfad zu `claude`: bekannte Orte, sonst über die Login-Shell.
+    nonisolated static func locate() async -> String? {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        for p in ["\(home)/.local/bin/claude", "\(home)/.claude/local/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
+        where FileManager.default.isExecutableFile(atPath: p) { return p }
+        let out = try? await shell(["-lic", "command -v claude"], input: nil)
+        let path = out?.split(separator: "\n").last.map(String.init)?.trimmingCharacters(in: .whitespaces)
+        return (path?.hasPrefix("/") ?? false) ? path : nil
+    }
+
+    /// Modell-ID → Alias für Claude Code.
+    static func alias(_ id: String) -> String { id.contains("haiku") ? "haiku" : id.contains("sonnet") ? "sonnet" : "opus" }
+
+    nonisolated static func analyze(prompt: String, system: String, model: String) async throws -> String {
+        guard let bin = await locate() else { throw Failure.notFound }
+        let q: (String) -> String = { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        // Login-Shell, damit PATH (node usw.) wie im Terminal gesetzt ist. Prompt kommt über stdin.
+        let cmd = "\(q(bin)) -p --model \(alias(model)) --output-format text --append-system-prompt \(q(system))"
+        let out = try await shell(["-lc", cmd], input: prompt)
+        let text = out.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw Failure.failed("leere Antwort") }
+        return text
+    }
+
+    @concurrent nonisolated static func shell(_ args: [String], input: String?) async throws -> String {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        p.arguments = args
+        p.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+        let out = Pipe(), err = Pipe(), inp = Pipe()
+        p.standardOutput = out
+        p.standardError = err
+        p.standardInput = inp
+        try p.run()
+        if let input { inp.fileHandleForWriting.write(Data(input.utf8)) }
+        try? inp.fileHandleForWriting.close()
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        let edata = err.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        if p.terminationStatus != 0 {
+            let msg = String(decoding: edata.isEmpty ? data : edata, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            throw Failure.failed(String(msg.suffix(300)))
+        }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+#endif

@@ -84,16 +84,69 @@ struct Hero: View {
 
 struct RiskCard: View {
     @Environment(MakroStore.self) private var store
+    @State private var showParts = false
 
     var body: some View {
         let r = store.risk
         VStack(alignment: .leading, spacing: 0) {
-            CardHeader(title: "Risk Tone")
+            HStack {
+                CardHeader(title: "Risk Tone")
+                Button { withAnimation(.smooth(duration: 0.3)) { showParts.toggle() } } label: {
+                    Image(systemName: showParts ? "gauge.with.needle" : "list.bullet")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 30, height: 30).background(Circle().fill(Color.white.opacity(0.7)))
+                }
+                .buttonStyle(.soft)
+                .help(showParts ? "Tacho" : "Bausteine anzeigen")
+            }
+            if showParts {
+                parts(r).transition(.opacity.combined(with: .scale(scale: 0.98)))
+            } else {
+                gauge(r).transition(.opacity.combined(with: .scale(scale: 0.98)))
+            }
+        }
+        .card(.glass)
+    }
+
+    /// Einzelne Bausteine mit Gewicht und Balken (wie die Listen-Ansicht im Aenigma-Board).
+    private func parts(_ r: RiskTone) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 9) {
+                ForEach(r.parts) { p in
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Text(p.label).font(.system(size: 11.5, weight: .medium))
+                            Text("\(Int(p.weight * 100)) %").font(.system(size: 10.5)).foregroundStyle(MT.muted)
+                            Spacer()
+                            Text(Fmt.signed(p.value * 100)).font(.system(size: 12, weight: .medium)).foregroundStyle(p.value < 0 ? MT.neg : MT.ink)
+                        }
+                        GeometryReader { geo in
+                            let w = geo.size.width / 2 * CGFloat(abs(p.value))
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.black.opacity(0.06))
+                                Capsule().fill(p.value < 0 ? MT.neg : MT.lime).frame(width: w)
+                                    .offset(x: p.value < 0 ? geo.size.width / 2 - w : geo.size.width / 2)
+                            }
+                        }
+                        .frame(height: 4)
+                        Text(p.text).font(.system(size: 10.5)).foregroundStyle(MT.muted).lineLimit(1)
+                    }
+                }
+            }
+            .padding(.top, 10)
+        }
+        .scrollIndicators(.never)
+    }
+
+    @ViewBuilder private func gauge(_ r: RiskTone) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
             Spacer(minLength: 0)
             ZStack(alignment: .bottom) {
                 GaugeArc(value: Double(r.value) / 100)
+                    .animation(.smooth(duration: 0.8), value: r.value)
                 VStack(spacing: 2) {
                     Text(Fmt.signed(Double(r.value))).font(.system(size: compact ? 28 : 38, weight: .medium)).tracking(-1.2)
+                        .numeric(Double(r.value))
                     Text(r.label).font(.system(size: 12)).foregroundStyle(MT.muted)
                 }
             }
@@ -109,7 +162,6 @@ struct RiskCard: View {
             }
             #endif
         }
-        .card(.glass)
     }
 
     private var equities: Double? {
@@ -118,7 +170,7 @@ struct RiskCard: View {
     }
 
     private var gammaSide: String {
-        guard let g = store.gamma[.es], let zg = g.zeroGamma else { return "–" }
+        guard let g = store.gamma(.es, .all, .oi), let zg = g.zeroGamma else { return "–" }
         return g.spot >= zg ? "über ZG" : "unter ZG"
     }
 
@@ -162,6 +214,10 @@ struct GaugeArc: View {
 struct ArcShape: Shape {
     var from: Double
     var to: Double
+    var animatableData: AnimatablePair<Double, Double> {
+        get { AnimatablePair(from, to) }
+        set { from = newValue.first; to = newValue.second }
+    }
     func path(in rect: CGRect) -> Path {
         var p = Path()
         let c = CGPoint(x: rect.midX, y: rect.maxY)
@@ -192,7 +248,7 @@ struct BiasCard: View {
                         }
                         .fixedSize()
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.soft)
                 }
                 Spacer()
             }
@@ -203,6 +259,7 @@ struct BiasCard: View {
             #endif
             Text(Fmt.signed(Double(b.total)))
                 .font(.system(size: big, weight: .medium)).tracking(-big * 0.045)
+                .numeric(Double(b.total))
                 .padding(.top, 18)
             Text("\(b.label) · Konfidenz \(b.confidence) %").font(.system(size: 12.5)).foregroundStyle(MT.muted)
                 .padding(.top, 6)
@@ -345,14 +402,16 @@ struct CotBars: View {
 
 struct GammaCard: View {
     @Environment(MakroStore.self) private var store
+    @AppStorage(Pref.gammaMode) private var gMode = GammaCalc.Mode.all.rawValue
+    @AppStorage(Pref.gammaWeight) private var gWeight = GammaCalc.Weight.oi.rawValue
     var action: () -> Void
 
     var body: some View {
-        let g = store.currentGamma
+        let g = store.gamma(store.instrument, GammaCalc.Mode(rawValue: gMode) ?? .all, GammaCalc.Weight(rawValue: gWeight) ?? .oi)
         #if os(macOS)
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                LiveLabel(text: g == nil ? (store.gammaError ?? "lädt …") : "CBOE · \(Fmt.ago(g?.updated))")
+                LiveLabel(text: g == nil ? (store.gammaError ?? "lädt …") : "CBOE · \(gMode == GammaCalc.Mode.next.rawValue ? "0DTE" : "≤45 T") · \(Fmt.ago(g?.updated))")
                 Spacer()
                 CardHeader(title: "", dark: true, action: action).frame(width: 40)
             }
@@ -364,6 +423,7 @@ struct GammaCard: View {
             }
             .padding(.top, 8)
             Text(g?.zeroGamma.map { Fmt.num($0) } ?? "–").font(.system(size: 40, weight: .medium)).tracking(-1.6).padding(.top, 14)
+                .numeric(g?.zeroGamma ?? 0)
             Text(g.map(spotText) ?? " ").font(.system(size: 12)).foregroundStyle(MT.darkMuted).padding(.top, 4)
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(Array((g?.profile ?? []).enumerated()), id: \.offset) { _, v in
@@ -384,7 +444,7 @@ struct GammaCard: View {
                 Text("Chart öffnen").frame(maxWidth: .infinity).padding(.vertical, 10)
                     .background(Capsule().fill(Color.white)).foregroundStyle(MT.ink)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.soft)
             .font(.system(size: 12.5, weight: .medium))
         }
         .card(.dark)
@@ -400,7 +460,7 @@ struct GammaCard: View {
                 Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
                     .frame(width: 40, height: 40).background(Circle().fill(MT.lime)).foregroundStyle(MT.ink)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.soft)
         }
         .card(.dark)
         #endif
@@ -445,7 +505,7 @@ struct HeadlinesCard: View {
                         .padding(.vertical, 11)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.soft)
                     .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1) }
                 }
                 if list.isEmpty {
