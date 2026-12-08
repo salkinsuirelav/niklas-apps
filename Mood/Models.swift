@@ -2,7 +2,7 @@ import SwiftUI
 import Observation
 
 enum Instrument: String, CaseIterable, Identifiable {
-    case es = "ES", nq = "NQ"
+    case nq = "NQ", es = "ES"
     var id: String { rawValue }
     var name: String { self == .es ? "S&P 500" : "Nasdaq 100" }
     /// Yahoo-Symbole: Future und Index (für die Basis Future − Index bei Gamma-Levels).
@@ -48,6 +48,7 @@ struct Bias {
     var label: String { total > 15 ? "Long" : total < -15 ? "Short" : "Neutral" }
 }
 
+/// Gamma-Levels einer Variante (Laufzeit × Gewichtung), schon auf den Future umgerechnet.
 struct GammaLevels {
     var zeroGamma: Double?   // in Future-Punkten
     var spot: Double         // Future
@@ -57,6 +58,26 @@ struct GammaLevels {
     var basis: Double        // Future − Index
     /// Netto-Gamma in 6 Bereichen von +3 % bis −3 % um den Spot (−1…+1).
     var profile: [Double]
+    /// Netto-GEX je Strike (Strike bereits in Future-Punkten).
+    var byStrike: [GammaCalc.StrikeGex]
+    /// Größte Open-Interest-Strikes (in Future-Punkten).
+    var oi: [GammaCalc.OiStrike]
+}
+
+/// Einstellungen (UserDefaults-Schlüssel, damit Store und Ansichten dieselben nutzen).
+enum Pref {
+    static let instrument = "defaultInstrument"     // "ES" | "NQ", Standard NQ
+    static let refresh = "refreshSeconds"           // 0 = aus
+    static let gammaMode = "gammaMode"
+    static let gammaWeight = "gammaWeight"
+    static let claudeAccess = "claudeAccess"        // "abo" | "api"
+    static let claudeModel = "claudeModel"
+
+    static var refreshSeconds: Int {
+        UserDefaults.standard.object(forKey: refresh) == nil ? 30 : UserDefaults.standard.integer(forKey: refresh)
+    }
+    static var mode: GammaCalc.Mode { GammaCalc.Mode(rawValue: UserDefaults.standard.string(forKey: gammaMode) ?? "") ?? .all }
+    static var weight: GammaCalc.Weight { GammaCalc.Weight(rawValue: UserDefaults.standard.string(forKey: gammaWeight) ?? "") ?? .oi }
 }
 
 /// Risk Tone −100…+100 und seine Bausteine (wie riskTone() der Vorlage).
@@ -75,6 +96,12 @@ struct RiskTone {
     }
 }
 
+struct ZgPoint: Identifiable {
+    var id: Date { t }
+    var t: Date
+    var zg: Double
+}
+
 /// Einstellungen der Kalender-Tabelle (bleiben gespeichert).
 enum CalRange: String, CaseIterable, Identifiable {
     case today = "Heute", week = "Diese Woche", next = "Nächste Woche"
@@ -83,7 +110,7 @@ enum CalRange: String, CaseIterable, Identifiable {
 
 @Observable
 final class MakroStore {
-    var instrument: Instrument = .es
+    var instrument: Instrument = Instrument(rawValue: UserDefaults.standard.string(forKey: Pref.instrument) ?? "NQ") ?? .nq
     var quotes: [Instrument: Quote] = [:]
     var indexQuotes: [Instrument: Quote] = [:]
     var vix: Quote?
@@ -91,7 +118,11 @@ final class MakroStore {
     var risk = RiskTone()
     var bias: [Instrument: Bias] = [:]
     var macro: [Instrument: MacroModel.Result] = [:]
-    var gamma: [Instrument: GammaLevels] = [:]
+    private(set) var chains: [Instrument: GammaCalc.Chain] = [:]
+    private(set) var chainBasis: [Instrument: Double] = [:]
+    var gammaUpdated: Date?
+    /// Zero-Gamma-Verlauf seit App-Start je Instrument und Variante.
+    private(set) var zgHistory: [String: [ZgPoint]] = [:]
     var events: [EconEvent] = []
     var headlines: [Instrument: [Headline]] = [:]
 
@@ -123,13 +154,16 @@ final class MakroStore {
         computeRisk()
     }
 
-    /// Auto-Update: Kurse alle 10 s, Kalender jede Minute (rund um eine Veröffentlichung alle 10 s),
+    /// Auto-Update im Intervall aus den Einstellungen (Standard 30 s, 0 = aus):
+    /// Kurse jedes Mal, Kalender jede Minute (rund um eine Veröffentlichung jedes Mal),
     /// News jede Minute, Zero Gamma alle 5 min (CBOE ist ohnehin 15 min verzögert), COT alle 6 h.
     func run() async {
         await refresh()
         while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(10))
+            let secs = Pref.refreshSeconds
+            try? await Task.sleep(for: .seconds(secs > 0 ? secs : 5))
             if Task.isCancelled { break }
+            if secs == 0 { continue }
             await refreshQuotes()
             let now = Date()
             if now.timeIntervalSince(lastCalendar) > 60 || releaseWindow(now) {
@@ -201,11 +235,14 @@ final class MakroStore {
                 let chain = try await GammaCalc.load(sym.cboe)
                 let fut = quotes[sym]?.price, idx = indexQuotes[sym]?.price
                 let basis = (fut != nil && idx != nil) ? fut! - idx! : 0
-                gamma[sym] = GammaLevels(zeroGamma: chain.zeroGamma.map { $0 + basis }, spot: fut ?? chain.spot + basis,
-                                         callWall: chain.callWall + basis, putWall: chain.putWall + basis,
-                                         updated: Date(), basis: basis, profile: chain.profile)
+                chains[sym] = chain
+                chainBasis[sym] = basis
+                for (k, v) in chain.variants {
+                    if let zg = v.zeroGamma { zgHistory["\(sym.rawValue)|\(k)", default: []].append(ZgPoint(t: Date(), zg: zg + basis)) }
+                }
             } catch { failed = true }
         }
+        gammaUpdated = Date()
         gammaError = failed ? "Gamma nicht erreichbar" : nil
     }
 
@@ -239,7 +276,7 @@ final class MakroStore {
         if let es = quotes[.es], let nq = quotes[.nq] {
             add("Aktien-Futures", (es.change + nq.change) / 2 / 1.2, 0.25, "ES \(Fmt.pct(es.change)) · NQ \(Fmt.pct(nq.change))")
         }
-        if let g = gamma[.es], let zg = g.zeroGamma {
+        if let g = gamma(.es, .all, .oi), let zg = g.zeroGamma {
             add("Gamma-Regime ES", (g.spot - zg) / (g.spot * 0.01), 0.15, "Spot \(Fmt.num(g.spot)) \(g.spot >= zg ? "über" : "unter") Zero Gamma \(Fmt.num(zg))")
         }
         if let es = bias[.es], let nq = bias[.nq] {
@@ -254,7 +291,23 @@ final class MakroStore {
     // MARK: Für die Ansichten
 
     var currentBias: Bias { bias[instrument] ?? Bias(total: 0, week1: 0, week2: 0, cot: 0, confidence: 0) }
-    var currentGamma: GammaLevels? { gamma[instrument] }
+    /// Levels einer Variante, auf den Future umgerechnet.
+    func gamma(_ sym: Instrument, _ mode: GammaCalc.Mode, _ weight: GammaCalc.Weight) -> GammaLevels? {
+        guard let c = chains[sym], let v = c.variants[GammaCalc.key(mode, weight)] else { return nil }
+        let b = chainBasis[sym] ?? 0
+        return GammaLevels(zeroGamma: v.zeroGamma.map { $0 + b }, spot: quotes[sym]?.price ?? c.spot + b,
+                           callWall: v.callWall + b, putWall: v.putWall + b, updated: gammaUpdated ?? Date(), basis: b,
+                           profile: v.profile,
+                           byStrike: v.byStrike.map { .init(strike: $0.strike + b, net: $0.net) },
+                           oi: c.oi.map { .init(strike: $0.strike + b, call: $0.call, put: $0.put) })
+    }
+
+    /// Variante aus den Einstellungen.
+    var currentGamma: GammaLevels? { gamma(instrument, Pref.mode, Pref.weight) }
+
+    func history(_ sym: Instrument, _ mode: GammaCalc.Mode, _ weight: GammaCalc.Weight) -> [ZgPoint] {
+        zgHistory["\(sym.rawValue)|\(GammaCalc.key(mode, weight))"] ?? []
+    }
     var currentHeadlines: [Headline] { headlines[instrument] ?? [] }
 
     func events(in range: CalRange, minStars: Int, now: Date = Date()) -> [EconEvent] {

@@ -15,34 +15,61 @@ enum EconCalendar {
 
     enum Failure: Error { case http(Int), noData }
 
+    /// investing.com liefert pro Anfrage nur eine begrenzte Zahl Zeilen. Mit allen Wichtigkeiten über drei Wochen
+    /// wurde die Liste abgeschnitten (z. B. fehlte die Fed-Zinsentscheidung). Deshalb:
+    /// ★★/★★★ über den ganzen Zeitraum, ★ nur für diese und nächste Woche, jeweils mit Nachladen weiterer Seiten.
     nonisolated static func fetch(now: Date = Date()) async throws -> [Row] {
         var cal = Calendar(identifier: .gregorian)
         cal.firstWeekday = 2
         let from = cal.date(byAdding: .day, value: -16, to: now) ?? now
         let weekStart = cal.dateInterval(of: .weekOfYear, for: now)?.start ?? now
         let to = cal.date(byAdding: .day, value: 13, to: weekStart) ?? now     // Sonntag nächster Woche
+        let main = try await fetchRange(from: from, to: to, importance: [2, 3])
+        let low = (try? await fetchRange(from: weekStart, to: to, importance: [1])) ?? []
+        var seen = Set<String>()
+        return (main + low).filter { seen.insert("\($0.date.timeIntervalSince1970)|\($0.name)").inserted }
+            .sorted { $0.date < $1.date }
+    }
+
+    nonisolated static func fetchRange(from: Date, to: Date, importance: [Int]) async throws -> [Row] {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd"
-        let body = "dateFrom=\(f.string(from: from))&dateTo=\(f.string(from: to))&timeZone=58&timeFilter=timeOnly&currentTab=custom&limit_from=0&country[]=5&importance[]=1&importance[]=2&importance[]=3"
+        let imp = importance.map { "&importance[]=\($0)" }.joined()
+        var rows: [Row] = []
+        var lastScope: String?
+        for page in 0..<6 {
+            var body = "dateFrom=\(f.string(from: from))&dateTo=\(f.string(from: to))&timeZone=58&timeFilter=timeOnly&currentTab=custom&limit_from=\(page)&country[]=5\(imp)"
+            if let lastScope { body += "&last_time_scope=\(lastScope)" }
 
-        var req = URLRequest(url: URL(string: "https://www.investing.com/economic-calendar/Service/getCalendarFilteredData")!)
-        req.httpMethod = "POST"
-        req.httpBody = body.data(using: .utf8)
-        req.timeoutInterval = 25
-        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", forHTTPHeaderField: "User-Agent")
-        req.setValue("*/*", forHTTPHeaderField: "Accept")
-        req.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
-        req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
-        req.setValue("https://www.investing.com/economic-calendar/", forHTTPHeaderField: "Referer")
-        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            var req = URLRequest(url: URL(string: "https://www.investing.com/economic-calendar/Service/getCalendarFilteredData")!)
+            req.httpMethod = "POST"
+            req.httpBody = body.data(using: .utf8)
+            req.timeoutInterval = 25
+            req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", forHTTPHeaderField: "User-Agent")
+            req.setValue("*/*", forHTTPHeaderField: "Accept")
+            req.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
+            req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+            req.setValue("https://www.investing.com/economic-calendar/", forHTTPHeaderField: "Referer")
+            req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
 
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        if let http = resp as? HTTPURLResponse, http.statusCode != 200 { throw Failure.http(http.statusCode) }
-        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any], let html = obj["data"] as? String else {
-            throw Failure.noData
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
+                if page == 0 { throw Failure.http(http.statusCode) } else { break }
+            }
+            guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any], let html = obj["data"] as? String else {
+                if page == 0 { throw Failure.noData } else { break }
+            }
+            let part = parse(html)
+            let before = rows.count
+            var seen = Set(rows.map { "\($0.date.timeIntervalSince1970)|\($0.name)" })
+            rows += part.filter { seen.insert("\($0.date.timeIntervalSince1970)|\($0.name)").inserted }
+            // Weitere Seite nur, wenn investing das anbietet und wirklich Neues kam.
+            let more = (obj["bind_scroll_handler"] as? Bool) ?? ((obj["bind_scroll_handler"] as? Int) == 1)
+            if let scope = obj["last_time_scope"] { lastScope = "\(scope)" }
+            if !more || rows.count == before { break }
         }
-        return parse(html)
+        return rows
     }
 
     /// Zerlegt die HTML-Zeilen. Ohne DOM: jede Zeile einzeln per Regex.

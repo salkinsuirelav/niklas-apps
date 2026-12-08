@@ -51,6 +51,7 @@ struct CardBackground: ViewModifier {
             .clipShape(RoundedRectangle(cornerRadius: MT.radius, style: .continuous))
             .shadow(color: .black.opacity(0.05), radius: 14, y: 8)
             .foregroundStyle(style == .dark ? Color.white : MT.ink)
+            .hoverLift()
     }
 
     @ViewBuilder private var background: some View {
@@ -97,7 +98,7 @@ struct CardHeader: View {
                         .foregroundStyle(MT.ink)
                         .shadow(color: .black.opacity(dark ? 0 : 0.08), radius: 4, y: 2)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.soft)
             }
         }
     }
@@ -118,18 +119,21 @@ struct LiveLabel: View {
 /// ES | NQ Umschalter.
 struct InstrumentPicker: View {
     @Environment(MakroStore.self) private var store
+    @Namespace private var ns
 
     var body: some View {
         HStack(spacing: 0) {
             ForEach(Instrument.allCases) { sym in
-                Button { store.instrument = sym } label: {
+                Button { withAnimation(.snappy(duration: 0.25)) { store.instrument = sym } } label: {
                     Text(sym.rawValue)
                         .font(.system(size: 12, weight: .medium))
                         .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(Capsule().fill(store.instrument == sym ? Color.white : .clear))
+                        .background {
+                            if store.instrument == sym { Capsule().fill(Color.white).matchedGeometryEffect(id: "sel", in: ns) }
+                        }
                         .foregroundStyle(store.instrument == sym ? MT.ink : MT.muted)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.soft)
             }
         }
         .padding(3)
@@ -163,4 +167,68 @@ enum Fmt {
         let s = Int(now.timeIntervalSince(d))
         return s < 60 ? "gerade eben" : s < 3600 ? "vor \(s / 60) min" : "vor \(s / 3600) h"
     }
+}
+
+// MARK: - Haptik: Hover, Klick, Übergänge
+
+/// Karte hebt sich beim Überfahren leicht an (nur Mac/iPad mit Zeiger).
+struct HoverLift: ViewModifier {
+    @State private var hover = false
+    var enabled = true
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(hover && enabled ? 1.006 : 1)
+            .shadow(color: .black.opacity(hover && enabled ? 0.10 : 0), radius: 22, y: 12)
+            .animation(.smooth(duration: 0.25), value: hover)
+            .onHover { hover = $0 }
+    }
+}
+
+/// Knopf-Stil: leichtes Aufhellen beim Überfahren, kleines Eindrücken beim Klicken, Hand-Zeiger am Mac.
+struct SoftButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        SoftButton(configuration: configuration)
+    }
+
+    private struct SoftButton: View {
+        let configuration: ButtonStyleConfiguration
+        @State private var hover = false
+        var body: some View {
+            configuration.label
+                .brightness(hover ? 0.04 : 0)
+                .opacity(configuration.isPressed ? 0.75 : 1)
+                .scaleEffect(configuration.isPressed ? 0.96 : 1)
+                .animation(.snappy(duration: 0.18), value: configuration.isPressed)
+                .animation(.smooth(duration: 0.2), value: hover)
+                .onHover { hover = $0 }
+                #if os(macOS)
+                .pointerStyle(.link)
+                #endif
+                .contentShape(Rectangle())
+        }
+    }
+}
+
+/// Zeile, die beim Überfahren dezent hinterlegt wird (Tabellen, Listen).
+struct HoverRow: ViewModifier {
+    @State private var hover = false
+    func body(content: Content) -> some View {
+        content
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(hover ? 0.035 : 0)))
+            .animation(.smooth(duration: 0.15), value: hover)
+            .onHover { hover = $0 }
+    }
+}
+
+extension View {
+    func hoverLift(_ enabled: Bool = true) -> some View { modifier(HoverLift(enabled: enabled)) }
+    func hoverRow() -> some View { modifier(HoverRow()) }
+    /// Zahl wechselt weich statt hart.
+    func numeric(_ value: Double) -> some View {
+        contentTransition(.numericText(value: value)).animation(.smooth(duration: 0.4), value: value)
+    }
+}
+
+extension ButtonStyle where Self == SoftButtonStyle {
+    static var soft: SoftButtonStyle { SoftButtonStyle() }
 }
