@@ -6,6 +6,7 @@ enum Yahoo {
         var id: Date { t }
         var t: Date
         var o: Double, h: Double, l: Double, c: Double
+        var v: Double = 0
     }
 
     enum Timeframe: String, CaseIterable, Identifiable {
@@ -64,12 +65,28 @@ enum Yahoo {
         guard let ts = r["timestamp"] as? [Double],
               let q = ((r["indicators"] as? [String: Any])?["quote"] as? [[String: Any]])?.first else { throw Failure.noData }
         func col(_ k: String) -> [Double?] { (q[k] as? [Any] ?? []).map { $0 as? Double } }
+        let o = col("open"), h = col("high"), l = col("low"), c = col("close"), v = col("volume")
+        var out: [Bar] = []
+        for i in ts.indices where i < o.count && i < h.count && i < l.count && i < c.count {
+            guard let oo = o[i], let hh = h[i], let ll = l[i], let cc = c[i] else { continue }
+            let vv = i < v.count ? (v[i] ?? 0) : 0
+            out.append(Bar(t: Date(timeIntervalSince1970: ts[i]), o: oo, h: hh, l: ll, c: cc, v: vv))
+        }
+        return Array(out.suffix(3000))
+    }
+
+    /// Tageskerzen der letzten Tage (für Vortageshoch/-tief/-schluss).
+    nonisolated static func daily(_ symbol: String) async throws -> [Bar] {
+        let r = try await request(symbol, interval: "1d", range: "10d")
+        guard let ts = r["timestamp"] as? [Double],
+              let q = ((r["indicators"] as? [String: Any])?["quote"] as? [[String: Any]])?.first else { throw Failure.noData }
+        func col(_ k: String) -> [Double?] { (q[k] as? [Any] ?? []).map { $0 as? Double } }
         let o = col("open"), h = col("high"), l = col("low"), c = col("close")
         var out: [Bar] = []
         for i in ts.indices where i < o.count && i < h.count && i < l.count && i < c.count {
             guard let oo = o[i], let hh = h[i], let ll = l[i], let cc = c[i] else { continue }
             out.append(Bar(t: Date(timeIntervalSince1970: ts[i]), o: oo, h: hh, l: ll, c: cc))
         }
-        return Array(out.suffix(300))
+        return out
     }
 }

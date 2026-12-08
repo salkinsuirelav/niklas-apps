@@ -62,6 +62,12 @@ struct GammaLevels {
     var byStrike: [GammaCalc.StrikeGex]
     /// Größte Open-Interest-Strikes (in Future-Punkten).
     var oi: [GammaCalc.OiStrike]
+    var majorPos: Double? = nil
+    var majorNeg: Double? = nil
+    /// Erwartete Bewegung (±Punkte) aus der ATM-IV: 1 Handelstag und 5 Handelstage.
+    var move1: Double? = nil
+    var move5: Double? = nil
+    var source = ""
 }
 
 /// Einstellungen (UserDefaults-Schlüssel, damit Store und Ansichten dieselben nutzen).
@@ -232,7 +238,7 @@ final class MakroStore {
         var failed = false
         for sym in Instrument.allCases {
             do {
-                let chain = try await GammaCalc.load(sym.cboe)
+                let chain = try await GammaCalc.load(sym.cboe, indexSpot: indexQuotes[sym]?.price)
                 let fut = quotes[sym]?.price, idx = indexQuotes[sym]?.price
                 let basis = (fut != nil && idx != nil) ? fut! - idx! : 0
                 chains[sym] = chain
@@ -299,7 +305,11 @@ final class MakroStore {
                            callWall: v.callWall + b, putWall: v.putWall + b, updated: gammaUpdated ?? Date(), basis: b,
                            profile: v.profile,
                            byStrike: v.byStrike.map { .init(strike: $0.strike + b, net: $0.net) },
-                           oi: c.oi.map { .init(strike: $0.strike + b, call: $0.call, put: $0.put) })
+                           oi: c.oi.map { .init(strike: $0.strike + b, call: $0.call, put: $0.put) },
+                           majorPos: v.majorPos.map { $0 + b }, majorNeg: v.majorNeg.map { $0 + b },
+                           move1: c.atmIV.map { c.spot * $0 * (1.0 / 252).squareRoot() },
+                           move5: c.atmIV.map { c.spot * $0 * (5.0 / 252).squareRoot() },
+                           source: c.source)
     }
 
     /// Variante aus den Einstellungen.

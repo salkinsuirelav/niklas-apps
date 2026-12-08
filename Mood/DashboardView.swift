@@ -411,7 +411,7 @@ struct GammaCard: View {
         #if os(macOS)
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                LiveLabel(text: g == nil ? (store.gammaError ?? "lädt …") : "CBOE · \(gMode == GammaCalc.Mode.next.rawValue ? "0DTE" : "≤45 T") · \(Fmt.ago(g?.updated))")
+                LiveLabel(text: g == nil ? (store.gammaError ?? "lädt …") : "\(g?.source ?? "") · \(gMode == GammaCalc.Mode.next.rawValue ? "0DTE" : "≤45 T") · \(Fmt.ago(g?.updated))")
                 Spacer()
                 CardHeader(title: "", dark: true, action: action).frame(width: 40)
             }

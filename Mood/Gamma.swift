@@ -1,6 +1,9 @@
 import Foundation
 
-/// Gamma-Exposure aus der CBOE-Optionskette (SPX für ES, NDX für NQ, 15 min verzögert).
+/// Gamma-Exposure aus der Optionskette (NDX für NQ, SPX für ES, verzögert).
+/// Quellen wie im ATAS-Indikator „aenigma GEX Levels 3.1“: zuerst Nasdaq (api.nasdaq.com option-chain),
+/// dann CBOE delayed_quotes, zuletzt die ETF-Kette (QQQ/SPY) auf den Index hochgerechnet.
+/// Nasdaq liefert keine IV/Greeks: IV wird aus dem Mittelkurs (Bid/Ask) per Black-Scholes zurückgerechnet, Zins = SOFR.
 /// Annahme wie üblich: Händler sind Calls long Gamma, Puts short Gamma (Vorzeichen + / −).
 /// Zero Gamma = Indexstand, an dem das Netto-Gamma das Vorzeichen wechselt (Black-Scholes über ±8 % neu gerechnet).
 /// Varianten wie im Aenigma-Board: Laufzeit „Alle ≤ 45 T“ oder „Nächster Verfall“, gewichtet mit Open Interest oder Volumen.
@@ -26,6 +29,8 @@ nonisolated enum GammaCalc {
         var putWall: Double
         var profile: [Double]
         var byStrike: [StrikeGex]     // Netto-GEX je Strike, ±5 % um den Spot
+        var majorPos: Double? = nil   // Strike mit dem größten positiven Netto-GEX
+        var majorNeg: Double? = nil   // Strike mit dem größten negativen Netto-GEX
     }
 
     struct OiStrike: Identifiable {
@@ -39,6 +44,8 @@ nonisolated enum GammaCalc {
         var spot: Double
         var variants: [String: Variant]
         var oi: [OiStrike]           // größte Open-Interest-Strikes (alle Laufzeiten ≤ 45 T)
+        var atmIV: Double? = nil     // ATM-IV des nächsten Verfalls ab 1 Tag (für Implied Move)
+        var source = "CBOE"
     }
 
     struct Option {
@@ -56,17 +63,35 @@ nonisolated enum GammaCalc {
 
     static func key(_ m: Mode, _ w: Weight) -> String { "\(m.rawValue)|\(w.rawValue)" }
 
-    @concurrent static func load(_ symbol: String, now: Date = Date()) async throws -> Chain {
-        var req = URLRequest(url: URL(string: "https://cdn.cboe.com/api/global/delayed_quotes/options/\(symbol).json")!)
-        req.timeoutInterval = 40
-        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", forHTTPHeaderField: "User-Agent")
-        let (data, _) = try await URLSession.shared.data(for: req)
-        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let d = obj["data"] as? [String: Any],
-              let spot = num(d["current_price"]), spot > 0,
-              let list = d["options"] as? [[String: Any]] else { throw Failure.noData }
-        let opts = list.compactMap { parse($0, now: now) }.filter { $0.years <= 45.0 / 365 }
-        guard !opts.isEmpty else { throw Failure.noData }
+    static let ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+
+    /// `symbol` = CBOE-Kürzel „_NDX“ / „_SPX“. Probiert Nasdaq, CBOE, dann die ETF-Kette.
+    @concurrent static func load(_ symbol: String, indexSpot: Double?, now: Date = Date()) async throws -> Chain {
+        let idx = String(symbol.dropFirst()).lowercased()            // ndx / spx
+        let etf = idx == "ndx" ? "qqq" : "spy"
+        let rate = await sofr() ?? 0.04
+        if let (spot, opts) = try? await nasdaq(idx, assetClass: "index", rate: rate, now: now) {
+            return build(opts, spot: spot, source: "Nasdaq \(idx.uppercased())")
+        }
+        if let (spot, opts) = try? await cboe(symbol, now: now) {
+            return build(opts, spot: spot, source: "CBOE \(idx.uppercased())")
+        }
+        // ETF-Kette auf den Index skalieren (Verhältnis aus den Yahoo-Kursen).
+        let (etfSpot, etfOpts) = try await nasdaq(etf, assetClass: "etf", rate: rate, now: now)
+        guard let idxSpot = indexSpot, idxSpot > 0, etfSpot > 0 else { throw Failure.noData }
+        let f = idxSpot / etfSpot
+        guard f > 3, f < 60 else { throw Failure.noData }   // Verhältnis unplausibel
+        let scaled = etfOpts.map { o -> Option in
+            var n = o
+            n.strike *= f
+            n.oi /= f; n.volume /= f      // grob: Nominal je Kontrakt ist f-mal kleiner
+            return n
+        }
+        return build(scaled, spot: idxSpot, source: "Nasdaq \(etf.uppercased()) × \(String(format: "%.2f", f))")
+    }
+
+    static func build(_ raw: [Option], spot: Double, source: String) -> Chain {
+        let opts = raw.filter { $0.years <= 45.0 / 365 }
         let nextExp = opts.map(\.expiry).min()
         var variants: [String: Variant] = [:]
         for m in Mode.allCases {
@@ -83,7 +108,124 @@ nonisolated enum GammaCalc {
         }
         let oi = byStrike.map { OiStrike(strike: $0.key, call: $0.value.0, put: $0.value.1) }
             .sorted { $0.call + $0.put > $1.call + $1.put }
-        return Chain(spot: spot, variants: variants, oi: Array(oi.prefix(12)))
+        // ATM-IV: nächster Verfall mit mindestens ~1 Tag Restlaufzeit, Strikes nahe am Spot.
+        let later = opts.filter { $0.years >= 0.8 / 365 && $0.iv > 0.01 }
+        var atm: Double?
+        if let exp = later.map(\.expiry).min() {
+            let near = later.filter { $0.expiry == exp }.sorted { abs($0.strike - spot) < abs($1.strike - spot) }.prefix(4)
+            if !near.isEmpty { atm = near.map(\.iv).reduce(0, +) / Double(near.count) }
+        }
+        return Chain(spot: spot, variants: variants, oi: Array(oi.prefix(12)), atmIV: atm, source: source)
+    }
+
+    static func cboe(_ symbol: String, now: Date) async throws -> (Double, [Option]) {
+        var req = URLRequest(url: URL(string: "https://cdn.cboe.com/api/global/delayed_quotes/options/\(symbol).json")!)
+        req.timeoutInterval = 40
+        req.setValue(ua, forHTTPHeaderField: "User-Agent")
+        let (data, _) = try await URLSession.shared.data(for: req)
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let d = obj["data"] as? [String: Any],
+              let spot = num(d["current_price"]), spot > 0,
+              let list = d["options"] as? [[String: Any]] else { throw Failure.noData }
+        let opts = list.compactMap { parse($0, now: now) }
+        guard !opts.isEmpty else { throw Failure.noData }
+        return (spot, opts)
+    }
+
+    // MARK: Nasdaq
+
+    private static func nasdaqRequest(_ path: String) async throws -> [String: Any] {
+        var req = URLRequest(url: URL(string: "https://api.nasdaq.com/api/quote/\(path)")!)
+        req.timeoutInterval = 40
+        req.setValue(ua, forHTTPHeaderField: "User-Agent")
+        req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+        req.setValue("https://www.nasdaq.com", forHTTPHeaderField: "Origin")
+        req.setValue("https://www.nasdaq.com/", forHTTPHeaderField: "Referer")
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard (resp as? HTTPURLResponse)?.statusCode == 200,
+              let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let d = obj["data"] as? [String: Any] else { throw Failure.noData }
+        return d
+    }
+
+    /// Zahl aus Nasdaq-Text wie „$21,523.07“, „1,234“ oder „--“.
+    static func nq(_ v: Any?) -> Double? {
+        if let d = v as? Double { return d }
+        guard let s = v as? String else { return nil }
+        let t = s.replacingOccurrences(of: ",", with: "").replacingOccurrences(of: "$", with: "").trimmingCharacters(in: .whitespaces)
+        return Double(t)
+    }
+
+    static func nasdaq(_ sym: String, assetClass: String, rate: Double, now: Date) async throws -> (Double, [Option]) {
+        let d = try await nasdaqRequest("\(sym)/option-chain?assetclass=\(assetClass)&limit=20000&fromdate=all&todate=undefined&excode=oprac&callput=callput&money=all&type=all")
+        // Spot: „LAST TRADE: $21,523.07 (AS OF DEC 8, 2026)“, sonst /info.
+        var spot: Double?
+        if let lt = d["lastTrade"] as? String, let r = lt.range(of: #"\$?([0-9][0-9,]*\.?[0-9]*)\s*\(AS OF"#, options: .regularExpression) {
+            spot = nq(String(lt[r]).replacingOccurrences(of: "(AS OF", with: ""))
+        }
+        if spot == nil, let info = try? await nasdaqRequest("\(sym)/info?assetclass=\(assetClass)"),
+           let p = info["primaryData"] as? [String: Any] {
+            spot = nq(p["lastSalePrice"])
+        }
+        guard let s = spot, s > 0,
+              let rows = (d["table"] as? [String: Any])?["rows"] as? [[String: Any]] else { throw Failure.noData }
+        var out: [Option] = []
+        let ny = TimeZone(identifier: "America/New_York")!
+        for r in rows {
+            guard let k = nq(r["strike"]), k > 0, let url = r["drillDownURL"] as? String,
+                  let m = url.range(of: #"(\d{6})[cp]\d{8}"#, options: .regularExpression) else { continue }
+            let ds = String(url[m].prefix(6))
+            guard let y = Int(ds.prefix(2)), let mo = Int(ds.dropFirst(2).prefix(2)), let dd = Int(ds.suffix(2)) else { continue }
+            var c = DateComponents(); c.year = 2000 + y; c.month = mo; c.day = dd; c.hour = 16; c.timeZone = ny
+            guard let exp = Calendar(identifier: .gregorian).date(from: c), exp > now else { continue }
+            let t = max(exp.timeIntervalSince(now), 3600) / (365 * 86400)
+            guard t <= 45.0 / 365 else { continue }
+            // IV aus dem OTM-Mittelkurs (Call über, Put unter dem Spot), für beide Seiten des Strikes.
+            let callOTM = k >= s
+            let bid = nq(r[callOTM ? "c_Bid" : "p_Bid"]) ?? 0, ask = nq(r[callOTM ? "c_Ask" : "p_Ask"]) ?? 0
+            let iv = (bid > 0 && ask >= bid) ? impliedVol(price: (bid + ask) / 2, spot: s, strike: k, years: t, rate: rate, call: callOTM) : 0
+            for call in [true, false] {
+                let p = call ? "c_" : "p_"
+                let oi = nq(r[p + "Openinterest"]) ?? 0, vol = nq(r[p + "Volume"]) ?? 0
+                guard oi > 0 || vol > 0 else { continue }
+                out.append(Option(strike: k, call: call, expiry: exp, years: t, iv: iv, oi: oi, volume: vol, gamma: 0))
+            }
+        }
+        guard !out.isEmpty else { throw Failure.noData }
+        return (s, out)
+    }
+
+    /// Tagesaktueller SOFR (NY Fed) als Dezimalzahl, z. B. 0.043.
+    static func sofr() async -> Double? {
+        guard let url = URL(string: "https://markets.newyorkfed.org/api/rates/secured/sofr/last/1.json") else { return nil }
+        var req = URLRequest(url: url); req.timeoutInterval = 10
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let r = (obj["refRates"] as? [[String: Any]])?.first,
+              let p = num(r["percentRate"]), p > 0, p < 20 else { return nil }
+        return p / 100
+    }
+
+    static func ncdf(_ x: Double) -> Double { 0.5 * erfc(-x / 2.0.squareRoot()) }
+
+    static func bsPrice(spot s: Double, strike k: Double, years t: Double, rate r: Double, iv: Double, call: Bool) -> Double {
+        let st = iv * t.squareRoot()
+        let d1 = (log(s / k) + (r + 0.5 * iv * iv) * t) / st, d2 = d1 - st
+        let df = exp(-r * t)
+        return call ? s * ncdf(d1) - k * df * ncdf(d2) : k * df * ncdf(-d2) - s * ncdf(-d1)
+    }
+
+    /// IV per Bisektion (1 % … 300 %). 0 = nicht lösbar (Preis unter innerem Wert o. Ä.).
+    static func impliedVol(price: Double, spot: Double, strike: Double, years: Double, rate: Double, call: Bool) -> Double {
+        var lo = 0.01, hi = 3.0
+        let pLo = bsPrice(spot: spot, strike: strike, years: years, rate: rate, iv: lo, call: call)
+        let pHi = bsPrice(spot: spot, strike: strike, years: years, rate: rate, iv: hi, call: call)
+        guard price > pLo, price < pHi else { return 0 }
+        for _ in 0..<40 {
+            let mid = (lo + hi) / 2
+            if bsPrice(spot: spot, strike: strike, years: years, rate: rate, iv: mid, call: call) > price { hi = mid } else { lo = mid }
+        }
+        return (lo + hi) / 2
     }
 
     static func num(_ v: Any?) -> Double? {
@@ -154,8 +296,12 @@ nonisolated enum GammaCalc {
         for (k, v) in putBy { if let b = bucket(k, spot) { buckets[b] -= v }; net[k, default: 0] -= v }
         let m = buckets.map(abs).max() ?? 0
         let strikes = net.filter { abs($0.key / spot - 1) < 0.05 }.map { StrikeGex(strike: $0.key, net: $0.value) }.sorted { $0.strike < $1.strike }
+        let near = net.filter { abs($0.key / spot - 1) < 0.05 }
+        let majorPos = near.filter { $0.value > 0 }.max { $0.value < $1.value }?.key
+        let majorNeg = near.filter { $0.value < 0 }.min { $0.value < $1.value }?.key
         return Variant(zeroGamma: zg, callWall: callWall, putWall: putWall,
-                       profile: m > 0 ? buckets.map { $0 / m } : buckets, byStrike: strikes)
+                       profile: m > 0 ? buckets.map { $0 / m } : buckets, byStrike: strikes,
+                       majorPos: majorPos, majorNeg: majorNeg)
     }
 
     static func bucket(_ k: Double, _ spot: Double) -> Int? {

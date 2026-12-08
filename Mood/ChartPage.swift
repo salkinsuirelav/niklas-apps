@@ -1,48 +1,70 @@
 import SwiftUI
 import Charts
+#if os(macOS)
+import AppKit
+#endif
 
-/// Seite „Chart“: Kerzen des Futures (Yahoo) mit Zero Gamma, Walls und Open-Interest-Levels.
-/// Ziehen = verschieben, Pinch/Knöpfe = zoomen, am Mac zeigt ein Fadenkreuz die Kerze unter dem Zeiger.
+/// Seite „Chart“: Kerzen des Futures (Yahoo) mit allen Mood-Levels.
+/// Eigener Ausschnitt statt chartScrollableAxes, damit Ziehen, Pinch, Scrollrad und Lupe zuverlässig zusammenspielen:
+/// Ziehen = verschieben, Pinch/Scrollen hoch-runter/Lupe = zoomen, Doppelklick = zurücksetzen.
 struct ChartPage: View {
     @Environment(MakroStore.self) private var store
     @AppStorage("chartTf") private var tfRaw = Yahoo.Timeframe.m5.rawValue
-    @AppStorage("chartOi") private var showOi = true
+    @AppStorage(ChartLevel.storageKey) private var levelsOff = ""
     @AppStorage(Pref.gammaMode) private var gMode = GammaCalc.Mode.all.rawValue
     @AppStorage(Pref.gammaWeight) private var gWeight = GammaCalc.Weight.oi.rawValue
     @State private var bars: [Yahoo.Bar] = []
+    @State private var daily: [Yahoo.Bar] = []
     @State private var error: String?
     @State private var updated: Date?
-    @State private var scrollX: Date = .now
-    @State private var visible: Double = 0         // Sekunden im Sichtfenster, 0 = Standard
+    @State private var endX: Date = .now          // rechter Rand des Ausschnitts
+    @State private var window: Double = 0         // Sekunden im Ausschnitt, 0 = Standard
+    @State private var dragBase: Date?
     @State private var pinchBase: Double?
     @State private var hoverBar: Yahoo.Bar?
-    @State private var proxyBox = ProxyBox()
+    @State private var box = Box()
 
-    /// Hält den ChartProxy für das Fadenkreuz (Hover am Mac), ohne die Ansicht neu zu zeichnen.
-    final class ProxyBox { var proxy: ChartProxy? }
+    /// Werte, die Gesten und Scrollrad brauchen, ohne die Ansicht neu zu zeichnen.
+    final class Box {
+        var plotWidth: CGFloat = 600
+        var hoverFraction: Double?
+        #if os(macOS)
+        var monitor: Any?
+        #endif
+    }
 
     private var tf: Yahoo.Timeframe { Yahoo.Timeframe(rawValue: tfRaw) ?? .m5 }
     private var step: Double {
         switch tf { case .m1: 60; case .m5: 300; case .m15: 900; case .h1: 3600 }
     }
-    private var window: Double { visible > 0 ? visible : step * 90 }
+    private var win: Double { window > 0 ? window : step * 90 }
+    private var startX: Date { endX.addingTimeInterval(-win) }
     private var gamma: GammaLevels? {
         store.gamma(store.instrument, GammaCalc.Mode(rawValue: gMode) ?? .all, GammaCalc.Weight(rawValue: gWeight) ?? .oi)
     }
+    private func on(_ l: ChartLevel) -> Bool { ChartLevel.isOn(l, levelsOff) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: MT.gap) {
-            PageTitle(title: "Chart \(store.instrument.rawValue)", sub: error ?? "Yahoo Finance · \(Fmt.ago(updated)) · Levels aus CBOE-Optionen, auf den Future umgerechnet")
+            PageTitle(title: "Chart \(store.instrument.rawValue)", sub: error ?? "Yahoo Finance · \(Fmt.ago(updated)) · Gamma: \(gamma?.source ?? "lädt") auf den Future umgerechnet")
             VStack(alignment: .leading, spacing: 12) {
+                #if os(macOS)
                 HStack(spacing: 10) {
-                    PillMenu(options: Yahoo.Timeframe.allCases.map { ($0.rawValue, $0.rawValue) }, selection: $tfRaw)
+                    tfPicker
                     zoomButtons
-                    Toggle("OI-Levels", isOn: $showOi).toggleStyle(.switch).controlSize(.mini).font(.system(size: 11.5))
+                    levelMenu
                     Spacer()
-                    if let b = hoverBar ?? bars.last {
-                        ohlc(b)
-                    }
+                    if let b = hoverBar ?? bars.last { ohlc(b) }
                 }
+                #else
+                HStack(spacing: 8) {
+                    tfPicker
+                    Spacer(minLength: 0)
+                    zoomButtons
+                    levelMenu
+                }
+                if let b = bars.last { ohlc(b) }
+                #endif
                 chart.frame(height: chartHeight)
                 legend
             }
@@ -59,8 +81,9 @@ struct ChartPage: View {
             #endif
         }
         .task(id: "\(store.instrument.rawValue)-\(tfRaw)") {
-            visible = 0
+            window = 0
             bars = []
+            daily = []
             var first = true
             while !Task.isCancelled {
                 await load(jumpToEnd: first)
@@ -69,6 +92,10 @@ struct ChartPage: View {
                 try? await Task.sleep(for: .seconds(secs > 0 ? secs : 30))
             }
         }
+        #if os(macOS)
+        .onAppear { installScrollMonitor() }
+        .onDisappear { if let m = box.monitor { NSEvent.removeMonitor(m); box.monitor = nil } }
+        #endif
     }
 
     private var chartHeight: CGFloat {
@@ -82,10 +109,11 @@ struct ChartPage: View {
     private func load(jumpToEnd: Bool) async {
         do {
             let new = try await Yahoo.bars(store.instrument.future, tf)
-            // Am rechten Rand mitlaufen, sonst die Ansicht dort lassen, wo der Nutzer hingezogen hat.
-            let atEnd = jumpToEnd || (bars.last.map { scrollX.addingTimeInterval(window) >= $0.t.addingTimeInterval(-step * 2) } ?? true)
+            if daily.isEmpty || jumpToEnd { daily = (try? await Yahoo.daily(store.instrument.future)) ?? daily }
+            // Am rechten Rand mitlaufen, sonst den Ausschnitt lassen, wo der Nutzer hingezogen hat.
+            let atEnd = jumpToEnd || isLive
             bars = new
-            if atEnd, let last = new.last { scrollX = last.t.addingTimeInterval(-window + step * 3) }
+            if atEnd, let last = new.last { endX = last.t.addingTimeInterval(step * 3) }
             updated = Date()
             error = nil
         } catch {
@@ -93,15 +121,79 @@ struct ChartPage: View {
         }
     }
 
-    // MARK: Zoom
+    private var isLive: Bool {
+        guard let last = bars.last else { return true }
+        return endX >= last.t.addingTimeInterval(-step * 2)
+    }
+
+    // MARK: Ausschnitt
+
+    private var minWindow: Double { step * 12 }
+    private var maxWindow: Double {
+        guard let f = bars.first, let l = bars.last else { return step * 300 }
+        return max(minWindow * 2, l.t.timeIntervalSince(f.t) + step * 10)
+    }
+
+    private func clampEnd(_ d: Date) -> Date {
+        guard let f = bars.first, let l = bars.last else { return d }
+        let lo = f.t.addingTimeInterval(win * 0.3), hi = l.t.addingTimeInterval(win * 0.5)
+        return min(max(d, lo), max(lo, hi))
+    }
+
+    /// Zoomt um Faktor f; der Zeitpunkt bei `anchor` (0 = links, 1 = rechts) bleibt stehen.
+    private func zoom(by f: Double, anchor: Double? = nil, animated: Bool = false) {
+        let a = isLive ? 1.0 : (anchor ?? 0.5)
+        let pivot = startX.addingTimeInterval(a * win)
+        let new = min(max(win * f, minWindow), maxWindow)
+        let apply = {
+            window = new
+            endX = clampEnd(pivot.addingTimeInterval((1 - a) * new))
+        }
+        if animated { withAnimation(.smooth(duration: 0.25), apply) } else { apply() }
+    }
+
+    private func pan(seconds: Double) {
+        endX = clampEnd(endX.addingTimeInterval(seconds))
+    }
+
+    private func reset() {
+        withAnimation(.smooth(duration: 0.3)) {
+            window = 0
+            if let last = bars.last { endX = last.t.addingTimeInterval(step * 3) }
+        }
+    }
+
+    #if os(macOS)
+    /// Scrollrad/Trackpad über dem Chart: hoch/runter = zoomen, seitlich = verschieben.
+    private func installScrollMonitor() {
+        guard box.monitor == nil else { return }
+        let b = box
+        box.monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { e in
+            guard let frac = b.hoverFraction else { return e }
+            let dx = e.scrollingDeltaX, dy = e.scrollingDeltaY
+            let precise = e.hasPreciseScrollingDeltas
+            if abs(dx) > abs(dy) {
+                pan(seconds: -Double(dx) / Double(max(b.plotWidth, 1)) * win * (precise ? 1 : 8))
+            } else if dy != 0 {
+                zoom(by: exp(-Double(dy) * (precise ? 0.006 : 0.06)), anchor: frac)
+            }
+            return nil
+        }
+    }
+    #endif
+
+    // MARK: Bedienleiste
+
+    private var tfPicker: some View {
+        PillMenu(options: Yahoo.Timeframe.allCases.map { ($0.rawValue, $0.rawValue) }, selection: $tfRaw)
+            .fixedSize()
+    }
 
     private var zoomButtons: some View {
         HStack(spacing: 4) {
-            iconButton("minus.magnifyingglass") { zoom(by: 1.5) }.help("Herauszoomen")
-            iconButton("plus.magnifyingglass") { zoom(by: 1 / 1.5) }.help("Hineinzoomen")
-            iconButton("arrow.right.to.line") {
-                withAnimation(.smooth) { if let last = bars.last { scrollX = last.t.addingTimeInterval(-window + step * 3) } }
-            }.help("Zum aktuellen Kurs")
+            iconButton("minus.magnifyingglass") { zoom(by: 1.5, animated: true) }.help("Herauszoomen")
+            iconButton("plus.magnifyingglass") { zoom(by: 1 / 1.5, animated: true) }.help("Hineinzoomen")
+            iconButton("arrow.right.to.line") { reset() }.help("Zum aktuellen Kurs")
         }
     }
 
@@ -113,13 +205,29 @@ struct ChartPage: View {
         .buttonStyle(.soft)
     }
 
-    private func zoom(by f: Double) {
-        let center = scrollX.addingTimeInterval(window / 2)
-        let new = min(max(window * f, step * 20), step * 300)
-        withAnimation(.smooth(duration: 0.25)) {
-            visible = new
-            scrollX = center.addingTimeInterval(-new / 2)
+    private var levelMenu: some View {
+        Menu {
+            ForEach(ChartLevel.allCases) { l in
+                Toggle(l.title, isOn: ChartLevel.binding(l, $levelsOff))
+            }
+            Divider()
+            Button("Alle an") { levelsOff = "" }
+            Button("Alle aus") { levelsOff = ChartLevel.allCases.map(\.rawValue).joined(separator: ",") }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "line.3.horizontal.decrease")
+                #if os(macOS)
+                Text("Levels")
+                #endif
+            }
+            .font(.system(size: 11.5, weight: .medium))
+            .padding(.horizontal, 11).frame(height: 28)
+            .background(Capsule().fill(Color.black.opacity(0.04)))
         }
+        .menuStyle(.button)
+        .buttonStyle(.soft)
+        .menuIndicator(.hidden)
+        .fixedSize()
     }
 
     // MARK: Levels
@@ -129,66 +237,114 @@ struct ChartPage: View {
         var name: String
         var value: Double
         var color: Color
-        var dashed: Bool
+        var dash: [CGFloat] = []
         var width: CGFloat = 1
+        var label = true
     }
 
-    private var levels: [Level] {
-        guard let g = gamma else { return [] }
-        var l = [Level(name: "Call Wall", value: g.callWall, color: MT.pos, dashed: true),
-                 Level(name: "Put Wall", value: g.putWall, color: MT.neg, dashed: true)]
-        if let zg = g.zeroGamma { l.insert(Level(name: "Zero Gamma", value: zg, color: MT.amber, dashed: false, width: 1.5), at: 0) }
+    private static let vwapColor = Color(red: 0.42, green: 0.36, blue: 0.82)
+    private static let moveColor = Color(red: 0.16, green: 0.47, blue: 0.75)
+
+    private var session: SessionLevels { SessionLevels.compute(bars: bars, daily: daily) }
+
+    private func levels(_ s: SessionLevels) -> [Level] {
+        var l: [Level] = []
+        if let g = gamma {
+            if on(.zeroGamma), let zg = g.zeroGamma { l.append(Level(name: "Zero Gamma", value: zg, color: MT.amber, width: 1.6)) }
+            if on(.walls) {
+                l.append(Level(name: "Call Wall", value: g.callWall, color: MT.pos, dash: [5, 3], width: 1.3))
+                l.append(Level(name: "Put Wall", value: g.putWall, color: MT.neg, dash: [5, 3], width: 1.3))
+            }
+        }
+        if let g = gamma, on(.major) {
+            if let v = g.majorPos { l.append(Level(name: "Major +", value: v, color: MT.pos.opacity(0.8), dash: [1, 2], width: 1.4)) }
+            if let v = g.majorNeg { l.append(Level(name: "Major −", value: v, color: MT.neg.opacity(0.8), dash: [1, 2], width: 1.4)) }
+        }
+        if let g = gamma, on(.implied) {
+            // Erwartete Spanne um den Vortagesschluss (sonst um den aktuellen Kurs).
+            let base = s.pdc ?? g.spot
+            if let m = g.move1 {
+                l.append(Level(name: "1T +", value: base + m, color: Self.moveColor, dash: [6, 4]))
+                l.append(Level(name: "1T −", value: base - m, color: Self.moveColor, dash: [6, 4]))
+            }
+            if let m = g.move5 {
+                l.append(Level(name: "5T +", value: base + m, color: Self.moveColor.opacity(0.6), dash: [6, 4]))
+                l.append(Level(name: "5T −", value: base - m, color: Self.moveColor.opacity(0.6), dash: [6, 4]))
+            }
+        }
+        let grey = MT.ink.opacity(0.55)
+        if on(.prevDay) {
+            if let v = s.pdh { l.append(Level(name: "Vortag Hoch", value: v, color: grey)) }
+            if let v = s.pdl { l.append(Level(name: "Vortag Tief", value: v, color: grey)) }
+            if let v = s.pdc { l.append(Level(name: "Vortag Schluss", value: v, color: grey, dash: [5, 3])) }
+        }
+        if on(.overnight) {
+            if let v = s.onh { l.append(Level(name: "ON Hoch", value: v, color: MT.muted, dash: [8, 4])) }
+            if let v = s.onl { l.append(Level(name: "ON Tief", value: v, color: MT.muted, dash: [8, 4])) }
+        }
+        if on(.rthOpen), let v = s.rthOpen { l.append(Level(name: "Cash-Open", value: v, color: MT.ink.opacity(0.7), dash: [1, 3], width: 1.4)) }
+        if on(.vwap), let v = s.vwap.last?.v { l.append(Level(name: "VWAP", value: v, color: Self.vwapColor, width: 0, label: true)) }
         return l
     }
 
     /// Top-Open-Interest-Strikes (wie /api/oi der Vorlage): grün = Call-lastig, rot = Put-lastig.
     private var oiLevels: [Level] {
-        guard showOi, let g = gamma else { return [] }
+        guard on(.oi), let g = gamma else { return [] }
         let m = max(1, g.oi.map { $0.call + $0.put }.max() ?? 1)
         return g.oi.prefix(8).map { o in
             let share = o.call / max(1, o.call + o.put)
             let color = share >= 0.6 ? MT.pos : share <= 0.4 ? MT.neg : MT.muted
-            return Level(name: "OI \(Fmt.num(o.strike))", value: o.strike, color: color.opacity(0.25 + 0.5 * (o.call + o.put) / m), dashed: true, width: 0.8)
+            return Level(name: "OI \(Fmt.num(o.strike))", value: o.strike, color: color.opacity(0.25 + 0.5 * (o.call + o.put) / m), dash: [2, 3], width: 0.8, label: false)
         }
     }
 
     private var visibleBars: [Yahoo.Bar] {
-        let end = scrollX.addingTimeInterval(window)
-        let v = bars.filter { $0.t >= scrollX && $0.t <= end }
-        return v.isEmpty ? bars : v
+        let lo = startX.addingTimeInterval(-step), hi = endX.addingTimeInterval(step)
+        return bars.filter { $0.t >= lo && $0.t <= hi }
     }
 
-    private var yDomain: ClosedRange<Double> {
-        let vb = visibleBars
-        let lo = vb.map(\.l).min() ?? 0, hi = vb.map(\.h).max() ?? 1
-        let near = levels.map(\.value).filter { $0 > lo * 0.993 && $0 < hi * 1.007 }
+    private func yDomain(_ vb: [Yahoo.Bar], _ lv: [Level]) -> ClosedRange<Double> {
+        let lo = vb.map(\.l).min() ?? bars.last?.l ?? 0, hi = vb.map(\.h).max() ?? bars.last?.h ?? 1
+        // Levels knapp außerhalb mit ins Bild nehmen, weit entfernte nicht.
+        let reach = max((hi - lo) * 0.35, 1)
+        let near = lv.map(\.value).filter { $0 > lo - reach && $0 < hi + reach }
         let a = min(lo, near.min() ?? lo), b = max(hi, near.max() ?? hi)
         let pad = max((b - a) * 0.06, 1)
         return (a - pad)...(b + pad)
     }
 
     private var chart: some View {
-        let bodyW: Double = window / step > 150 ? 2 : window / step > 80 ? 4 : 6
-        let dom = yDomain
+        let s = session
+        let lv = levels(s)
+        let vb = visibleBars
+        let dom = yDomain(vb, lv)
+        let barsInView = win / step
+        let bodyW: Double = barsInView > 220 ? 1.5 : barsInView > 140 ? 2.5 : barsInView > 80 ? 4 : barsInView > 40 ? 6 : 9
+        let vw = on(.vwap) ? s.vwap.filter { $0.t >= startX.addingTimeInterval(-step) && $0.t <= endX } : []
         return Chart {
-            ForEach(oiLevels.filter { dom.contains($0.value) }) { lv in
-                RuleMark(y: .value("OI", lv.value))
-                    .lineStyle(StrokeStyle(lineWidth: lv.width, dash: [2, 3]))
-                    .foregroundStyle(lv.color)
+            ForEach(oiLevels.filter { dom.contains($0.value) }) { l in
+                RuleMark(y: .value("OI", l.value))
+                    .lineStyle(StrokeStyle(lineWidth: l.width, dash: l.dash))
+                    .foregroundStyle(l.color)
             }
-            ForEach(bars) { b in
+            ForEach(vb) { b in
                 RuleMark(x: .value("Zeit", b.t), yStart: .value("Low", b.l), yEnd: .value("High", b.h))
                     .lineStyle(StrokeStyle(lineWidth: 1))
                     .foregroundStyle(b.c >= b.o ? MT.pos : MT.neg)
                 RectangleMark(x: .value("Zeit", b.t), yStart: .value("Open", min(b.o, b.c)), yEnd: .value("Close", max(b.o, b.c) + 0.0001), width: .fixed(bodyW))
                     .foregroundStyle(b.c >= b.o ? MT.pos : MT.neg)
             }
-            ForEach(levels.filter { dom.contains($0.value) }) { lv in
-                RuleMark(y: .value(lv.name, lv.value))
-                    .lineStyle(StrokeStyle(lineWidth: lv.width, dash: lv.dashed ? [4, 3] : []))
-                    .foregroundStyle(lv.color)
-                    .annotation(position: .top, alignment: .trailing) {
-                        Text("\(lv.name) \(Fmt.num(lv.value))").font(.system(size: 10, weight: .medium)).foregroundStyle(lv.color)
+            ForEach(vw.indices, id: \.self) { i in
+                LineMark(x: .value("Zeit", vw[i].t), y: .value("VWAP", vw[i].v), series: .value("Linie", "VWAP"))
+                    .foregroundStyle(Self.vwapColor)
+                    .lineStyle(StrokeStyle(lineWidth: 1.4))
+            }
+            ForEach(lv.filter { $0.width > 0 && dom.contains($0.value) }) { l in
+                RuleMark(y: .value(l.name, l.value))
+                    .lineStyle(StrokeStyle(lineWidth: l.width, dash: l.dash))
+                    .foregroundStyle(l.color)
+                    .annotation(position: .top, alignment: .trailing, spacing: 1) {
+                        Text("\(l.name) \(Fmt.num(l.value))").font(.system(size: 9.5, weight: .medium)).foregroundStyle(l.color)
                     }
             }
             if let h = hoverBar {
@@ -196,39 +352,56 @@ struct ChartPage: View {
                 RuleMark(y: .value("Kurs", h.c)).foregroundStyle(MT.ink.opacity(0.25)).lineStyle(StrokeStyle(lineWidth: 1))
             }
         }
+        .chartXScale(domain: startX...endX)
         .chartYScale(domain: dom)
-        .chartScrollableAxes(.horizontal)
-        .chartXVisibleDomain(length: window)
-        .chartScrollPosition(x: $scrollX)
+        .chartPlotStyle { $0.clipped() }
         .chartYAxis { AxisMarks(position: .trailing) { _ in AxisGridLine().foregroundStyle(MT.line); AxisValueLabel() } }
-        .chartXAxis { AxisMarks { _ in AxisGridLine().foregroundStyle(MT.line); AxisValueLabel(format: tf == .h1 ? .dateTime.day().month() : .dateTime.hour().minute()) } }
+        .chartXAxis { AxisMarks { _ in AxisGridLine().foregroundStyle(MT.line); AxisValueLabel(format: win > 86400 * 1.5 ? .dateTime.day().month() : .dateTime.hour().minute()) } }
         .chartOverlay { proxy in
-            let _ = (proxyBox.proxy = proxy)
-            Color.clear
-        }
-        #if os(macOS)
-        .onContinuousHover { phase in
-            switch phase {
-            case let .active(pt):
-                if let t = proxyBox.proxy?.value(atX: pt.x, as: Date.self) { hoverBar = nearest(t) }
-            case .ended: hoverBar = nil
+            GeometryReader { geo in
+                let plot = proxy.plotFrame.map { geo[$0] } ?? CGRect(origin: .zero, size: geo.size)
+                let _ = (box.plotWidth = plot.width)
+                Rectangle().fill(.clear).contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 2)
+                            .onChanged { v in
+                                if dragBase == nil { dragBase = endX }
+                                let secs = -Double(v.translation.width) / Double(max(plot.width, 1)) * win
+                                endX = clampEnd((dragBase ?? endX).addingTimeInterval(secs))
+                            }
+                            .onEnded { _ in dragBase = nil }
+                    )
+                    .simultaneousGesture(
+                        MagnifyGesture()
+                            .onChanged { v in
+                                if pinchBase == nil { pinchBase = win }
+                                let target = (pinchBase ?? win) / Double(v.magnification)
+                                zoom(by: target / win, anchor: Double((v.startLocation.x - plot.minX) / max(plot.width, 1)))
+                            }
+                            .onEnded { _ in pinchBase = nil }
+                    )
+                    .onTapGesture(count: 2) { reset() }
+                    #if os(macOS)
+                    .onContinuousHover { phase in
+                        switch phase {
+                        case let .active(pt):
+                            let x = pt.x - plot.minX
+                            box.hoverFraction = min(max(Double(x / max(plot.width, 1)), 0), 1)
+                            if let t = proxy.value(atX: x, as: Date.self) { hoverBar = nearest(t) }
+                        case .ended:
+                            box.hoverFraction = nil
+                            hoverBar = nil
+                        }
+                    }
+                    #endif
             }
         }
-        #endif
-        .simultaneousGesture(
-            MagnifyGesture()
-                .onChanged { v in
-                    if pinchBase == nil { pinchBase = window }
-                    visible = min(max((pinchBase ?? window) / v.magnification, step * 20), step * 300)
-                }
-                .onEnded { _ in pinchBase = nil }
-        )
         .overlay { if bars.isEmpty { Text(error ?? "Lädt …").font(.system(size: 13)).foregroundStyle(MT.muted) } }
-        .animation(.smooth(duration: 0.3), value: dom.lowerBound)
     }
 
     private func nearest(_ t: Date) -> Yahoo.Bar? {
-        bars.min { abs($0.t.timeIntervalSince(t)) < abs($1.t.timeIntervalSince(t)) }
+        let lo = t.addingTimeInterval(-step * 2), hi = t.addingTimeInterval(step * 2)
+        return bars.filter { $0.t >= lo && $0.t <= hi }.min { abs($0.t.timeIntervalSince(t)) < abs($1.t.timeIntervalSince(t)) }
     }
 
     private func ohlc(_ b: Yahoo.Bar) -> some View {
@@ -240,25 +413,48 @@ struct ChartPage: View {
             Text("C \(Fmt.num(b.c, 2))").fontWeight(.semibold).foregroundStyle(b.c >= b.o ? MT.pos : MT.neg)
         }
         .font(.system(size: 11.5, weight: .medium)).monospacedDigit()
+        .lineLimit(1)
+        .fixedSize()
     }
 
     private var legend: some View {
-        HStack(spacing: 18) {
-            ForEach(levels) { lv in
-                HStack(spacing: 6) {
-                    Capsule().fill(lv.color).frame(width: 14, height: 3)
-                    Text("\(lv.name) \(Fmt.num(lv.value))").font(.system(size: 12)).foregroundStyle(MT.muted)
+        let lv = levels(session)
+        #if os(macOS)
+        let stack = AnyLayout(HStackLayout(spacing: 16))
+        #else
+        let stack = AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+        #endif
+        return stack {
+            ScrollView(.horizontal) {
+                HStack(spacing: 16) {
+                    ForEach(lv) { l in
+                        HStack(spacing: 6) {
+                            Capsule().fill(l.color).frame(width: 14, height: 3)
+                            Text("\(l.name) \(Fmt.num(l.value))").font(.system(size: 12)).foregroundStyle(MT.muted)
+                        }
+                    }
+                    if !oiLevels.isEmpty {
+                        Text("gepunktet: größte OI-Strikes").font(.system(size: 12)).foregroundStyle(MT.muted)
+                    }
+                    if gamma == nil && (on(.zeroGamma) || on(.walls) || on(.oi) || on(.major) || on(.implied)) {
+                        Text(store.gammaError ?? "Gamma-Levels werden geladen …").font(.system(size: 12)).foregroundStyle(MT.muted)
+                    }
                 }
             }
-            if showOi && !oiLevels.isEmpty {
-                Text("gepunktet: größte Open-Interest-Strikes").font(.system(size: 12)).foregroundStyle(MT.muted)
-            }
-            if levels.isEmpty {
-                Text(store.gammaError ?? "Gamma-Levels werden geladen …").font(.system(size: 12)).foregroundStyle(MT.muted)
-            }
-            Spacer()
-            Text("Ziehen zum Verschieben · Pinch oder Lupe zum Zoomen").font(.system(size: 11)).foregroundStyle(MT.muted)
+            .scrollIndicators(.never)
+            Text(hint).font(.system(size: 11)).foregroundStyle(MT.muted)
+                #if os(macOS)
+                .fixedSize()
+                #endif
         }
+    }
+
+    private var hint: String {
+        #if os(macOS)
+        "Ziehen verschiebt · Scrollen oder Pinch zoomt · Doppelklick setzt zurück"
+        #else
+        "Ziehen verschiebt · Pinch zoomt · Doppeltipp setzt zurück"
+        #endif
     }
 }
 
