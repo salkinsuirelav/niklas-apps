@@ -289,7 +289,9 @@ struct PlanCard: View {
                     .foregroundStyle(task.isDone ? .secondary : .primary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                if !task.isDone { PlayButton(store: store, task: task).padding(.top, -6).padding(.trailing, -6) }
+                // Künftige Termine einer Serie teilen sich die ID mit der echten Aufgabe → kein ▶/■,
+                // sonst zeigt jeder Termin der Serie den laufenden Timer an
+                if !task.isDone && !preview { PlayButton(store: store, task: task).padding(.top, -6).padding(.trailing, -6) }
             }
             HStack(spacing: 6) {
                 // Jede Karte hat den Haken (auch künftige Termine einer Serie)
