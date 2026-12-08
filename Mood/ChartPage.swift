@@ -20,6 +20,9 @@ struct ChartPage: View {
     @State private var endX: Date = .now          // rechter Rand des Ausschnitts
     @State private var window: Double = 0         // Sekunden im Ausschnitt, 0 = Standard
     @State private var dragBase: Date?
+    @State private var yManual: ClosedRange<Double>?   // nil = Preisachse automatisch
+    @State private var yBase: ClosedRange<Double>?
+    @State private var xAxisBase: Double?
     @State private var pinchBase: Double?
     @State private var hoverBar: Yahoo.Bar?
     @State private var box = Box()
@@ -82,6 +85,7 @@ struct ChartPage: View {
         }
         .task(id: "\(store.instrument.rawValue)-\(tfRaw)") {
             window = 0
+            yManual = nil
             bars = []
             daily = []
             var first = true
@@ -159,6 +163,7 @@ struct ChartPage: View {
     private func reset() {
         withAnimation(.smooth(duration: 0.3)) {
             window = 0
+            yManual = nil
             if let last = bars.last { endX = last.t.addingTimeInterval(step * 3) }
         }
     }
@@ -194,7 +199,27 @@ struct ChartPage: View {
             iconButton("minus.magnifyingglass") { zoom(by: 1.5, animated: true) }.help("Herauszoomen")
             iconButton("plus.magnifyingglass") { zoom(by: 1 / 1.5, animated: true) }.help("Hineinzoomen")
             iconButton("arrow.right.to.line") { reset() }.help("Zum aktuellen Kurs")
+            if yManual != nil {
+                Button { withAnimation(.smooth(duration: 0.25)) { yManual = nil } } label: {
+                    Text("Auto").font(.system(size: 11, weight: .semibold))
+                        .padding(.horizontal, 9).frame(height: 28)
+                        .background(Capsule().fill(MT.lime))
+                }
+                .buttonStyle(.soft)
+                .help("Preisachse wieder automatisch")
+            }
         }
+    }
+
+    /// Unsichtbarer Griff über einer Achse, am Mac mit passendem Mauszeiger.
+    private func axisHandle(width: CGFloat, height: CGFloat, vertical: Bool) -> some View {
+        Rectangle().fill(.clear).contentShape(Rectangle())
+            .frame(width: width, height: height)
+            #if os(macOS)
+            .onHover { inside in
+                if inside { (vertical ? NSCursor.resizeUpDown : NSCursor.resizeLeftRight).push() } else { NSCursor.pop() }
+            }
+            #endif
     }
 
     private func iconButton(_ name: String, _ action: @escaping () -> Void) -> some View {
@@ -317,7 +342,7 @@ struct ChartPage: View {
         let s = session
         let lv = levels(s)
         let vb = visibleBars
-        let dom = yDomain(vb, lv)
+        let dom = yManual ?? yDomain(vb, lv)
         let barsInView = win / step
         let bodyW: Double = barsInView > 220 ? 1.5 : barsInView > 140 ? 2.5 : barsInView > 80 ? 4 : barsInView > 40 ? 6 : 9
         let vw = on(.vwap) ? s.vwap.filter { $0.t >= startX.addingTimeInterval(-step) && $0.t <= endX } : []
@@ -361,15 +386,21 @@ struct ChartPage: View {
             GeometryReader { geo in
                 let plot = proxy.plotFrame.map { geo[$0] } ?? CGRect(origin: .zero, size: geo.size)
                 let _ = (box.plotWidth = plot.width)
+                ZStack(alignment: .topLeading) {
                 Rectangle().fill(.clear).contentShape(Rectangle())
                     .gesture(
                         DragGesture(minimumDistance: 2)
                             .onChanged { v in
-                                if dragBase == nil { dragBase = endX }
+                                if dragBase == nil { dragBase = endX; yBase = yManual }
                                 let secs = -Double(v.translation.width) / Double(max(plot.width, 1)) * win
                                 endX = clampEnd((dragBase ?? endX).addingTimeInterval(secs))
+                                // Preisachse fest (nach Ziehen an der Achse): auch senkrecht verschieben.
+                                if let b = yBase {
+                                    let shift = Double(v.translation.height) / Double(max(plot.height, 1)) * (b.upperBound - b.lowerBound)
+                                    yManual = (b.lowerBound + shift)...(b.upperBound + shift)
+                                }
                             }
-                            .onEnded { _ in dragBase = nil }
+                            .onEnded { _ in dragBase = nil; yBase = nil }
                     )
                     .simultaneousGesture(
                         MagnifyGesture()
@@ -394,6 +425,35 @@ struct ChartPage: View {
                         }
                     }
                     #endif
+                // Preisachse ziehen = senkrecht zoomen (wie TradingView), Doppelklick = wieder automatisch.
+                axisHandle(width: max(geo.size.width - plot.maxX, 30), height: plot.height, vertical: true)
+                    .gesture(
+                        DragGesture(minimumDistance: 1)
+                            .onChanged { v in
+                                if yBase == nil { yBase = dom }
+                                guard let b = yBase else { return }
+                                let f = exp(Double(v.translation.height) * 0.006)
+                                let mid = (b.lowerBound + b.upperBound) / 2, half = (b.upperBound - b.lowerBound) / 2 * f
+                                yManual = (mid - half)...(mid + half)
+                            }
+                            .onEnded { _ in yBase = nil }
+                    )
+                    .onTapGesture(count: 2) { withAnimation(.smooth(duration: 0.25)) { yManual = nil } }
+                    .offset(x: plot.maxX, y: plot.minY)
+                // Zeitachse ziehen = waagerecht zoomen.
+                axisHandle(width: plot.width, height: max(geo.size.height - plot.maxY, 24), vertical: false)
+                    .gesture(
+                        DragGesture(minimumDistance: 1)
+                            .onChanged { v in
+                                if xAxisBase == nil { xAxisBase = win }
+                                let target = (xAxisBase ?? win) * exp(-Double(v.translation.width) * 0.006)
+                                zoom(by: target / win, anchor: 1)
+                            }
+                            .onEnded { _ in xAxisBase = nil }
+                    )
+                    .onTapGesture(count: 2) { reset() }
+                    .offset(x: plot.minX, y: plot.maxY)
+                }
             }
         }
         .overlay { if bars.isEmpty { Text(error ?? "Lädt …").font(.system(size: 13)).foregroundStyle(MT.muted) } }
@@ -451,9 +511,9 @@ struct ChartPage: View {
 
     private var hint: String {
         #if os(macOS)
-        "Ziehen verschiebt · Scrollen oder Pinch zoomt · Doppelklick setzt zurück"
+        "Ziehen verschiebt · Preis- oder Zeitachse ziehen zoomt · Scrollen/Pinch zoomt · Doppelklick setzt zurück"
         #else
-        "Ziehen verschiebt · Pinch zoomt · Doppeltipp setzt zurück"
+        "Ziehen verschiebt · Achsen ziehen oder Pinch zoomt · Doppeltipp setzt zurück"
         #endif
     }
 }
@@ -474,9 +534,10 @@ struct ProfileCard: View {
                         .annotation(position: .top) { Text("Spot").font(.system(size: 10)).foregroundStyle(MT.muted) }
                     if let zg = g.zeroGamma {
                         RuleMark(x: .value("Zero Gamma", zg)).foregroundStyle(MT.amber).lineStyle(StrokeStyle(lineWidth: 1.5))
-                            .annotation(position: .top) { Text("ZG").font(.system(size: 10)).foregroundStyle(MT.amber) }
+                            .annotation(position: .bottom) { Text("ZG").font(.system(size: 10)).foregroundStyle(MT.amber) }
                     }
                 }
+                .chartXScale(domain: .automatic(includesZero: false))
                 .chartYAxis { AxisMarks(position: .trailing) { _ in AxisGridLine().foregroundStyle(MT.line); AxisValueLabel() } }
                 .frame(height: 220)
                 Text("Mrd. $ Gamma je 1 % Bewegung · grün dämpft, rot verstärkt").font(.system(size: 11)).foregroundStyle(MT.muted)
