@@ -79,17 +79,33 @@ final class MakroStore {
     var calendarError: String?
     var calendarUpdated: Date?
     private var calendarRows: [EconCalendar.Row] = []
+    var cot: [Instrument: [Cot.Report]] = [:]
+    var cotError: String?
 
     init() { loadMock() }
 
     /// Lädt alle echten Quellen, die schon angebunden sind. Rest bleibt Testdaten.
     func refresh() async {
+        async let cal: Void = refreshCalendar()
+        async let cotLoad: Void = refreshCot()
+        _ = await (cal, cotLoad)
+        applyCalendar()
+    }
+
+    private func refreshCot() async {
+        var failed = false
+        for sym in Instrument.allCases {
+            do { cot[sym] = try await Cot.fetch(code: Cot.code(sym)) } catch { failed = true }
+        }
+        cotError = failed ? "COT nicht erreichbar" : nil
+    }
+
+    private func refreshCalendar() async {
         do {
             let rows = try await EconCalendar.fetch()
             calendarRows = rows
             calendarUpdated = Date()
             calendarError = nil
-            applyCalendar()
         } catch {
             calendarError = "Kalender nicht erreichbar"
         }
@@ -101,10 +117,12 @@ final class MakroStore {
                       forecast: r.forecast.isEmpty ? "–" : r.forecast, previous: r.previous.isEmpty ? "–" : r.previous,
                       effect: MacroModel.effect(r))
         }
+        guard !calendarRows.isEmpty || !cot.isEmpty else { return }
         for sym in Instrument.allCases {
-            let m = MacroModel.evaluate(calendarRows, cot: nil)   // COT kommt in Schritt 4
+            let c = Cot.analyze(cot[sym] ?? [])
+            let m = MacroModel.evaluate(calendarRows, cot: c?.score)
             bias[sym] = Bias(total: Int((m.total * 100).rounded()), week1: Int((m.week1 * 100).rounded()),
-                             week2: Int((m.week2 * 100).rounded()), cot: 0, confidence: m.confidence)
+                             week2: Int((m.week2 * 100).rounded()), cot: Int(((c?.score ?? 0) * 100).rounded()), confidence: m.confidence)
         }
     }
 
