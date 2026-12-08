@@ -13,12 +13,16 @@ struct ClaudePage: View {
     @Binding var autoStart: Bool
 
     static let system = """
-    Du bist ein erfahrener Makro-Analyst für Index-Futures (ES und NQ). Antworte auf Deutsch, knapp und gegliedert. \
-    Nutze nur die Daten aus der Nachricht, erfinde keine Zahlen. Struktur: \
-    1) Lage in einem Satz. 2) Bias für ES und NQ mit Begründung (Makro, COT, Gamma, Risk Tone). \
-    3) Heute und morgen wichtige Termine und was ein heißer oder kühler Wert bedeuten würde. \
-    4) Wichtige Levels (Zero Gamma, Call Wall, Put Wall) und was über oder unter ihnen zu erwarten ist. \
-    5) Risiken, die den Bias kippen könnten. Keine Anlageberatung-Floskeln.
+    Du bist ein erfahrener Makro-Analyst für Index-Futures (ES und NQ). Antworte auf Deutsch, knapp. \
+    Nutze nur die Daten aus der Nachricht, erfinde keine Zahlen. Keine Anlageberatung-Floskeln. \
+    Formatiere GENAU so (Markdown, wird in der App als Karten dargestellt): \
+    Erste Zeile „# “ + kurzer Titel mit Datum. Dann diese Abschnitte, jeweils als „## Name“ ohne Nummer: \
+    „## Lage“ (2–3 Sätze, Fließtext), \
+    „## Bias“ (je eine eigene Zeile „**ES: <Long/Short/Neutral> (<Wert>, Konfidenz <x> %)**“ und „**NQ: …**“, \
+    darunter je 2–4 Bullets „- **Stichwort:** Text“, am Ende eine Zeile „**Fazit:** …“), \
+    „## Termine“ (Bullets „- **Zeit KST · Termin:** was heiß/kühl bedeuten würde“), \
+    „## Levels“ (Bullets „- **Name Wert:** was darüber/darunter zu erwarten ist“), \
+    „## Risiken“ (2–4 Bullets). Kurze Sätze, keine Tabellen, keine weiteren Überschriften.
     """
 
     private var ready: Bool { access == ClaudeAccess.abo.rawValue || hasKey }
@@ -35,7 +39,13 @@ struct ClaudePage: View {
                     if !ready {
                         Text("Kein Zugang eingerichtet. In den Einstellungen Abo oder API-Key wählen.")
                             .font(.system(size: 12.5)).foregroundStyle(MT.muted)
+                    } else if !last.isEmpty {
+                        Label("Analyse vom \(Fmt.day(Date(timeIntervalSince1970: lastAt))) \(Fmt.time(Date(timeIntervalSince1970: lastAt)))", systemImage: "clock")
+                            .font(.system(size: 12.5)).foregroundStyle(MT.muted)
+                    } else if !running {
+                        Text("Noch keine Analyse.").font(.system(size: 12.5)).foregroundStyle(MT.muted)
                     }
+                    if running { ProgressView().controlSize(.small) }
                     Spacer()
                     Button { Task { await run() } } label: {
                         Label(running ? "Claude denkt …" : "Analyse erstellen", systemImage: "sparkle")
@@ -48,19 +58,13 @@ struct ClaudePage: View {
                     .disabled(running || !ready)
                 }
                 if let error { Text(error).font(.system(size: 12.5)).foregroundStyle(MT.neg) }
-                if running { ProgressView().controlSize(.small) }
-                if !last.isEmpty {
-                    Text("Analyse vom \(Fmt.day(Date(timeIntervalSince1970: lastAt))) \(Fmt.time(Date(timeIntervalSince1970: lastAt)))")
-                        .font(.system(size: 11)).foregroundStyle(MT.muted)
-                    Text(markdown(last)).font(.system(size: 14)).lineSpacing(4).textSelection(.enabled)
-                        .frame(maxWidth: 900, alignment: .leading)
-                        .transition(.opacity)
-                } else if !running {
-                    Text("Noch keine Analyse.").font(.system(size: 13)).foregroundStyle(MT.muted)
-                }
             }
             .card()
-            .animation(.smooth, value: last)
+            if !last.isEmpty {
+                AnalysisView(text: last)
+                    .transition(.opacity)
+                    .animation(.smooth, value: last)
+            }
         }
         .onAppear {
             hasKey = KeyStore.read() != nil
@@ -69,10 +73,6 @@ struct ClaudePage: View {
                 if ready { Task { await run() } }
             }
         }
-    }
-
-    private func markdown(_ s: String) -> AttributedString {
-        (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
     }
 
     private func run() async {
