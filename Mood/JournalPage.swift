@@ -14,6 +14,9 @@ struct JournalPage: View {
     @AppStorage("journalTab") private var tab = "Dashboard"
     @AppStorage("journalRange") private var range = JournalRange.all.rawValue
     @AppStorage("journalAccount") private var account = ""
+    @AppStorage("journalFrom") private var from = JournalStore.nyDate()
+    @AppStorage("journalTo") private var to = JournalStore.nyDate()
+    @State private var pickRange = false
 
     private static let tabs: [(String, String)] = [
         ("Dashboard", "Dashboard"), ("Plan", "Plan"), ("Trades", "Trades"),
@@ -50,7 +53,13 @@ struct JournalPage: View {
                 TradesTable(trades: filtered)
             }
         case "Kalender":
-            MonthGrid(stats: allStats, openDay: openDay)
+            #if os(macOS)
+            // Füllt das Fenster bis unten, ohne dass die Seite scrollt (Kopf, Tabs und Abstände abgezogen).
+            MonthGrid(stats: stats, openDay: openDay)
+                .containerRelativeFrame(.vertical, alignment: .top) { h, _ in max(h - 196, 470) }
+            #else
+            MonthGrid(stats: stats, openDay: openDay)
+            #endif
         case "Statistik": JournalStatistics(stats: stats, openDay: openDay)
         case "Strategien": StrategiesView()
         default: JournalDashboard(stats: stats)
@@ -64,53 +73,117 @@ struct JournalPage: View {
 
     // MARK: Filter
 
-    private var showsFilter: Bool { ["Dashboard", "Trades", "Statistik"].contains(tab) && journal.openTrade == nil }
+    private var showsFilter: Bool { ["Dashboard", "Trades", "Kalender", "Statistik"].contains(tab) && journal.openTrade == nil }
 
     private var toolbar: some View {
+        #if os(macOS)
         HStack(spacing: 10) {
-            #if os(macOS)
             PillMenu(options: Self.tabs, selection: $tab).fixedSize()
-            #else
+            Spacer(minLength: 0)
+            if showsFilter { filters }
+        }
+        #else
+        VStack(alignment: .leading, spacing: 10) {
             ScrollView(.horizontal) { PillMenu(options: Self.tabs, selection: $tab).fixedSize() }
                 .scrollIndicators(.never)
-            #endif
-            Spacer(minLength: 0)
-            if showsFilter {
-                if stats.openReviews > 0 {
-                    Text("\(stats.openReviews) Reviews offen")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(Capsule().fill(MT.amber.opacity(0.22)))
-                        .foregroundStyle(MT.ink)
-                }
-                filterMenu
-            }
+            if showsFilter { ScrollView(.horizontal) { HStack(spacing: 8) { filters } }.scrollIndicators(.never) }
         }
+        #endif
     }
 
-    private var filterMenu: some View {
+    @ViewBuilder private var filters: some View {
+        if stats.openReviews > 0 {
+            Text("\(stats.openReviews) Reviews offen")
+                .font(.system(size: 11.5, weight: .semibold))
+                .padding(.horizontal, 10).frame(height: 30)
+                .background(Capsule().fill(MT.amber.opacity(0.22)))
+                .foregroundStyle(MT.ink)
+        }
+        rangeMenu
+        accountMenu
+    }
+
+    private func pill(_ icon: String, _ text: String, active: Bool) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon).font(.system(size: 11, weight: .semibold))
+            Text(text).lineLimit(1)
+            Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).opacity(0.5)
+        }
+        .font(.system(size: 12, weight: .medium))
+        .padding(.horizontal, 12).frame(height: 30)
+        .background(Capsule().fill(active ? MT.ink : Color.white.opacity(0.7)))
+        .foregroundStyle(active ? Color.white : MT.ink)
+    }
+
+    private var rangeMenu: some View {
         Menu {
-            Picker("Zeitraum", selection: $range) {
-                ForEach(JournalRange.allCases) { r in Text(r.rawValue).tag(r.rawValue) }
+            ForEach(JournalRange.groups.indices, id: \.self) { g in
+                ForEach(JournalRange.groups[g]) { r in
+                    Button {
+                        if r == .custom { pickRange = true }
+                        range = r.rawValue
+                    } label: {
+                        if r.rawValue == range { Label(r.rawValue, systemImage: "checkmark") } else { Text(r.rawValue) }
+                    }
+                }
+                if g < JournalRange.groups.count - 1 { Divider() }
             }
-            if accounts.count > 1 {
-                Picker("Konto", selection: $account) {
-                    Text("Alle Konten").tag("")
-                    ForEach(accounts, id: \.self) { a in Text(a).tag(a) }
+        } label: {
+            pill("calendar", rangeLabel, active: range != JournalRange.all.rawValue)
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .popover(isPresented: $pickRange) { customRange }
+    }
+
+    private var customRange: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Eigener Zeitraum (NY-Datum)").font(.system(size: 13, weight: .semibold))
+            DatePicker("Von", selection: dayBinding($from), displayedComponents: .date)
+            DatePicker("Bis", selection: dayBinding($to), displayedComponents: .date)
+            Button("Fertig") { pickRange = false }.buttonStyle(.borderedProminent).tint(MT.ink)
+        }
+        .padding(16)
+        .frame(minWidth: 260)
+        .presentationCompactAdaptation(.popover)
+    }
+
+    private func dayBinding(_ s: Binding<String>) -> Binding<Date> {
+        Binding(get: { JournalStats.day(s.wrappedValue) ?? Date() },
+                set: { s.wrappedValue = JournalStats.dayF.string(from: $0) })
+    }
+
+    private var accountMenu: some View {
+        Menu {
+            Button { account = "" } label: {
+                if account.isEmpty { Label("Alle Konten", systemImage: "checkmark") } else { Text("Alle Konten") }
+            }
+            Divider()
+            ForEach(accounts, id: \.self) { a in
+                Button { account = a } label: {
+                    if account == a { Label(a, systemImage: "checkmark") } else { Text(a) }
                 }
             }
         } label: {
-            Label(filterLabel, systemImage: "line.3.horizontal.decrease")
-                .font(.system(size: 12, weight: .medium))
-                .padding(.horizontal, 11).padding(.vertical, 6)
-                .background(Capsule().fill(Color.black.opacity(0.05)))
-                .foregroundStyle(MT.ink)
+            pill("person.crop.circle", account.isEmpty ? "Alle Konten" : account, active: !account.isEmpty)
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
     }
 
-    private var filterLabel: String {
-        account.isEmpty ? range : "\(range) · \(account)"
+    private var currentRange: JournalRange { JournalRange(rawValue: range) ?? .all }
+
+    private var bounds: (String, String)? {
+        let last = journal.trades.filter { account.isEmpty || $0.account == account }.map(\.dateNy).max()
+        return currentRange.bounds(lastSession: last, from: from, to: to)
+    }
+
+    private var rangeLabel: String {
+        guard let b = bounds, currentRange != .all else { return "Alles" }
+        let a = TradesTable.dayText(b.0).0, z = TradesTable.dayText(b.1).0
+        switch currentRange {
+        case .today, .last, .yesterday: return "\(currentRange.rawValue) · \(a)"
+        case .custom: return a == z ? a : "\(a) – \(z)"
+        default: return currentRange.rawValue
+        }
     }
 
     private var accounts: [String] {
@@ -118,18 +191,14 @@ struct JournalPage: View {
     }
 
     private var filtered: [JournalStore.Trade] {
-        let r = JournalRange(rawValue: range) ?? .all
-        return journal.trades.filter { r.contains($0.dateNy) && (account.isEmpty || $0.account == account) }
+        let b = bounds
+        return journal.trades.filter { t in
+            (b.map { t.dateNy >= $0.0 && t.dateNy <= $0.1 } ?? true) && (account.isEmpty || t.account == account)
+        }
     }
 
     private var stats: JournalStats {
         JournalStats(trades: filtered, notes: journal.notes, lossLimit: journal.dailyLossLimit, maxTrades: journal.maxTradesPerDay)
-    }
-
-    /// Kalender zeigt immer alle Trades (Konto-Filter gilt trotzdem).
-    private var allStats: JournalStats {
-        JournalStats(trades: journal.trades.filter { account.isEmpty || $0.account == account },
-                     notes: journal.notes, lossLimit: journal.dailyLossLimit, maxTrades: journal.maxTradesPerDay)
     }
 
     private var subtitle: String {
@@ -525,9 +594,7 @@ private struct PlanView: View {
                             HStack(spacing: 8) {
                                 Text(Fmt.time(e.date)).font(.system(size: 12, weight: .medium)).monospacedDigit()
                                     .foregroundStyle(.white).frame(width: 42, alignment: .leading)
-                                Text(String(repeating: "★", count: e.importance))
-                                    .font(.system(size: 9)).foregroundStyle(e.importance >= 3 ? MT.lime : MT.darkMuted)
-                                    .frame(width: 26, alignment: .leading)
+                                StarRating(count: e.importance)
                                 Text(e.name).font(.system(size: 12)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
                             }
                         }
@@ -708,6 +775,22 @@ private struct PlanView: View {
             .textFieldStyle(.plain).font(.system(size: 13.5))
             .padding(.horizontal, 10).padding(.vertical, 8)
             .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.035)))
+    }
+}
+
+/// Wichtigkeit eines Termins: immer drei Sterne, gefüllt bis zur Wichtigkeit (★★★ in Lime).
+struct StarRating: View {
+    var count: Int
+    var body: some View {
+        HStack(spacing: 1.5) {
+            ForEach(0..<3, id: \.self) { i in
+                Image(systemName: "star.fill")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(i < count ? (count >= 3 ? MT.lime : Color.white.opacity(0.85)) : Color.white.opacity(0.18))
+            }
+        }
+        .fixedSize()
+        .frame(width: 34, alignment: .leading)
     }
 }
 
