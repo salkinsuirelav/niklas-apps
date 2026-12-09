@@ -11,6 +11,7 @@ enum EconCalendar {
         var forecast: String
         var previous: String
         var color: Int      // investing färbt „Ist“: +1 grün (besser), −1 rot (schlechter), 0 neutral
+        var currency = ""   // USD, EUR … (Spalte mit Flagge)
     }
 
     enum Failure: Error { case http(Int), noData }
@@ -31,15 +32,16 @@ enum EconCalendar {
             .sorted { $0.date < $1.date }
     }
 
-    nonisolated static func fetchRange(from: Date, to: Date, importance: [Int]) async throws -> [Row] {
+    nonisolated static func fetchRange(from: Date, to: Date, importance: [Int], countries: [Int] = [5]) async throws -> [Row] {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd"
         let imp = importance.map { "&importance[]=\($0)" }.joined()
+        let ctry = countries.map { "&country[]=\($0)" }.joined()
         var rows: [Row] = []
         var lastScope: String?
         for page in 0..<6 {
-            var body = "dateFrom=\(f.string(from: from))&dateTo=\(f.string(from: to))&timeZone=58&timeFilter=timeOnly&currentTab=custom&limit_from=\(page)&country[]=5\(imp)"
+            var body = "dateFrom=\(f.string(from: from))&dateTo=\(f.string(from: to))&timeZone=58&timeFilter=timeOnly&currentTab=custom&limit_from=\(page)\(ctry)\(imp)"
             if let lastScope { body += "&last_time_scope=\(lastScope)" }
 
             var req = URLRequest(url: URL(string: "https://www.investing.com/economic-calendar/Service/getCalendarFilteredData")!)
@@ -91,7 +93,8 @@ enum EconCalendar {
             let fore = clean(first(#"<td[^>]*class="[^"]*\bfore\b[^"]*"[^>]*>([\s\S]*?)</td>"#, in: chunk) ?? "")
             let prev = clean(first(#"<td[^>]*class="[^"]*\bprev\b[^"]*"[^>]*>([\s\S]*?)</td>"#, in: chunk) ?? "")
             let color = actCls.contains("greenFont") ? 1 : actCls.contains("redFont") ? -1 : 0
-            return Row(date: date, name: name, bulls: bulls, actual: actual, forecast: fore, previous: prev, color: color)
+            let cur = first(#"flagCur[^>]*>[\s\S]*?</span>\s*(?:&nbsp;)?\s*([A-Z]{3})"#, in: chunk) ?? ""
+            return Row(date: date, name: name, bulls: bulls, actual: actual, forecast: fore, previous: prev, color: color, currency: cur)
         }
     }
 

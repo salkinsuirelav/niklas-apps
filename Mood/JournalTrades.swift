@@ -242,13 +242,13 @@ struct TradeDetail: View {
                 Button { journal.openTrade = nil } label: {
                     Label("Alle Trades", systemImage: "chevron.left").font(.system(size: 12.5, weight: .medium))
                         .padding(.horizontal, 12).padding(.vertical, 7)
-                        .background(Capsule().fill(Color.white.opacity(0.7)))
+                        .background(Capsule().fill(MT.surface(0.7)))
                 }
                 .buttonStyle(.soft)
                 Spacer()
                 Button { confirmDelete = true } label: {
                     Image(systemName: "trash").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(MT.neg)
-                        .frame(width: 30, height: 30).background(Circle().fill(Color.white.opacity(0.7)))
+                        .frame(width: 30, height: 30).background(Circle().fill(MT.surface(0.7)))
                 }
                 .buttonStyle(.soft).help("Trade in den Papierkorb")
                 navButton(-1, "chevron.up", "Neuerer Trade")
@@ -294,7 +294,7 @@ struct TradeDetail: View {
             }
         } label: {
             Image(systemName: icon).font(.system(size: 11.5, weight: .semibold))
-                .frame(width: 30, height: 30).background(Circle().fill(Color.white.opacity(0.7)))
+                .frame(width: 30, height: 30).background(Circle().fill(MT.surface(0.7)))
         }
         .buttonStyle(.soft).help(help)
     }
@@ -400,7 +400,7 @@ struct TradeDetail: View {
                         }
                     }
                     .padding(12)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.03)))
+                    .background(RoundedRectangle(cornerRadius: 12).fill(MT.shade(0.03)))
                     .padding(.top, 4)
                 }
             }
@@ -459,7 +459,7 @@ struct TradeDetail: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.03)))
+        .background(RoundedRectangle(cornerRadius: 10).fill(MT.shade(0.03)))
     }
 }
 
@@ -489,8 +489,8 @@ struct OptionChips: View {
                     }
                     .font(.system(size: 12, weight: on ? .semibold : .medium))
                     .padding(.horizontal, 11).frame(height: 28)
-                    .background(Capsule().fill(on ? tint : Color.black.opacity(0.04)))
-                    .overlay(Capsule().stroke(on ? Color.clear : Color.black.opacity(0.07), lineWidth: 1))
+                    .background(Capsule().fill(on ? tint : MT.shade(0.04)))
+                    .overlay(Capsule().stroke(on ? Color.clear : MT.shade(0.07), lineWidth: 1))
                     .foregroundStyle(on ? ink : MT.ink.opacity(0.8))
                 }
                 .buttonStyle(.plain)
@@ -511,13 +511,13 @@ struct Segments: View {
                     Text(options[i].1).font(.system(size: 12.5, weight: on ? .semibold : .medium))
                         .frame(width: 42, height: 26)
                         .background(RoundedRectangle(cornerRadius: 8).fill(on ? MT.ink : .clear))
-                        .foregroundStyle(on ? Color.white : MT.ink.opacity(0.75))
+                        .foregroundStyle(on ? MT.onInk : MT.ink.opacity(0.75))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(3)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.05)))
+        .background(RoundedRectangle(cornerRadius: 10).fill(MT.shade(0.05)))
     }
 }

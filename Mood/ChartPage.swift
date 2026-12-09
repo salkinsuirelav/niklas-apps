@@ -228,7 +228,7 @@ struct ChartPage: View {
                 Button { withAnimation(.smooth(duration: 0.25)) { yManual = nil } } label: {
                     Text("Auto").font(.system(size: 11, weight: .semibold))
                         .padding(.horizontal, 9).frame(height: 28)
-                        .background(Capsule().fill(MT.lime))
+                        .background(Capsule().fill(MT.lime)).foregroundStyle(MT.dark)
                 }
                 .buttonStyle(.soft)
                 .help("Preisachse wieder automatisch")
@@ -250,7 +250,7 @@ struct ChartPage: View {
     private func iconButton(_ name: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: name).font(.system(size: 11.5, weight: .medium))
-                .frame(width: 28, height: 28).background(Circle().fill(Color.black.opacity(0.04)))
+                .frame(width: 28, height: 28).background(Circle().fill(MT.shade(0.04)))
         }
         .buttonStyle(.soft)
     }
@@ -272,7 +272,7 @@ struct ChartPage: View {
             }
             .font(.system(size: 11.5, weight: .medium))
             .padding(.horizontal, 11).frame(height: 28)
-            .background(Capsule().fill(Color.black.opacity(0.04)))
+            .background(Capsule().fill(MT.shade(0.04)))
         }
         .menuStyle(.button)
         .buttonStyle(.soft)

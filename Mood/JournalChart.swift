@@ -120,7 +120,7 @@ struct RenkoTicksField: View {
                 .textFieldStyle(.plain).font(.system(size: 12.5, weight: .medium)).monospacedDigit()
                 .multilineTextAlignment(.center)
                 .frame(width: 44).padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.05)))
+                .background(RoundedRectangle(cornerRadius: 8).fill(MT.shade(0.05)))
                 .onSubmit(apply)
                 .onChange(of: text) { apply() }
             Text("Ticks").font(.system(size: 11.5)).foregroundStyle(MT.muted)
@@ -285,7 +285,7 @@ struct IndexChart: View {
     private func iconButton(_ name: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: name).font(.system(size: 11.5, weight: .medium))
-                .frame(width: 28, height: 28).background(Circle().fill(Color.black.opacity(0.05)))
+                .frame(width: 28, height: 28).background(Circle().fill(MT.shade(0.05)))
         }
         .buttonStyle(.soft)
     }

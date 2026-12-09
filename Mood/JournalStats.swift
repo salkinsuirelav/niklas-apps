@@ -220,7 +220,7 @@ struct ArcGauge: View {
     var color: Color
     var body: some View {
         ZStack {
-            Circle().trim(from: 0.1, to: 0.9).stroke(Color.black.opacity(0.07), style: StrokeStyle(lineWidth: 7, lineCap: .round))
+            Circle().trim(from: 0.1, to: 0.9).stroke(MT.shade(0.07), style: StrokeStyle(lineWidth: 7, lineCap: .round))
             Circle().trim(from: 0.1, to: 0.1 + 0.8 * min(max(value, 0), 1))
                 .stroke(color, style: StrokeStyle(lineWidth: 7, lineCap: .round))
         }
@@ -250,7 +250,7 @@ struct RadarChart: View {
                         for i in 0..<n { i == 0 ? p.move(to: pt(i, f)) : p.addLine(to: pt(i, f)) }
                         p.closeSubpath()
                     }
-                    .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                    .stroke(MT.shade(0.08), lineWidth: 1)
                 }
                 Path { p in
                     for i in 0..<axes.count { i == 0 ? p.move(to: pt(i, axes[i].1)) : p.addLine(to: pt(i, axes[i].1)) }

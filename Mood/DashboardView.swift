@@ -94,7 +94,7 @@ struct RiskCard: View {
                 Button { withAnimation(.smooth(duration: 0.3)) { showParts.toggle() } } label: {
                     Image(systemName: showParts ? "gauge.with.needle" : "list.bullet")
                         .font(.system(size: 11, weight: .semibold))
-                        .frame(width: 30, height: 30).background(Circle().fill(Color.white.opacity(0.7)))
+                        .frame(width: 30, height: 30).background(Circle().fill(MT.surface(0.7)))
                 }
                 .buttonStyle(.soft)
                 .help(showParts ? "Tacho" : "Bausteine anzeigen")
@@ -123,7 +123,7 @@ struct RiskCard: View {
                         GeometryReader { geo in
                             let w = geo.size.width / 2 * CGFloat(abs(p.value))
                             ZStack(alignment: .leading) {
-                                Capsule().fill(Color.black.opacity(0.06))
+                                Capsule().fill(MT.shade(0.06))
                                 Capsule().fill(p.value < 0 ? MT.neg : MT.lime).frame(width: w)
                                     .offset(x: p.value < 0 ? geo.size.width / 2 - w : geo.size.width / 2)
                             }
@@ -201,7 +201,7 @@ struct GaugeArc: View {
             let lw = w * 0.09
             let t = (value + 1) / 2   // 0…1
             ZStack {
-                ArcShape(from: 0, to: 1).stroke(Color.black.opacity(0.08), lineWidth: lw)
+                ArcShape(from: 0, to: 1).stroke(MT.shade(0.08), lineWidth: lw)
                 ArcShape(from: 0, to: t).stroke(MT.lime, lineWidth: lw)
                 ArcShape(from: max(0, t - 0.04), to: t).stroke(MT.ink, lineWidth: lw)
             }
@@ -442,7 +442,7 @@ struct GammaCard: View {
             }
             Button(action: action) {
                 Text("Chart öffnen").frame(maxWidth: .infinity).padding(.vertical, 10)
-                    .background(Capsule().fill(Color.white)).foregroundStyle(MT.ink)
+                    .background(Capsule().fill(Color.white)).foregroundStyle(MT.dark)
             }
             .buttonStyle(.soft)
             .font(.system(size: 12.5, weight: .medium))
@@ -458,7 +458,7 @@ struct GammaCard: View {
             Spacer()
             Button(action: action) {
                 Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
-                    .frame(width: 40, height: 40).background(Circle().fill(MT.lime)).foregroundStyle(MT.ink)
+                    .frame(width: 40, height: 40).background(Circle().fill(MT.lime)).foregroundStyle(MT.dark)
             }
             .buttonStyle(.soft)
         }

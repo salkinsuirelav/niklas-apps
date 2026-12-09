@@ -12,6 +12,7 @@ struct SettingsView: View {
     @AppStorage(Pref.claudeAccess) private var access = ClaudeAccess.defaultValue.rawValue
     @AppStorage(Pref.claudeModel) private var model = "claude-opus-5-5"
     @AppStorage(ChartLevel.storageKey) private var levelsOff = ""
+    @AppStorage(Appearance.key) private var appearance = Appearance.auto.rawValue
     @State private var key = ""
     @Environment(JournalStore.self) private var journal
     @State private var pickFolder = false
@@ -37,6 +38,10 @@ struct SettingsView: View {
     private var form: some View {
         Form {
             Section("Allgemein") {
+                Picker("Darstellung", selection: $appearance) {
+                    ForEach(Appearance.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+                .onChange(of: appearance) { _, v in Appearance.apply(v) }
                 Picker("Standard-Instrument", selection: $instrument) {
                     ForEach(Instrument.allCases) { Text($0.rawValue).tag($0.rawValue) }
                 }

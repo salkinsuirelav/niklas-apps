@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum AppPage: String, CaseIterable, Identifiable {
-    case overview = "Übersicht", macro = "Makro & COT", chart = "Chart", journal = "Journal", claude = "Claude"
+    case overview = "Übersicht", macro = "Makro & COT", chart = "Chart", journal = "Journal", news = "News", claude = "Claude"
     var id: String { rawValue }
     var icon: String {
         switch self {
@@ -9,6 +9,7 @@ enum AppPage: String, CaseIterable, Identifiable {
         case .macro: "globe"
         case .chart: "chart.bar"
         case .journal: "book.closed"
+        case .news: "newspaper"
         case .claude: "sparkle"
         }
     }
@@ -19,8 +20,15 @@ struct RootView: View {
     @State private var page: AppPage = .overview
     @State private var claudeAutoStart = false
     @Environment(MakroStore.self) private var store
+    @AppStorage(Appearance.key) private var appearance = Appearance.auto.rawValue
 
     var body: some View {
+        shell
+            .onAppear { Appearance.apply(appearance) }
+            .onChange(of: appearance) { _, v in Appearance.apply(v) }
+    }
+
+    @ViewBuilder private var shell: some View {
         #if os(macOS)
         VStack(spacing: 0) {
             MacHeader(page: $page)
@@ -75,6 +83,7 @@ struct RootView: View {
         case .macro: MacroPage(openClaude: openClaude)
         case .chart: ChartPage()
         case .journal: JournalPage()
+        case .news: NewsPage()
         case .claude: ClaudePage(autoStart: $claudeAutoStart)
         }
     }
@@ -162,17 +171,17 @@ struct MacHeader: View {
             HStack(spacing: 6) {
                 ForEach(AppPage.allCases) { p in
                     Button { page = p } label: {
-                        Label(p.rawValue, systemImage: p.icon)
+                        Label(p.shortName, systemImage: p.icon)
                             .font(.system(size: 13, weight: .medium))
-                            .padding(.horizontal, 16).padding(.vertical, 9)
+                            .padding(.horizontal, 14).padding(.vertical, 9)
                             .background {
                                 if page == p {
                                     Capsule().fill(MT.ink).matchedGeometryEffect(id: "pill", in: nav)
                                 } else {
-                                    Capsule().fill(Color.white.opacity(0.55))
+                                    Capsule().fill(MT.surface(0.55))
                                 }
                             }
-                            .foregroundStyle(page == p ? Color.white : MT.ink)
+                            .foregroundStyle(page == p ? MT.onInk : MT.ink)
                     }
                     .buttonStyle(.soft)
                     .focusable(false)
@@ -194,7 +203,7 @@ struct CircleButton: View {
             Image(systemName: icon).font(.system(size: 13, weight: .medium))
                 .rotationEffect(.degrees(rotation))
                 .frame(width: 36, height: 36)
-                .background(Circle().fill(Color.white.opacity(0.55)))
+                .background(Circle().fill(MT.surface(0.55)))
                 .foregroundStyle(MT.ink)
         }
         .buttonStyle(.soft)
@@ -213,7 +222,7 @@ struct PhoneHeader: View {
             InstrumentPicker()
             Button { settings = true } label: {
                 Image(systemName: "gearshape").font(.system(size: 14, weight: .medium))
-                    .frame(width: 32, height: 32).background(Circle().fill(Color.white.opacity(0.55)))
+                    .frame(width: 32, height: 32).background(Circle().fill(MT.surface(0.55)))
             }
             .buttonStyle(.soft)
         }

@@ -131,6 +131,10 @@ final class MakroStore {
     private(set) var zgHistory: [String: [ZgPoint]] = [:]
     var events: [EconEvent] = []
     var headlines: [Instrument: [Headline]] = [:]
+    /// Alle Meldungen für die News-Seite, neueste zuerst.
+    var news: [NewsItem] = []
+    var newsUpdated: Date?
+    var banks: [CentralBanks.Bank] = []
 
     var calendarError: String?
     var calendarUpdated: Date?
@@ -145,6 +149,7 @@ final class MakroStore {
     private var lastNews: Date = .distantPast
     private var lastCalendar: Date = .distantPast
     private var lastCot: Date = .distantPast
+    private var lastBanks: Date = .distantPast
 
     // MARK: Laden
 
@@ -154,7 +159,8 @@ final class MakroStore {
         async let cotLoad: Void = refreshCot()
         async let q: Void = refreshQuotes()
         async let n: Void = refreshNews()
-        _ = await (cal, cotLoad, q, n)
+        async let cb: Void = refreshBanks()
+        _ = await (cal, cotLoad, q, n, cb)
         applyCalendar()
         await refreshGamma()
         computeRisk()
@@ -179,6 +185,7 @@ final class MakroStore {
             if now.timeIntervalSince(lastNews) > 60 { await refreshNews() }
             if now.timeIntervalSince(lastGamma) > 300 { await refreshGamma() }
             if now.timeIntervalSince(lastCot) > 6 * 3600 { await refreshCot(); applyCalendar() }
+            if now.timeIntervalSince(lastBanks) > 3 * 3600 || bankWindow(now) { await refreshBanks() }
             computeRisk()
         }
     }
@@ -231,6 +238,22 @@ final class MakroStore {
         if items.isEmpty { newsError = "News nicht erreichbar"; return }
         newsError = nil
         for sym in Instrument.allCases { headlines[sym] = News.relevant(items, for: sym) }
+        news = News.feed(items)
+        newsUpdated = Date()
+    }
+
+    /// Leitzinsen höchstens alle 3 h, rund um eine Sitzung (bis 20 min danach) jede Minute.
+    private func refreshBanks() async {
+        lastBanks = Date()
+        let list = await CentralBanks.fetch()
+        if !list.isEmpty { banks = list }
+    }
+
+    private func bankWindow(_ now: Date) -> Bool {
+        now.timeIntervalSince(lastBanks) > 60 && banks.contains {
+            guard let n = $0.next else { return false }
+            return now.timeIntervalSince(n) >= 0 && now.timeIntervalSince(n) < 1200
+        }
     }
 
     private func refreshGamma() async {
