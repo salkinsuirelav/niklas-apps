@@ -263,6 +263,17 @@ final class MakroStore {
         }
     }
 
+    private func refreshNews() async {
+        lastNews = Date()
+        let items = await News.fetchAll()
+        if items.isEmpty { newsError = "News nicht erreichbar"; return }
+        newsError = nil
+        for sym in Instrument.allCases { headlines[sym] = News.relevant(items, for: sym) }
+        news = News.feed(items)
+        newsUpdated = Date()
+    }
+
+    /// Leitzinsen höchstens alle 6 h, rund um eine Sitzung (bis 20 min danach) alle 3 Minuten.
     private func refreshBanks() async {
         lastBanks = Date()
         let list = await CentralBanks.fetch()
