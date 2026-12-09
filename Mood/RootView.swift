@@ -29,9 +29,16 @@ struct RootView: View {
                 content(page)
                     .id(page)
                     .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 10)), removal: .opacity))
-                    .padding(.horizontal, 30).padding(.bottom, 24)
+                    .padding(.horizontal, 30).padding(.top, 12).padding(.bottom, 24)
             }
             .scrollIndicators(.never)
+            // Inhalt blendet unter der Kopfzeile weich aus statt hart abgeschnitten zu werden.
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 28)
+                    Color.black
+                }
+            }
             .animation(.smooth(duration: 0.3), value: page)
         }
         .background(AppBackground())

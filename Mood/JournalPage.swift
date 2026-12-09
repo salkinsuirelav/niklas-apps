@@ -8,41 +8,132 @@ import UIKit
 typealias PlatformImage = UIImage
 #endif
 
-/// Seite „Journal“: Tagesplan (mit Levels aus Mood), Trades mit Review, Strategien.
+/// Seite „Journal“: Dashboard, Tagesplan, Trades (Tabelle + Review), Kalender, Statistik, Strategien.
 struct JournalPage: View {
     @Environment(JournalStore.self) private var journal
-    @AppStorage("journalTab") private var tab = "Plan"
+    @AppStorage("journalTab") private var tab = "Dashboard"
+    @AppStorage("journalRange") private var range = JournalRange.all.rawValue
+    @AppStorage("journalAccount") private var account = ""
+
+    private static let tabs: [(String, String)] = [
+        ("Dashboard", "Dashboard"), ("Plan", "Plan"), ("Trades", "Trades"),
+        ("Kalender", "Kalender"), ("Statistik", "Statistik"), ("Strategien", "Strategien"),
+    ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: MT.gap) {
             PageTitle(title: "Journal", sub: subtitle)
-            HStack {
-                PillMenu(options: [("Plan", "Plan"), ("Trades", "Trades"), ("Strategien", "Strategien")], selection: $tab).fixedSize()
-                Spacer()
-                if let e = journal.error { Text(e).font(.system(size: 12)).foregroundStyle(MT.neg).lineLimit(2) }
-            }
+            toolbar
+            if let e = journal.error { Text(e).font(.system(size: 12)).foregroundStyle(MT.neg).lineLimit(2) }
             if journal.folder == nil {
                 FolderMissingCard()
             } else {
-                switch tab {
-                case "Trades": TradesView()
-                case "Strategien": StrategiesView()
-                default: PlanView()
-                }
+                content
             }
         }
         .task {
             while !Task.isCancelled {
                 await journal.load()
-                let s = Pref.refreshSeconds
-                try? await Task.sleep(for: .seconds(max(s, 30)))
+                try? await Task.sleep(for: .seconds(max(Pref.refreshSeconds, 30)))
             }
         }
     }
 
+    @ViewBuilder private var content: some View {
+        switch tab {
+        case "Plan": PlanView()
+        case "Trades":
+            if let id = journal.openTrade, let t = journal.trades.first(where: { $0.id == id }) {
+                TradeDetail(trade: t)
+            } else {
+                TradesTable(trades: filtered)
+            }
+        case "Kalender":
+            MonthGrid(stats: allStats, openDay: openDay)
+        case "Statistik": JournalStatistics(stats: stats, openDay: openDay)
+        case "Strategien": StrategiesView()
+        default: JournalDashboard(stats: stats)
+        }
+    }
+
+    private func openDay(_ day: String) {
+        journal.planDate = day
+        withAnimation(.snappy(duration: 0.2)) { tab = "Plan" }
+    }
+
+    // MARK: Filter
+
+    private var showsFilter: Bool { ["Dashboard", "Trades", "Statistik"].contains(tab) && journal.openTrade == nil }
+
+    private var toolbar: some View {
+        HStack(spacing: 10) {
+            #if os(macOS)
+            PillMenu(options: Self.tabs, selection: $tab).fixedSize()
+            #else
+            ScrollView(.horizontal) { PillMenu(options: Self.tabs, selection: $tab).fixedSize() }
+                .scrollIndicators(.never)
+            #endif
+            Spacer(minLength: 0)
+            if showsFilter {
+                if stats.openReviews > 0 {
+                    Text("\(stats.openReviews) Reviews offen")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(Capsule().fill(MT.amber.opacity(0.22)))
+                        .foregroundStyle(MT.ink)
+                }
+                filterMenu
+            }
+        }
+    }
+
+    private var filterMenu: some View {
+        Menu {
+            Picker("Zeitraum", selection: $range) {
+                ForEach(JournalRange.allCases) { r in Text(r.rawValue).tag(r.rawValue) }
+            }
+            if accounts.count > 1 {
+                Picker("Konto", selection: $account) {
+                    Text("Alle Konten").tag("")
+                    ForEach(accounts, id: \.self) { a in Text(a).tag(a) }
+                }
+            }
+        } label: {
+            Label(filterLabel, systemImage: "line.3.horizontal.decrease")
+                .font(.system(size: 12, weight: .medium))
+                .padding(.horizontal, 11).padding(.vertical, 6)
+                .background(Capsule().fill(Color.black.opacity(0.05)))
+                .foregroundStyle(MT.ink)
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+    }
+
+    private var filterLabel: String {
+        account.isEmpty ? range : "\(range) · \(account)"
+    }
+
+    private var accounts: [String] {
+        Array(Set(journal.trades.map(\.account).filter { !$0.isEmpty })).sorted()
+    }
+
+    private var filtered: [JournalStore.Trade] {
+        let r = JournalRange(rawValue: range) ?? .all
+        return journal.trades.filter { r.contains($0.dateNy) && (account.isEmpty || $0.account == account) }
+    }
+
+    private var stats: JournalStats {
+        JournalStats(trades: filtered, notes: journal.notes, lossLimit: journal.dailyLossLimit, maxTrades: journal.maxTradesPerDay)
+    }
+
+    /// Kalender zeigt immer alle Trades (Konto-Filter gilt trotzdem).
+    private var allStats: JournalStats {
+        JournalStats(trades: journal.trades.filter { account.isEmpty || $0.account == account },
+                     notes: journal.notes, lossLimit: journal.dailyLossLimit, maxTrades: journal.maxTradesPerDay)
+    }
+
     private var subtitle: String {
         guard journal.folder != nil else { return "Kein Journal-Ordner gewählt" }
-        return "Ordner „\(journal.folderName)“ · \(journal.trades.count) Trades vom ATAS-Indikator · \(Fmt.ago(journal.loaded))"
+        return "\(journal.trades.count) Trades vom ATAS-Indikator · \(Fmt.ago(journal.loaded))"
     }
 }
 
@@ -76,6 +167,7 @@ struct JField: View {
             TextEditor(text: $text)
                 .font(.system(size: 13.5))
                 .scrollContentBackground(.hidden)
+                .scrollIndicators(.never)
                 .padding(8)
                 .frame(minHeight: minHeight)
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.035)))
@@ -195,26 +287,33 @@ extension Dictionary where Key == String, Value == Any {
 private struct PlanView: View {
     @Environment(JournalStore.self) private var journal
     @Environment(MakroStore.self) private var store
-    @State private var date = JournalStore.nyDate()
     @State private var doc: JournalStore.Doc = [:]
     @State private var rev = 0
     @State private var loadedFor = ""
+
+    private var date: String { journal.planDate }
+    private var isToday: Bool { date == JournalStore.nyDate() }
 
     var body: some View {
         VStack(alignment: .leading, spacing: MT.gap) {
             dayBar
             #if os(macOS)
             HStack(alignment: .top, spacing: MT.gap) {
-                VStack(spacing: MT.gap) { biasCard; scenariosCard; focusCard }.frame(maxWidth: .infinity)
-                VStack(spacing: MT.gap) { moodCard; levelsCard; reviewCard }.frame(maxWidth: .infinity)
+                VStack(spacing: MT.gap) { biasCard; scenariosCard; focusCard }
+                    .frame(maxWidth: .infinity, alignment: .top)
+                    .fixedSize(horizontal: false, vertical: true)
+                VStack(spacing: MT.gap) { moodCard; levelsCard; reviewCard }
+                    .frame(maxWidth: .infinity, alignment: .top)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             #else
             moodCard; biasCard; levelsCard; scenariosCard; focusCard; reviewCard
             #endif
         }
-        .onAppear { reload() }
-        .onChange(of: date) { reload() }
-        .onChange(of: journal.loaded) { if rev == 0 { reload() } }
+        .onAppear { reload(force: true) }
+        .onChange(of: date) { reload(force: true) }
+        .onChange(of: journal.loaded) { if rev == 0 { reload(force: true) } }
+        .task(id: moodKey) { fillMoodLevels() }
         .task(id: rev) {
             guard rev > 0 else { return }
             try? await Task.sleep(for: Debounce.delay)
@@ -223,10 +322,11 @@ private struct PlanView: View {
         }
     }
 
-    private func reload() {
-        guard loadedFor != date || rev == 0 else { return }
+    private func reload(force: Bool) {
+        guard force || loadedFor != date else { return }
         doc = journal.days[date] ?? ["bias": "", "scenarios": [["if": "", "then": ""]], "levels": [Any](), "images": [String]()]
         loadedFor = date
+        fillMoodLevels()
     }
 
     private func set(_ k: String, _ v: Any) { doc[k] = v; rev += 1 }
@@ -234,13 +334,16 @@ private struct PlanView: View {
         Binding(get: { doc.str(k) }, set: { set(k, $0) })
     }
 
+    // MARK: Tag wählen
+
     private var dayBar: some View {
         HStack(spacing: 10) {
             CircleIcon("chevron.left") { shift(-1) }
             Text(dayLabel).font(.system(size: 15, weight: .semibold)).frame(minWidth: 150)
             CircleIcon("chevron.right") { shift(1) }
-            if date != JournalStore.nyDate() {
-                Button("Heute") { date = JournalStore.nyDate() }.buttonStyle(.soft).font(.system(size: 12.5, weight: .medium))
+            if !isToday {
+                Button("Heute") { rev = 0; journal.planDate = JournalStore.nyDate() }
+                    .buttonStyle(.soft).font(.system(size: 12.5, weight: .medium))
             }
             Spacer()
             Text(journal.days[date] == nil && rev == 0 ? "noch kein Plan" : "wird automatisch gespeichert")
@@ -249,30 +352,32 @@ private struct PlanView: View {
     }
 
     private var dayLabel: String {
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
-        guard let d = f.date(from: date) else { return date }
-        let o = DateFormatter(); o.locale = Locale(identifier: "de_DE"); o.dateFormat = "EEEE, d. MMMM"
+        guard let d = JournalStats.day(date) else { return date }
+        let o = DateFormatter(); o.locale = Locale(identifier: "de_DE"); o.timeZone = TimeZone(identifier: "UTC")
+        o.dateFormat = "EEEE, d. MMMM"
         return o.string(from: d)
     }
 
     private func shift(_ n: Int) {
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
-        guard let d = f.date(from: date), let n2 = Calendar.current.date(byAdding: .day, value: n, to: d) else { return }
+        guard let d = JournalStats.day(date), let n2 = Calendar.current.date(byAdding: .day, value: n, to: d) else { return }
         rev = 0
-        date = f.string(from: n2)
+        journal.planDate = JournalStats.dayF.string(from: n2)
     }
 
+    // MARK: Bias, Szenarien, Fokus
+
     private var biasCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             CardHeader(title: "Bias")
             PillMenu(options: [("long", "Long"), ("neutral", "Neutral"), ("short", "Short")],
                      selection: Binding(get: { doc.str("bias") }, set: { set("bias", $0) })).fixedSize()
-            JField(title: "Warum? (Daily, H1, Kontext)", text: text("biasWhy"), minHeight: 110)
+            JField(title: "Warum? (Daily, H1, Kontext)", text: text("biasWhy"), minHeight: 90)
             JField(title: "Invalidierung", text: text("invalidation"), minHeight: 44)
-            HStack {
+            HStack(spacing: 10) {
                 Text("Danach Flip zu").font(.system(size: 11.5, weight: .medium)).foregroundStyle(MT.muted)
                 PillMenu(options: [("long", "Long"), ("neutral", "Neutral"), ("short", "Short")],
                          selection: Binding(get: { doc.str("flip") }, set: { set("flip", $0) })).fixedSize()
+                Spacer(minLength: 0)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -287,18 +392,16 @@ private struct PlanView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 CardHeader(title: "Szenarien")
-                Button { set("scenarios", scenarios + [["if": "", "then": ""]]) } label: { Image(systemName: "plus") }.buttonStyle(.soft)
+                addButton { set("scenarios", scenarios + [["if": "", "then": ""]]) }
             }
+            if scenarios.isEmpty { hint("Noch keine Szenarien. Mit + anlegen.") }
             ForEach(scenarios.indices, id: \.self) { i in
-                HStack(alignment: .top, spacing: 8) {
-                    Text("Wenn").font(.system(size: 11.5, weight: .medium)).foregroundStyle(MT.muted).frame(width: 38, alignment: .leading).padding(.top, 8)
+                HStack(alignment: .center, spacing: 8) {
+                    label("Wenn", width: 38)
                     plainField("z. B. 27.613 hält", scenarios[i]["if"] ?? "") { v in var s = scenarios; s[i]["if"] = v; set("scenarios", s) }
-                    Text("dann").font(.system(size: 11.5, weight: .medium)).foregroundStyle(MT.muted).padding(.top, 8)
-                    plainField("Short bis …", scenarios[i]["then"] ?? "") { v in var s = scenarios; s[i]["then"] = v; set("scenarios", s) }
-                    Button { var s = scenarios; s.remove(at: i); set("scenarios", s) } label: {
-                        Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(MT.muted)
-                    }
-                    .buttonStyle(.soft).padding(.top, 8)
+                    label("dann", width: 32)
+                    plainField("Long bis …", scenarios[i]["then"] ?? "") { v in var s = scenarios; s[i]["then"] = v; set("scenarios", s) }
+                    removeButton { var s = scenarios; s.remove(at: i); set("scenarios", s) }
                 }
             }
         }
@@ -306,111 +409,140 @@ private struct PlanView: View {
         .card()
     }
 
-    private func plainField(_ prompt: String, _ value: String, _ onSet: @escaping (String) -> Void) -> some View {
-        TextField(prompt, text: Binding(get: { value }, set: onSet), axis: .vertical)
-            .textFieldStyle(.plain).font(.system(size: 13.5))
-            .padding(8).background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.035)))
-    }
-
     private var focusCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             CardHeader(title: "Plan & Fokus")
-            JField(title: "Plan (News, Zeiten, was ich heute will)", text: text("plan"), minHeight: 70)
+            JField(title: "Plan (Zeiten, was ich heute will)", text: text("plan"), minHeight: 70)
             JField(title: "Fokus / Regeln für heute", text: text("focus"), minHeight: 70)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
     }
 
-    // Mood-Kontext: Bias, Risk Tone, Gamma-Levels, Termine – mit einem Klick in die Levels.
-    private var moodLevels: [(String, Double)] {
-        guard let g = store.currentGamma else { return [] }
-        var l: [(String, Double)] = []
-        if let zg = g.zeroGamma { l.append(("Zero Gamma", zg)) }
-        l.append(("Call Wall", g.callWall))
-        l.append(("Put Wall", g.putWall))
-        if let v = g.majorPos { l.append(("Major +", v)) }
-        if let v = g.majorNeg { l.append(("Major −", v)) }
-        if let m = g.move1 { l.append(("1T +", g.spot + m)); l.append(("1T −", g.spot - m)) }
-        return l
-    }
+    // MARK: Mood-Kontext (klein): Bias, Risk Tone, Termine
 
     private var moodCard: some View {
         let b = store.bias[store.instrument]
-        let events = store.events(in: .today, minStars: 3)
-        return VStack(alignment: .leading, spacing: 10) {
-            CardHeader(title: "Mood · \(store.instrument.rawValue)", dark: true)
-            HStack(spacing: 18) {
-                stat("Makro-Bias", b.map { "\($0.label) \(Fmt.signed(Double($0.total)))" } ?? "–")
-                stat("Risk Tone", "\(Fmt.signed(Double(store.risk.value)))")
-                stat("Termine ★★★", events.isEmpty ? "keine" : "\(events.count)")
+        let events = isToday ? store.events(in: .today, minStars: 2) : []
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Mood · \(store.instrument.rawValue)").font(.system(size: 13, weight: .medium)).foregroundStyle(MT.darkMuted)
+                Spacer()
+                if let g = store.currentGamma, let zg = g.zeroGamma {
+                    Text(g.spot >= zg ? "über Zero Gamma" : "unter Zero Gamma")
+                        .font(.system(size: 11, weight: .semibold))
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Capsule().fill(g.spot >= zg ? MT.lime : Color.white.opacity(0.14)))
+                        .foregroundStyle(g.spot >= zg ? MT.dark : .white)
+                }
             }
-            ForEach(events.prefix(3)) { e in
-                Text("\(Fmt.time(e.date))  \(e.name)").font(.system(size: 12)).foregroundStyle(MT.darkMuted).lineLimit(1)
+            HStack(alignment: .top, spacing: 22) {
+                stat("Makro-Bias", b?.label ?? "–", b.map { Fmt.signed(Double($0.total)) })
+                stat("Risk Tone", store.risk.label, Fmt.signed(Double(store.risk.value)))
+                Spacer(minLength: 0)
             }
-            if !moodLevels.isEmpty {
-                FlowLayout(spacing: 6) {
-                    ForEach(moodLevels.indices, id: \.self) { i in
-                        Text("\(moodLevels[i].0) \(Fmt.num(moodLevels[i].1))").font(.system(size: 11.5, weight: .medium))
-                            .padding(.horizontal, 9).padding(.vertical, 5)
-                            .background(Capsule().fill(Color.white.opacity(0.1))).foregroundStyle(.white)
+            if isToday {
+                Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+                if events.isEmpty {
+                    Text("Heute keine Termine ★★ oder ★★★").font(.system(size: 12)).foregroundStyle(MT.darkMuted)
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(events.prefix(6)) { e in
+                            HStack(spacing: 8) {
+                                Text(Fmt.time(e.date)).font(.system(size: 12, weight: .medium)).monospacedDigit()
+                                    .foregroundStyle(.white).frame(width: 42, alignment: .leading)
+                                Text(String(repeating: "★", count: e.importance))
+                                    .font(.system(size: 9)).foregroundStyle(e.importance >= 3 ? MT.lime : MT.darkMuted)
+                                    .frame(width: 26, alignment: .leading)
+                                Text(e.name).font(.system(size: 12)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                            }
+                        }
                     }
                 }
-                Button {
-                    var lv = levels.filter { $0["source"] as? String != "mood" }
-                    lv += moodLevels.map { ["label": $0.0, "price": ($0.1 * 4).rounded() / 4, "source": "mood"] as [String: Any] }
-                    set("levels", lv)
-                    if doc.str("bias").isEmpty, let b { set("bias", b.label.lowercased()) }
-                } label: {
-                    Label("In den Plan übernehmen", systemImage: "arrow.down.doc")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(Capsule().fill(MT.lime)).foregroundStyle(MT.dark)
-                }
-                .buttonStyle(.soft)
-            } else {
-                Text(store.gammaError ?? "Gamma-Levels laden …").font(.system(size: 12)).foregroundStyle(MT.darkMuted)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card(.dark)
     }
 
-    private func stat(_ t: String, _ v: String) -> some View {
+    private func stat(_ t: String, _ v: String, _ sub: String?) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(t).font(.system(size: 11)).foregroundStyle(MT.darkMuted)
-            Text(v).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(v).font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
+                if let sub { Text(sub).font(.system(size: 11.5)).foregroundStyle(MT.darkMuted).monospacedDigit() }
+            }
         }
     }
 
+    // MARK: Levels: Mood automatisch, eigene separat
+
     private var levels: [[String: Any]] { doc["levels"] as? [[String: Any]] ?? [] }
+    private var moodStored: [[String: Any]] { levels.filter { $0["source"] as? String == "mood" } }
+    private var ownIdx: [Int] { levels.indices.filter { levels[$0]["source"] as? String != "mood" } }
+
+    /// Aktuelle Mood-Levels (nur für heute sinnvoll), auf Viertelpunkte gerundet.
+    private var moodLevels: [(String, Double)] {
+        guard isToday, let g = store.currentGamma else { return [] }
+        var l: [(String, Double)] = []
+        if let zg = g.zeroGamma { l.append(("Zero Gamma", zg)) }
+        l.append(("Call Wall", g.callWall))
+        l.append(("Put Wall", g.putWall))
+        if let v = g.majorPos { l.append(("Major +", v)) }
+        if let v = g.majorNeg { l.append(("Major −", v)) }
+        if let m = g.move1 { l.append(("Move 1T +", g.spot + m)); l.append(("Move 1T −", g.spot - m)) }
+        return l.map { ($0.0, ($0.1 * 4).rounded() / 4) }
+    }
+
+    private var moodKey: String { moodLevels.map { "\($0.0)=\($0.1)" }.joined(separator: "|") + "@" + date }
+
+    /// Trägt die Mood-Levels automatisch ein (ersetzt nur Einträge mit source = mood).
+    private func fillMoodLevels() {
+        let fresh = moodLevels
+        guard !fresh.isEmpty, loadedFor == date else { return }
+        let old = moodStored.map { "\($0["label"] as? String ?? "")=\((($0["price"] as? NSNumber)?.doubleValue ?? 0))" }
+        guard old != fresh.map({ "\($0.0)=\($0.1)" }) else { return }
+        let own = levels.filter { $0["source"] as? String != "mood" }
+        set("levels", fresh.map { ["label": $0.0, "price": $0.1, "source": "mood"] as [String: Any] } + own)
+        if doc.str("bias").isEmpty, let b = store.bias[store.instrument] { set("bias", b.label.lowercased()) }
+    }
 
     private var levelsCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                CardHeader(title: "Levels")
-                Button { set("levels", levels + [["label": "", "price": 0.0]]) } label: { Image(systemName: "plus") }.buttonStyle(.soft)
-            }
-            if levels.isEmpty {
-                Text("Noch keine Levels. Oben „In den Plan übernehmen“ oder eigene mit + anlegen.")
-                    .font(.system(size: 12.5)).foregroundStyle(MT.muted)
-            }
-            ForEach(levels.indices, id: \.self) { i in
-                HStack(spacing: 8) {
-                    plainField("Name", levels[i]["label"] as? String ?? "") { v in var l = levels; l[i]["label"] = v; set("levels", l) }
-                    TextField("Preis", value: Binding(get: { (levels[i]["price"] as? NSNumber)?.doubleValue ?? 0 },
-                                                       set: { v in var l = levels; l[i]["price"] = v; set("levels", l) }),
-                              format: .number.precision(.fractionLength(0...2)))
-                        .textFieldStyle(.plain).font(.system(size: 13.5, weight: .medium)).monospacedDigit()
-                        .frame(width: 100)
-                        .padding(8).background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.035)))
-                    if levels[i]["source"] as? String == "mood" {
-                        Image(systemName: "sparkle").font(.system(size: 10)).foregroundStyle(MT.muted).help("aus Mood")
+        VStack(alignment: .leading, spacing: 12) {
+            CardHeader(title: "Levels")
+            // Mood
+            VStack(alignment: .leading, spacing: 6) {
+                label("Aus Mood · automatisch", width: nil)
+                if moodStored.isEmpty {
+                    hint(isToday ? (store.gammaError ?? "Gamma-Levels laden …") : "Für diesen Tag wurden keine Mood-Levels gespeichert.")
+                } else {
+                    ForEach(moodStored.indices, id: \.self) { i in
+                        levelRow(moodStored[i]["label"] as? String ?? "", (moodStored[i]["price"] as? NSNumber)?.doubleValue ?? 0)
                     }
-                    Button { var l = levels; l.remove(at: i); set("levels", l) } label: {
-                        Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(MT.muted)
+                }
+            }
+            Rectangle().fill(MT.line).frame(height: 1)
+            // Eigene
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    label("Eigene", width: nil)
+                    Spacer()
+                    addButton { set("levels", levels + [["label": "", "price": 0.0]]) }
+                }
+                if ownIdx.isEmpty { hint("Eigene Levels (PDH, VAH, POC …) mit + hinzufügen.") }
+                ForEach(ownIdx, id: \.self) { i in
+                    HStack(spacing: 8) {
+                        plainField("Name", levels[i]["label"] as? String ?? "") { v in var l = levels; l[i]["label"] = v; set("levels", l) }
+                        TextField("Preis", value: Binding(get: { (levels[i]["price"] as? NSNumber)?.doubleValue ?? 0 },
+                                                           set: { v in var l = levels; l[i]["price"] = v; set("levels", l) }),
+                                  format: .number.precision(.fractionLength(0...2)))
+                            .textFieldStyle(.plain).font(.system(size: 13.5, weight: .medium)).monospacedDigit()
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 96)
+                            .padding(.horizontal, 10).padding(.vertical, 8)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.035)))
+                        removeButton { var l = levels; l.remove(at: i); set("levels", l) }
                     }
-                    .buttonStyle(.soft)
                 }
             }
         }
@@ -418,12 +550,29 @@ private struct PlanView: View {
         .card()
     }
 
+    private func levelRow(_ name: String, _ price: Double) -> some View {
+        let spot = isToday ? store.currentGamma?.spot : nil
+        return HStack(spacing: 8) {
+            Circle().fill(MT.lime).frame(width: 6, height: 6)
+            Text(name).font(.system(size: 13))
+            Spacer()
+            if let spot {
+                Text(Fmt.signed(price - spot, 0)).font(.system(size: 11.5)).foregroundStyle(MT.muted).monospacedDigit()
+            }
+            Text(Fmt.num(price, 2)).font(.system(size: 13.5, weight: .medium)).monospacedDigit()
+                .frame(minWidth: 80, alignment: .trailing)
+        }
+        .padding(.vertical, 2)
+    }
+
+    // MARK: Nach der Session
+
     private var reviewCard: some View {
         let today = journal.trades.filter { $0.dateNy == date }
         let net = today.map(\.netUsd).reduce(0, +)
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 14) {
             CardHeader(title: "Nach der Session")
-            HStack(spacing: 18) {
+            HStack(spacing: 24) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Trades").font(.system(size: 11)).foregroundStyle(MT.muted)
                     Text("\(today.count)\(journal.maxTradesPerDay.map { " / \($0)" } ?? "")").font(.system(size: 17, weight: .semibold))
@@ -431,24 +580,60 @@ private struct PlanView: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Netto").font(.system(size: 11)).foregroundStyle(MT.muted)
-                    Text("\(Fmt.signed(net, 2)) $").font(.system(size: 17, weight: .semibold)).foregroundStyle(net < 0 ? MT.neg : MT.pos)
+                    Text(Money.usd(net, 2)).font(.system(size: 17, weight: .semibold)).foregroundStyle(Money.color(net))
                 }
                 Spacer()
             }
-            HStack {
-                Text("Plan befolgt").font(.system(size: 11.5, weight: .medium)).foregroundStyle(MT.muted)
-                PillMenu(options: [("ja", "Ja"), ("teilweise", "Teilweise"), ("nein", "Nein")],
-                         selection: Binding(get: { doc.str("followed") }, set: { set("followed", $0) })).fixedSize()
-            }
-            HStack {
-                Text("Bias war").font(.system(size: 11.5, weight: .medium)).foregroundStyle(MT.muted)
-                PillMenu(options: [("richtig", "Richtig"), ("falsch", "Falsch")],
-                         selection: Binding(get: { doc.str("biasResult") }, set: { set("biasResult", $0) })).fixedSize()
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+                GridRow {
+                    label("Plan befolgt", width: nil)
+                    PillMenu(options: [("ja", "Ja"), ("teilweise", "Teilweise"), ("nein", "Nein")],
+                             selection: Binding(get: { doc.str("followed") }, set: { set("followed", $0) })).fixedSize()
+                }
+                GridRow {
+                    label("Bias war", width: nil)
+                    PillMenu(options: [("richtig", "Richtig"), ("falsch", "Falsch")],
+                             selection: Binding(get: { doc.str("biasResult") }, set: { set("biasResult", $0) })).fixedSize()
+                }
             }
             JField(title: "Review", text: text("review"), minHeight: 90)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
+    }
+
+    // MARK: Kleine Bausteine
+
+    private func label(_ t: String, width: CGFloat?) -> some View {
+        Text(t).font(.system(size: 11.5, weight: .medium)).foregroundStyle(MT.muted)
+            .frame(width: width, alignment: .leading)
+    }
+
+    private func hint(_ t: String) -> some View {
+        Text(t).font(.system(size: 12.5)).foregroundStyle(MT.muted)
+    }
+
+    private func addButton(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "plus").font(.system(size: 11, weight: .semibold))
+                .frame(width: 26, height: 26).background(Circle().fill(Color.black.opacity(0.05)))
+        }
+        .buttonStyle(.soft)
+    }
+
+    private func removeButton(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "xmark").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(MT.muted)
+                .frame(width: 24, height: 24)
+        }
+        .buttonStyle(.soft)
+    }
+
+    private func plainField(_ prompt: String, _ value: String, _ onSet: @escaping (String) -> Void) -> some View {
+        TextField(prompt, text: Binding(get: { value }, set: onSet), axis: .vertical)
+            .textFieldStyle(.plain).font(.system(size: 13.5))
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.035)))
     }
 }
 
@@ -462,254 +647,6 @@ struct CircleIcon: View {
                 .frame(width: 28, height: 28).background(Circle().fill(Color.black.opacity(0.05)))
         }
         .buttonStyle(.soft)
-    }
-}
-
-// MARK: - Trades
-
-private struct TradesView: View {
-    @Environment(JournalStore.self) private var journal
-    @State private var selected: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: MT.gap) {
-            StatsStrip()
-            #if os(macOS)
-            HStack(alignment: .top, spacing: MT.gap) {
-                list.frame(width: 460)
-                if let id = selected ?? journal.trades.first?.id, let t = journal.trades.first(where: { $0.id == id }) {
-                    TradeDetail(trade: t).id(t.id)
-                } else {
-                    Text("Noch keine Trades. Der ATAS-Indikator legt sie automatisch an.")
-                        .font(.system(size: 13)).foregroundStyle(MT.muted).frame(maxWidth: .infinity).card()
-                }
-            }
-            #else
-            list
-            #endif
-        }
-        #if os(iOS)
-        .sheet(item: Binding(get: { selected.map { SelectedId(id: $0) } }, set: { selected = $0?.id })) { s in
-            if let t = journal.trades.first(where: { $0.id == s.id }) {
-                ScrollView { TradeDetail(trade: t).padding(16) }.background(AppBackground())
-            }
-        }
-        #endif
-    }
-
-    struct SelectedId: Identifiable { var id: String }
-
-    private var list: some View {
-        VStack(alignment: .leading, spacing: MT.gap) {
-            ForEach(journal.tradesByDay.prefix(30)) { group in
-                VStack(alignment: .leading, spacing: 4) {
-                    dayHeader(group.day, group.trades)
-                    ForEach(group.trades) { t in row(t) }
-                }
-                .card()
-            }
-        }
-    }
-
-    private func dayHeader(_ day: String, _ trades: [JournalStore.Trade]) -> some View {
-        let net = trades.map(\.netUsd).reduce(0, +)
-        let wins = trades.filter { $0.netUsd > 0 }.count
-        let tooMany = journal.maxTradesPerDay.map { trades.count > $0 } ?? false
-        let limitHit = journal.dailyLossLimit.map { net <= -$0 } ?? false
-        return HStack(spacing: 8) {
-            Text(day).font(.system(size: 14, weight: .semibold))
-            if tooMany { tag("zu viele Trades") }
-            if limitHit { tag("Verlustlimit") }
-            Spacer()
-            Text("\(trades.count) · \(wins * 100 / max(trades.count, 1)) %").font(.system(size: 12)).foregroundStyle(MT.muted)
-            Text("\(Fmt.signed(net, 0)) $").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(net < 0 ? MT.neg : MT.pos)
-        }
-        .padding(.bottom, 4)
-    }
-
-    private func tag(_ t: String) -> some View {
-        Text(t).font(.system(size: 10.5, weight: .semibold)).padding(.horizontal, 7).padding(.vertical, 3)
-            .background(Capsule().fill(MT.neg.opacity(0.12))).foregroundStyle(MT.neg)
-    }
-
-    private func row(_ t: JournalStore.Trade) -> some View {
-        let note = journal.notes[t.id] ?? [:]
-        let isSel = (selected ?? journal.trades.first?.id) == t.id
-        return Button { selected = t.id } label: {
-            HStack(spacing: 10) {
-                Text(String(t.timeNy.prefix(5))).font(.system(size: 12.5)).monospacedDigit().foregroundStyle(MT.muted)
-                Text(t.long ? "Long" : "Short").font(.system(size: 11, weight: .semibold))
-                    .padding(.horizontal, 7).padding(.vertical, 3)
-                    .background(Capsule().fill((t.long ? MT.pos : MT.neg).opacity(0.12)))
-                    .foregroundStyle(t.long ? MT.pos : MT.neg)
-                Text(note.str("setup").isEmpty ? "ohne Review" : note.str("setup"))
-                    .font(.system(size: 12.5)).foregroundStyle(note.str("setup").isEmpty ? MT.muted : MT.ink).lineLimit(1)
-                if !note.str("grade").isEmpty {
-                    Text(note.str("grade")).font(.system(size: 11, weight: .bold)).frame(width: 20, height: 20)
-                        .background(Circle().fill(Color.black.opacity(0.06)))
-                }
-                Spacer()
-                Text("\(Fmt.signed(t.points, 2)) P").font(.system(size: 12)).monospacedDigit().foregroundStyle(MT.muted)
-                Text("\(Fmt.signed(t.netUsd, 0)) $").font(.system(size: 13, weight: .semibold)).monospacedDigit()
-                    .foregroundStyle(t.netUsd < 0 ? MT.neg : MT.pos).frame(width: 64, alignment: .trailing)
-            }
-            .padding(.vertical, 7).padding(.horizontal, 8)
-            .background(RoundedRectangle(cornerRadius: 10).fill(isSel ? Color.black.opacity(0.05) : .clear))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.soft)
-    }
-}
-
-/// Kennzahlen über alle Trades im Ordner, plus Netto je Setup.
-private struct StatsStrip: View {
-    @Environment(JournalStore.self) private var journal
-    var body: some View {
-        let t = journal.trades
-        let net = t.map(\.netUsd).reduce(0, +)
-        let wins = t.filter { $0.netUsd > 0 }
-        let losses = t.filter { $0.netUsd < 0 }
-        let avgWin = wins.isEmpty ? 0 : wins.map(\.netUsd).reduce(0, +) / Double(wins.count)
-        let avgLoss = losses.isEmpty ? 0 : losses.map(\.netUsd).reduce(0, +) / Double(losses.count)
-        let reviewed = t.filter { !(journal.notes[$0.id]?.str("setup").isEmpty ?? true) }.count
-        var bySetup: [String: Double] = [:]
-        for x in t { bySetup[journal.notes[x.id]?.str("setup") ?? "", default: 0] += x.netUsd }
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 28) {
-                kpi("Netto", "\(Fmt.signed(net, 0)) $", net < 0 ? MT.neg : MT.pos)
-                kpi("Trades", "\(t.count)", MT.ink)
-                kpi("Trefferquote", "\(wins.count * 100 / max(t.count, 1)) %", MT.ink)
-                kpi("Ø Gewinn / Verlust", "\(Fmt.num(avgWin)) / \(Fmt.num(abs(avgLoss))) $", MT.ink)
-                kpi("Reviewt", "\(reviewed) / \(t.count)", reviewed < t.count ? MT.amber : MT.pos)
-                Spacer()
-            }
-            if bySetup.count > 1 {
-                FlowLayout(spacing: 6) {
-                    let rows = bySetup.sorted { $0.value > $1.value }
-                    ForEach(rows.indices, id: \.self) { i in
-                        let k = rows[i].key, v = rows[i].value
-                        Text("\(k.isEmpty ? "ohne Setup" : k) \(Fmt.signed(v, 0)) $").font(.system(size: 11.5, weight: .medium))
-                            .padding(.horizontal, 9).padding(.vertical, 5)
-                            .background(Capsule().fill((v < 0 ? MT.neg : MT.pos).opacity(0.1)))
-                            .foregroundStyle(v < 0 ? MT.neg : MT.pos)
-                    }
-                }
-            }
-        }
-        .card()
-    }
-
-    private func kpi(_ t: String, _ v: String, _ c: Color) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(t).font(.system(size: 11)).foregroundStyle(MT.muted)
-            Text(v).font(.system(size: 18, weight: .semibold)).foregroundStyle(c).monospacedDigit()
-        }
-    }
-}
-
-private struct TradeDetail: View {
-    @Environment(JournalStore.self) private var journal
-    var trade: JournalStore.Trade
-    @State private var doc: JournalStore.Doc = [:]
-    @State private var rev = 0
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: MT.gap) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text("\(trade.long ? "Long" : "Short") \(trade.instrument)").font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(trade.long ? MT.pos : MT.neg)
-                    Text("\(trade.dateNy) · \(trade.timeNy) NY").font(.system(size: 12.5)).foregroundStyle(MT.muted)
-                    Spacer()
-                    Text("\(Fmt.signed(trade.netUsd, 2)) $").font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(trade.netUsd < 0 ? MT.neg : MT.pos)
-                }
-                FlowLayout(spacing: 16) {
-                    metric("Einstieg → Ausstieg", "\(Fmt.num(trade.entry, 2)) → \(Fmt.num(trade.exit, 2))")
-                    metric("Kontrakte", Fmt.num(trade.qty))
-                    metric("Punkte", Fmt.signed(trade.points, 2))
-                    if let r = trade.r { metric("R", Fmt.signed(r, 2)) }
-                    if let v = trade.mae { metric("MAE", Fmt.num(v, 2)) }
-                    if let v = trade.mfe { metric("MFE", Fmt.num(v, 2)) }
-                    if let v = trade.minSinceOpen { metric("Min. nach Open", Fmt.num(v)) }
-                    if let v = trade.vwapSide { metric("VWAP", v) }
-                    if let v = trade.rangePos { metric("Tagesrange", "\(Fmt.num(v)) %") }
-                }
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Einstieg").font(.system(size: 11)).foregroundStyle(MT.muted)
-                        JournalImage(url: trade.shotEntry.flatMap(journal.imageURL))
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Ausstieg").font(.system(size: 11)).foregroundStyle(MT.muted)
-                        JournalImage(url: trade.shotExit.flatMap(journal.imageURL))
-                    }
-                }
-            }
-            .card()
-
-            VStack(alignment: .leading, spacing: 14) {
-                CardHeader(title: "Review")
-                label("Setup")
-                Chips(options: journal.setups, selected: [doc.str("setup")]) { o in set("setup", doc.str("setup") == o ? "" : o) }
-                if !checklist.isEmpty {
-                    label("Checkliste \(doc.str("setup"))")
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(checklist, id: \.self) { c in
-                            let on = doc.strs("checks").contains(c)
-                            Button { toggleList("checks", c) } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? MT.pos : MT.muted)
-                                    Text(c).font(.system(size: 13)).foregroundStyle(MT.ink)
-                                }
-                            }
-                            .buttonStyle(.soft)
-                        }
-                    }
-                }
-                HStack(spacing: 24) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        label("Nach Regeln?")
-                        PillMenu(options: [("ja", "Ja"), ("nein", "Nein")], selection: binding("rule")).fixedSize()
-                    }
-                    VStack(alignment: .leading, spacing: 6) {
-                        label("Note")
-                        PillMenu(options: ["A", "B", "C", "D"].map { ($0, $0) }, selection: binding("grade")).fixedSize()
-                    }
-                }
-                label("Emotion")
-                Chips(options: journal.emotions, selected: [doc.str("emotion")], tint: MT.amber) { o in set("emotion", doc.str("emotion") == o ? "" : o) }
-                label("Fehler")
-                Chips(options: journal.mistakes, selected: Set(doc.strs("mistakes")), tint: MT.neg) { o in toggleList("mistakes", o) }
-                JField(title: "These: Warum bin ich rein?", text: binding("thesis"), minHeight: 60)
-                JField(title: "Lektion", text: binding("lesson"), minHeight: 60)
-            }
-            .card()
-        }
-        .onAppear { doc = journal.notes[trade.id] ?? [:] }
-        .task(id: rev) {
-            guard rev > 0 else { return }
-            try? await Task.sleep(for: Debounce.delay)
-            guard !Task.isCancelled else { return }
-            journal.saveNote(trade.id, doc)
-        }
-    }
-
-    private var checklist: [String] { journal.checklist(for: doc.str("setup")) }
-
-    private func set(_ k: String, _ v: Any) { doc[k] = v; rev += 1 }
-    private func binding(_ k: String) -> Binding<String> { Binding(get: { doc.str(k) }, set: { set(k, $0) }) }
-    private func toggleList(_ k: String, _ v: String) {
-        var l = doc.strs(k)
-        if let i = l.firstIndex(of: v) { l.remove(at: i) } else { l.append(v) }
-        set(k, l)
-    }
-    private func label(_ t: String) -> some View { Text(t).font(.system(size: 11.5, weight: .medium)).foregroundStyle(MT.muted) }
-    private func metric(_ t: String, _ v: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(t).font(.system(size: 11)).foregroundStyle(MT.muted)
-            Text(v).font(.system(size: 13.5, weight: .medium)).monospacedDigit()
-        }
     }
 }
 

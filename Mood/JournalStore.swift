@@ -25,7 +25,27 @@ final class JournalStore {
         var rangePos: Double?
         var shotEntry: String?
         var shotExit: String?
+        var account = ""
+        var open: Date?
+        var close: Date?
+        var fees: Double = 0
+        var riskPoints: Double?
+        var bars: [MiniBar] = []
         var long: Bool { side.lowercased() == "long" }
+        var minutes: Double? { open.flatMap { o in close.map { $0.timeIntervalSince(o) / 60 } } }
+        var win: Bool { netUsd > 0 }
+        /// Minuten seit Mitternacht in New York (aus „HH:mm:ss“).
+        var minuteOfDay: Int {
+            let p = timeNy.split(separator: ":").compactMap { Int($0) }
+            return p.count >= 2 ? p[0] * 60 + p[1] : 0
+        }
+    }
+
+    /// Kerze aus dem Trade-Chart des ATAS-Indikators (Renko o. Ä.).
+    struct MiniBar: Sendable, Identifiable {
+        var id: Int
+        var t: Date
+        var o: Double, h: Double, l: Double, c: Double
     }
 
     typealias Doc = [String: Any]
@@ -43,6 +63,9 @@ final class JournalStore {
     private(set) var settings: Doc = [:]
     private(set) var loaded: Date?
     var error: String?
+    /// Tag, den Plan zeigt (Kalender springt hierher), und offener Trade im Detail.
+    var planDate = JournalStore.nyDate()
+    var openTrade: String?
 
     init() { resolveFolder() }
 
@@ -132,6 +155,20 @@ final class JournalStore {
             return (try? JSONSerialization.jsonObject(with: d)) as? Doc
         }
         func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
+        let isoF = ISO8601DateFormatter()
+        isoF.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let isoP = ISO8601DateFormatter()
+        func iso(_ s: String) -> Date? { isoF.date(from: s) ?? isoP.date(from: s) }
+        func bars(_ chart: Doc?) -> [MiniBar] {
+            guard let raw = chart?["bars"] as? [[Any]] else { return [] }
+            var out: [MiniBar] = []
+            for (i, b) in raw.enumerated() where b.count >= 5 {
+                guard let ts = b[0] as? String, let t = iso(ts),
+                      let o = num(b[1]), let h = num(b[2]), let l = num(b[3]), let c = num(b[4]) else { continue }
+                out.append(MiniBar(id: i, t: t, o: o, h: h, l: l, c: c))
+            }
+            return out
+        }
 
         guard fm.fileExists(atPath: folder.path) else { throw CocoaError(.fileNoSuchFile) }
         var trades: [Trade] = []
@@ -150,7 +187,11 @@ final class JournalStore {
                 r: num(d["r"]), stop: num(d["stop"]), mae: num(d["mae"]), mfe: num(d["mfe"]),
                 minSinceOpen: num(d["minSinceOpen"]),
                 vwapSide: ctx["vwapSide"] as? String, rangePos: num(ctx["rangePos"]),
-                shotEntry: shots["entry"] as? String, shotExit: shots["exit"] as? String))
+                shotEntry: shots["entry"] as? String, shotExit: shots["exit"] as? String,
+                account: d["account"] as? String ?? "",
+                open: (d["openUtc"] as? String).flatMap(iso), close: (d["closeUtc"] as? String).flatMap(iso),
+                fees: num(d["fees"]) ?? 0, riskPoints: num(d["riskPoints"]),
+                bars: bars(d["chart"] as? Doc)))
         }
         trades.sort { ($0.dateNy, $0.timeNy) > ($1.dateNy, $1.timeNy) }
         var notes: [String: Doc] = [:]
