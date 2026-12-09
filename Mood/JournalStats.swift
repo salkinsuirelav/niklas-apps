@@ -160,15 +160,18 @@ struct ArcGauge: View {
 struct RadarChart: View {
     var axes: [(String, Double)]
     var body: some View {
-        GeometryReader { geo in
-            let c = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
-            let r = min(geo.size.width, geo.size.height) / 2 - 34
-            let n = max(axes.count, 3)
-            func pt(_ i: Int, _ f: Double) -> CGPoint {
-                let a = -Double.pi / 2 + Double(i) / Double(n) * 2 * .pi
-                return CGPoint(x: c.x + CGFloat(cos(a) * f) * r, y: c.y + CGFloat(sin(a) * f) * r)
-            }
-            ZStack {
+        GeometryReader { geo in chart(geo.size) }
+    }
+
+    private func chart(_ size: CGSize) -> some View {
+        let c = CGPoint(x: size.width / 2, y: size.height / 2)
+        let r = min(size.width, size.height) / 2 - 34
+        let n = max(axes.count, 3)
+        func pt(_ i: Int, _ f: Double) -> CGPoint {
+            let a = -Double.pi / 2 + Double(i) / Double(n) * 2 * .pi
+            return CGPoint(x: c.x + CGFloat(cos(a) * f) * r, y: c.y + CGFloat(sin(a) * f) * r)
+        }
+        return ZStack {
                 ForEach([0.33, 0.66, 1.0], id: \.self) { f in
                     Path { p in
                         for i in 0..<n { i == 0 ? p.move(to: pt(i, f)) : p.addLine(to: pt(i, f)) }
@@ -191,7 +194,6 @@ struct RadarChart: View {
                         .position(pt(i, 1.28))
                 }
             }
-        }
     }
 }
 
