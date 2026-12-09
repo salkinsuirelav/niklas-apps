@@ -68,13 +68,17 @@ extension News {
         return i.hint ?? .maerkte
     }
 
+    /// Ratgeber, Promis, Gesundheit (v. a. MarketWatch/CNBC-Topstories): kein Markt-Thema.
+    static let lifestyle = #"\bI[’']m \d{2}\b|\bwe[’']re \d{2}\b|my (wife|husband|mortgage|son|daughter|mother|father|parents|boyfriend|girlfriend|sister|brother)|retire(d|ment)\b.*\?|should I\b|\bsells? .*\b(home|house|mansion|estate)\b|celebrity|\bfda\b|patients?\b|treatment|recipe|wedding|divorce|lottery"#
+
     /// Alle Feeds → eine Liste ohne Doppelte (gleicher Link oder Titel), neueste zuerst.
     static func feed(_ items: [Item], now: Date = Date()) -> [NewsItem] {
         var seen = Set<String>()
         return items.sorted { $0.time > $1.time }.compactMap { i -> NewsItem? in
             let key = i.title.lowercased().filter { $0.isLetter || $0.isNumber }
             guard !key.isEmpty, seen.insert(key).inserted, i.link.isEmpty || seen.insert(i.link).inserted,
-                  i.title.range(of: prNoise, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
+                  i.title.range(of: prNoise, options: [.regularExpression, .caseInsensitive]) == nil,
+                  i.title.range(of: lifestyle, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
             let official = i.source == "Federal Reserve" || i.source == "EZB"
             let fresh = now.timeIntervalSince(i.time) < (official ? 3 * 3600 : 45 * 60)
             let hot = official || i.title.range(of: breakingPattern, options: [.regularExpression, .caseInsensitive]) != nil

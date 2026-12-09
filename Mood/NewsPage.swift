@@ -26,10 +26,12 @@ struct NewsPage: View {
                     }
                     latest
                 }
+                // Nur so hoch wie der Inhalt (Karten strecken sich sonst auf die Höhe der Meldungsliste).
                 VStack(spacing: MT.gap) {
                     CentralBanksCard()
                     KeyEventsCard()
                 }
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(width: 330)
             }
             #else
