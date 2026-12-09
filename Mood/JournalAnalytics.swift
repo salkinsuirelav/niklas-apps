@@ -139,18 +139,31 @@ struct JournalDashboard: View {
         let m = max(cells.values.map(abs).max() ?? 1, 1)
         return VStack(alignment: .leading, spacing: 12) {
             CardHeader(title: "Wochentag × Uhrzeit (NY)")
-            Chart {
+            Grid(alignment: .leading, horizontalSpacing: 3, verticalSpacing: 3) {
                 ForEach(0..<5, id: \.self) { d in
+                    GridRow {
+                        Text(days[d]).font(.system(size: 11, weight: .medium)).foregroundStyle(MT.muted)
+                            .frame(width: 22, alignment: .leading)
+                        ForEach(0..<14, id: \.self) { sl in
+                            let v = cells["\(d)|\(sl)"] ?? 0
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(v == 0 ? Color.black.opacity(0.04) : (v > 0 ? MT.pos : MT.neg).opacity(0.2 + 0.7 * abs(v) / m))
+                                .frame(maxWidth: .infinity).frame(height: 28)
+                                .help(v == 0 ? "" : "\(days[d]) \(String(format: "%02d:%02d", 8 + sl / 2, sl % 2 * 30)) · \(Money.usd(v))")
+                        }
+                    }
+                }
+                GridRow {
+                    Color.clear.frame(width: 22, height: 1)
                     ForEach(0..<14, id: \.self) { sl in
-                        let v = cells["\(d)|\(sl)"] ?? 0
-                        RectangleMark(x: .value("Zeit", String(format: "%02d:%02d", 8 + sl / 2, sl % 2 * 30)), y: .value("Tag", days[d]), width: .ratio(0.9), height: .ratio(0.85))
-                            .foregroundStyle(v == 0 ? Color.black.opacity(0.04) : (v > 0 ? MT.pos : MT.neg).opacity(0.2 + 0.7 * abs(v) / m))
+                        Text(sl % 2 == 0 ? "\(8 + sl / 2)" : "")
+                            .font(.system(size: 10.5)).foregroundStyle(MT.muted).monospacedDigit()
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
-            .chartXAxis { AxisMarks(values: ["08:00", "09:30", "11:00", "12:30", "14:00"]) { _ in AxisValueLabel() } }
-            .frame(height: 200)
-            Text("Grün = Gewinn, Rot = Verlust, Farbe = Höhe").font(.system(size: 11)).foregroundStyle(MT.muted)
+            .frame(maxHeight: .infinity, alignment: .top)
+            Text("Halbe Stunden 8–15 Uhr NY · Grün = Gewinn, Rot = Verlust, kräftiger = mehr").font(.system(size: 11)).foregroundStyle(MT.muted)
         }
         .card()
     }
@@ -220,10 +233,9 @@ struct JournalStatistics: View {
             #else
             keyFigures(s); equity(s); setups(s); recent(s)
             #endif
-            AdaptiveRow {
-                groupCard("P&L nach Fehler", s.byMistake, empty: "Noch keine Fehler im Review markiert.")
-                groupCard("P&L nach Emotion", s.byEmotion, empty: "Noch keine Emotionen im Review markiert.")
-                groupCard("Long vs. Short", s.bySide, empty: "")
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: MT.gap, alignment: .top), count: breakdownColumns),
+                      alignment: .leading, spacing: MT.gap) {
+                ForEach(s.breakdowns) { b in breakdownCard(b) }
             }
         }
     }
@@ -375,28 +387,40 @@ struct JournalStatistics: View {
         .card()
     }
 
-    private func groupCard(_ title: String, _ groups: [JournalStats.Group], empty: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            CardHeader(title: title)
-            if groups.isEmpty {
-                Text(empty).font(.system(size: 12.5)).foregroundStyle(MT.muted)
-            }
-            let m = max(groups.map { abs($0.net) }.max() ?? 1, 1)
-            ForEach(groups.prefix(8)) { g in
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(g.name).font(.system(size: 13))
-                        Text("\(g.trades.count)×").font(.system(size: 11.5)).foregroundStyle(MT.muted)
-                        Spacer()
-                        Text(Money.usd(g.net)).font(.system(size: 13, weight: .semibold)).foregroundStyle(Money.color(g.net)).monospacedDigit()
-                    }
+    private var breakdownColumns: Int {
+        #if os(macOS)
+        3
+        #else
+        1
+        #endif
+    }
+
+    /// Auswertung einer Eigenschaft: Name, Balken (Höhe P&L), Netto, Anzahl · Winrate.
+    private func breakdownCard(_ b: JournalStats.Breakdown) -> some View {
+        let m = max(b.groups.map { abs($0.net) }.max() ?? 1, 1)
+        return VStack(alignment: .leading, spacing: 9) {
+            CardHeader(title: b.title)
+            ForEach(b.groups) { g in
+                HStack(spacing: 10) {
+                    Text(g.name).font(.system(size: 12.5)).lineLimit(1).truncationMode(.tail)
+                        .frame(width: 128, alignment: .leading)
                     GeometryReader { geo in
-                        Capsule().fill(Money.color(g.net).opacity(0.5)).frame(width: geo.size.width * CGFloat(abs(g.net) / m))
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.black.opacity(0.06))
+                            Capsule().fill(g.net >= 0 ? MT.pos.opacity(0.75) : MT.neg.opacity(0.75))
+                                .frame(width: max(geo.size.width * CGFloat(abs(g.net) / m), 4))
+                        }
                     }
-                    .frame(height: 4)
+                    .frame(height: 6)
+                    Text(Money.usd(g.net)).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Money.color(g.net))
+                        .monospacedDigit().frame(width: 66, alignment: .trailing)
+                    Text("\(g.trades.count) · \(Int((g.winRate * 100).rounded())) %").font(.system(size: 11.5)).foregroundStyle(MT.muted)
+                        .monospacedDigit().frame(width: 62, alignment: .trailing)
                 }
+                .help("\(g.name): \(g.trades.count) Trades, Winrate \(Int((g.winRate * 100).rounded())) %, \(Money.usd(g.perTrade, 2)) pro Trade")
             }
         }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .card()
     }
 }
@@ -443,10 +467,10 @@ struct MonthGrid: View {
         let green = monthDays.values.filter { $0 > 0 }.count
         let plans = journal.days.keys.filter { $0.hasPrefix(month) }.count
         let m = max(nets.values.map(abs).max() ?? 1, 1)
-        VStack(alignment: .leading, spacing: compact ? 10 : 16) {
+        VStack(alignment: .leading, spacing: compact ? 10 : 12) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(.system(size: compact ? 16 : 26, weight: .semibold)).tracking(-0.5)
+                    Text(title).font(.system(size: compact ? 16 : 22, weight: .semibold)).tracking(-0.5)
                     if !compact {
                         (Text(Money.usd(monthNet)).foregroundStyle(Money.color(monthNet))
                          + Text(" · \(monthTrades) Trades · \(green)/\(monthDays.count) grüne Tage · \(plans) Tage mit Plan").foregroundStyle(MT.muted))
@@ -457,7 +481,7 @@ struct MonthGrid: View {
                 CircleIcon("chevron.left") { shift(-1) }
                 CircleIcon("chevron.right") { shift(1) }
             }
-            Grid(horizontalSpacing: compact ? 4 : 8, verticalSpacing: compact ? 4 : 8) {
+            Grid(horizontalSpacing: compact ? 4 : 6, verticalSpacing: compact ? 4 : 6) {
                 GridRow {
                     ForEach(["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So", compact ? "W" : "Σ"], id: \.self) { d in
                         Text(d).font(.system(size: 11, weight: .medium)).foregroundStyle(MT.muted).frame(maxWidth: .infinity)
@@ -469,7 +493,7 @@ struct MonthGrid: View {
                             if let day = weeks[w][i] {
                                 dayCell(day, net: nets[day], count: byDay[day]?.count ?? 0, m: m)
                             } else {
-                                Color.clear.frame(height: compact ? 44 : 96)
+                                Color.clear.frame(height: compact ? 44 : 64)
                             }
                         }
                         weekCell(weeks[w].compactMap { $0 }, nets: nets, byDay: byDay)
@@ -485,7 +509,7 @@ struct MonthGrid: View {
         let bias = plan?.str("bias") ?? ""
         let isToday = day == JournalStore.nyDate()
         return Button { openDay(day) } label: {
-            VStack(alignment: .leading, spacing: compact ? 1 : 4) {
+            VStack(alignment: .leading, spacing: compact ? 1 : 2) {
                 HStack(spacing: 3) {
                     Text(String(Int(day.suffix(2)) ?? 0)).font(.system(size: compact ? 11 : 13, weight: .medium))
                     Spacer(minLength: 0)
@@ -503,14 +527,14 @@ struct MonthGrid: View {
                     }
                 }
                 if let net {
-                    Text(Money.usd(net)).font(.system(size: compact ? 9.5 : 15, weight: .semibold)).foregroundStyle(Money.color(net))
+                    Text(Money.usd(net)).font(.system(size: compact ? 9.5 : 14, weight: .semibold)).foregroundStyle(Money.color(net))
                         .lineLimit(1).minimumScaleFactor(0.6)
                     if !compact { Text("\(count) Trades").font(.system(size: 11)).foregroundStyle(MT.muted) }
                 }
                 Spacer(minLength: 0)
             }
-            .padding(compact ? 5 : 10)
-            .frame(maxWidth: .infinity, minHeight: compact ? 44 : 96, maxHeight: compact ? 44 : 96, alignment: .topLeading)
+            .padding(compact ? 5 : 8)
+            .frame(maxWidth: .infinity, minHeight: compact ? 44 : 64, maxHeight: compact ? 44 : 64, alignment: .topLeading)
             .background(RoundedRectangle(cornerRadius: compact ? 8 : 14)
                 .fill(net.map { ($0 >= 0 ? MT.pos : MT.neg).opacity(0.12 + 0.3 * abs($0) / m) } ?? Color.black.opacity(0.03)))
             .overlay(RoundedRectangle(cornerRadius: compact ? 8 : 14).stroke(isToday ? MT.ink.opacity(0.6) : .clear, lineWidth: 1.2))
@@ -525,14 +549,14 @@ struct MonthGrid: View {
         return VStack(alignment: .leading, spacing: 4) {
             if !compact { Text("Woche").font(.system(size: 11)).foregroundStyle(MT.muted) }
             if n > 0 {
-                Text(Money.usd(net)).font(.system(size: compact ? 9.5 : 15, weight: .semibold)).foregroundStyle(Money.color(net))
+                Text(Money.usd(net)).font(.system(size: compact ? 9.5 : 14, weight: .semibold)).foregroundStyle(Money.color(net))
                     .lineLimit(1).minimumScaleFactor(0.6)
                 if !compact { Text("\(n) Trades").font(.system(size: 11)).foregroundStyle(MT.muted) }
             }
             Spacer(minLength: 0)
         }
-        .padding(compact ? 5 : 10)
-        .frame(maxWidth: .infinity, minHeight: compact ? 44 : 96, maxHeight: compact ? 44 : 96, alignment: .topLeading)
+        .padding(compact ? 5 : 8)
+        .frame(maxWidth: .infinity, minHeight: compact ? 44 : 64, maxHeight: compact ? 44 : 64, alignment: .topLeading)
         .overlay(RoundedRectangle(cornerRadius: compact ? 8 : 14).stroke(Color.black.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
     }
 }

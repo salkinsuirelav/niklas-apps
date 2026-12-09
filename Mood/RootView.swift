@@ -202,6 +202,8 @@ struct CircleButton: View {
 }
 #else
 struct PhoneHeader: View {
+    @Environment(JournalStore.self) private var journal
+    @Environment(MakroStore.self) private var store
     @State private var settings = false
     var body: some View {
         HStack(spacing: 10) {
@@ -217,7 +219,7 @@ struct PhoneHeader: View {
         }
         .foregroundStyle(MT.ink)
         .padding(.top, 8)
-        .sheet(isPresented: $settings) { SettingsView() }
+        .sheet(isPresented: $settings) { SettingsView().environment(journal).environment(store) }
     }
 }
 #endif

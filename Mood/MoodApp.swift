@@ -19,7 +19,7 @@ struct MoodApp: App {
         .defaultSize(width: 1440, height: 900)
         #endif
         #if os(macOS)
-        Settings { SettingsView() }
+        Settings { SettingsView().environment(store).environment(journal) }
         #endif
     }
 }

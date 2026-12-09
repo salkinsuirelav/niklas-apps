@@ -22,7 +22,7 @@ struct TradesTable: View {
         Col(id: "exit", title: "Ausstieg", width: 92, trailing: true), Col(id: "points", title: "Pkt", width: 70, trailing: true),
         Col(id: "net", title: "Netto", width: 92, trailing: true), Col(id: "r", title: "R", width: 54, trailing: true),
         Col(id: "dur", title: "Dauer", width: 60, trailing: true), Col(id: "setup", title: "Setup", width: nil),
-        Col(id: "grade", title: "Note", width: 44), Col(id: "rule", title: "Regel", width: 44),
+        Col(id: "grade", title: "Note", width: 54), Col(id: "rule", title: "Regel", width: 60),
     ]
 
     private var sorted: [JournalStore.Trade] {
@@ -101,7 +101,7 @@ struct TradesTable: View {
                 } label: {
                     HStack(spacing: 3) {
                         if c.trailing { Spacer(minLength: 0) }
-                        Text(c.title)
+                        Text(c.title).lineLimit(1).fixedSize()
                         Image(systemName: sort == c.id ? (asc ? "chevron.up" : "chevron.down") : "chevron.up.chevron.down")
                             .font(.system(size: 8, weight: .semibold)).opacity(sort == c.id ? 1 : 0.4)
                         if !c.trailing { Spacer(minLength: 0) }
@@ -254,43 +254,57 @@ struct TradeDetail: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 22) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("\(trade.long ? "Long" : "Short") \(trade.instrument)").font(.system(size: 24, weight: .semibold)).tracking(-0.5)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(trade.long ? "Long" : "Short").font(.system(size: 26, weight: .semibold)).tracking(-0.6)
                     .foregroundStyle(trade.long ? MT.pos : MT.amber)
+                Text(trade.instrument).font(.system(size: 26, weight: .semibold)).tracking(-0.6)
+                Text("\(Fmt.num(trade.qty))×").font(.system(size: 15, weight: .medium)).foregroundStyle(MT.muted)
+                Spacer()
                 let dw = TradesTable.dayText(trade.dateNy)
-                Text("\(dw.1) \(dw.0) · \(trade.timeNy) NY · Konto \(trade.account)").font(.system(size: 12)).foregroundStyle(MT.muted)
+                Text("\(dw.1) \(dw.0) · \(String(trade.timeNy.prefix(5))) NY").font(.system(size: 13, weight: .medium)).foregroundStyle(MT.muted)
             }
-            Spacer()
-            Kpi(title: "Netto", value: Money.usd(trade.netUsd, 2), color: Money.color(trade.netUsd), sub: "Gebühren \(Fmt.num(abs(trade.fees), 2)) $").fixedSize()
-            Kpi(title: "Punkte", value: Fmt.signed(trade.points, 2), color: Money.color(trade.points)).fixedSize()
-            Kpi(title: "R", value: trade.r.map { Fmt.signed($0, 2) } ?? "–").fixedSize()
-            Kpi(title: "Dauer", value: trade.minutes.map { "\(Fmt.num($0, 1)) Min" } ?? "–").fixedSize()
+            Rectangle().fill(MT.line).frame(height: 1)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 12, alignment: .topLeading)], alignment: .leading, spacing: 14) {
+                fact("Netto", Money.usd(trade.netUsd, 2), Money.color(trade.netUsd), big: true)
+                fact("Punkte", Fmt.signed(trade.points, 2), Money.color(trade.points), big: true)
+                fact("R", trade.r.map { Fmt.signed($0, 2) } ?? "–", trade.r.map(Money.color) ?? MT.muted, big: true)
+                fact("Dauer", trade.minutes.map { "\(Fmt.num($0, 1)) Min" } ?? "–", MT.ink, big: true)
+                fact("Gebühren", "\(Fmt.num(abs(trade.fees), 2)) $", MT.ink, big: true)
+                fact("Konto", trade.account.isEmpty ? "–" : trade.account, MT.ink, big: false)
+            }
         }
         .card()
     }
 
+    private func fact(_ t: String, _ v: String, _ c: Color, big: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(t).font(.system(size: 11.5, weight: .medium)).foregroundStyle(MT.muted)
+            Text(v).font(.system(size: big ? 20 : 13, weight: .semibold)).tracking(big ? -0.4 : 0).foregroundStyle(c)
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private var chartCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                CardHeader(title: "Trade-Chart")
-            }
-            if trade.bars.isEmpty {
-                Text("Keine Kerzen im Trade gespeichert.").font(.system(size: 12.5)).foregroundStyle(MT.muted)
-            } else {
-                TradeChart(trade: trade).frame(height: 300)
-            }
-            FlowLayout(spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
+            CardHeader(title: "Trade-Chart")
+            TradeChartView(trade: trade)
+            Rectangle().fill(MT.line).frame(height: 1)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 10, alignment: .topLeading)], alignment: .leading, spacing: 10) {
                 metric("Einstieg", Fmt.num(trade.entry, 2))
                 metric("Ausstieg", Fmt.num(trade.exit, 2))
-                metric("Kontrakte", Fmt.num(trade.qty))
                 if let v = trade.stop { metric("Stop", Fmt.num(v, 2)) }
-                if let v = trade.riskPoints { metric("Risiko", "\(Fmt.num(v, 2)) P") }
-                if let v = trade.mae { metric("MAE", Fmt.num(v, 2)) }
-                if let v = trade.mfe { metric("MFE", Fmt.num(v, 2)) }
-                if let v = trade.minSinceOpen { metric("Min. nach Open", Fmt.num(v)) }
+                if let v = trade.riskPoints { metric("Risiko", "\(Fmt.num(v, 2)) Pkt") }
+                if let v = trade.mae { metric("MAE", "\(Fmt.num(v, 2)) Pkt") }
+                if let v = trade.mfe { metric("MFE", "\(Fmt.num(v, 2)) Pkt") }
+                if let v = trade.minSinceOpen { metric("Nach Open", "\(Fmt.num(v)) Min") }
+                if !trade.session.isEmpty { metric("Session", trade.session) }
+                if let v = trade.orPosition { metric("Opening Range", v) }
                 if let v = trade.vwapSide { metric("VWAP", v) }
+                if let v = trade.deltaAlign { metric("Delta", "\(v) Richtung") }
                 if let v = trade.rangePos { metric("Tagesrange", "\(Fmt.num(v)) %") }
+                if let v = trade.relVol { metric("Rel. Volumen", "\(Fmt.num(v, 2))×") }
             }
         }
         .card()
@@ -314,45 +328,73 @@ struct TradeDetail: View {
     }
 
     private var reviewCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            CardHeader(title: "Review")
-            label("Setup")
-            Chips(options: journal.setups, selected: [doc.str("setup")]) { o in set("setup", doc.str("setup") == o ? "" : o) }
-            if !checklist.isEmpty {
-                label("Checkliste \(doc.str("setup"))")
-                VStack(alignment: .leading, spacing: 7) {
-                    ForEach(checklist, id: \.self) { c in
-                        let on = doc.strs("checks").contains(c)
-                        Button { toggleList("checks", c) } label: {
-                            HStack(alignment: .top, spacing: 8) {
-                                Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? MT.pos : MT.muted)
-                                Text(c).font(.system(size: 13)).foregroundStyle(MT.ink).multilineTextAlignment(.leading)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                CardHeader(title: "Review")
+                Text(rev > 0 ? "speichert …" : "automatisch gespeichert")
+                    .font(.system(size: 11)).foregroundStyle(MT.muted)
+            }
+            .padding(.bottom, 6)
+            section("Setup", divider: false) {
+                OptionChips(options: journal.setups, selected: [doc.str("setup")], style: .setup) { o in set("setup", doc.str("setup") == o ? "" : o) }
+                if !checklist.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(checklist, id: \.self) { c in
+                            let on = doc.strs("checks").contains(c)
+                            Button { toggleList("checks", c) } label: {
+                                HStack(alignment: .top, spacing: 8) {
+                                    Image(systemName: on ? "checkmark.square.fill" : "square")
+                                        .font(.system(size: 13)).foregroundStyle(on ? MT.pos : MT.muted)
+                                    Text(c).font(.system(size: 12.5)).foregroundStyle(MT.ink).multilineTextAlignment(.leading)
+                                    Spacer(minLength: 0)
+                                }
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.soft)
+                    }
+                    .padding(12)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.03)))
+                    .padding(.top, 4)
+                }
+            }
+            section("Bewertung") {
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
+                    GridRow {
+                        rowLabel("Nach Regeln")
+                        Segments(options: [("ja", "Ja"), ("nein", "Nein")], selection: binding("rule"))
+                    }
+                    GridRow {
+                        rowLabel("Note")
+                        Segments(options: ["A", "B", "C", "D"].map { ($0, $0) }, selection: binding("grade"))
                     }
                 }
             }
-            HStack(spacing: 24) {
-                VStack(alignment: .leading, spacing: 6) {
-                    label("Nach Regeln?")
-                    PillMenu(options: [("ja", "Ja"), ("nein", "Nein")], selection: binding("rule")).fixedSize()
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    label("Note")
-                    PillMenu(options: ["A", "B", "C", "D"].map { ($0, $0) }, selection: binding("grade")).fixedSize()
-                }
+            section("Emotion") {
+                OptionChips(options: journal.emotions, selected: [doc.str("emotion")], style: .emotion) { o in set("emotion", doc.str("emotion") == o ? "" : o) }
             }
-            label("Emotion")
-            Chips(options: journal.emotions, selected: [doc.str("emotion")], tint: MT.amber) { o in set("emotion", doc.str("emotion") == o ? "" : o) }
-            label("Fehler")
-            Chips(options: journal.mistakes, selected: Set(doc.strs("mistakes")), tint: MT.neg) { o in toggleList("mistakes", o) }
-            JField(title: "These: Warum bin ich rein?", text: binding("thesis"), minHeight: 70)
-            JField(title: "Lektion", text: binding("lesson"), minHeight: 70)
-            Text(rev > 0 ? "wird gespeichert …" : "Änderungen werden automatisch gespeichert")
-                .font(.system(size: 11)).foregroundStyle(MT.muted)
+            section("Fehler") {
+                OptionChips(options: journal.mistakes, selected: Set(doc.strs("mistakes")), style: .mistake) { o in toggleList("mistakes", o) }
+            }
+            section("Notizen", divider: true) {
+                JField(title: "These: Warum bin ich rein?", text: binding("thesis"), minHeight: 64)
+                JField(title: "Lektion", text: binding("lesson"), minHeight: 64)
+            }
         }
         .card()
+    }
+
+    private func section<C: View>(_ title: String, divider: Bool = true, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if divider { Rectangle().fill(MT.line).frame(height: 1).padding(.bottom, 4) }
+            Text(title.uppercased()).font(.system(size: 10.5, weight: .semibold)).tracking(0.6).foregroundStyle(MT.muted)
+            content()
+        }
+        .padding(.vertical, 8)
+    }
+
+    private func rowLabel(_ t: String) -> some View {
+        Text(t).font(.system(size: 12.5)).foregroundStyle(MT.ink).frame(width: 90, alignment: .leading)
     }
 
     private var checklist: [String] { journal.checklist(for: doc.str("setup")) }
@@ -365,41 +407,71 @@ struct TradeDetail: View {
     }
     private func label(_ t: String) -> some View { Text(t).font(.system(size: 11.5, weight: .medium)).foregroundStyle(MT.muted) }
     private func metric(_ t: String, _ v: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 3) {
             Text(t).font(.system(size: 11)).foregroundStyle(MT.muted)
-            Text(v).font(.system(size: 13.5, weight: .medium)).monospacedDigit()
+            Text(v).font(.system(size: 13.5, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.03)))
+    }
+}
+
+/// Auswahl-Chips im Review: einheitliche Größe, Farbe je Art.
+struct OptionChips: View {
+    enum Style { case setup, emotion, mistake }
+    var options: [String]
+    var selected: Set<String>
+    var style: Style
+    var toggle: (String) -> Void
+
+    private var tint: Color {
+        switch style { case .setup: MT.lime; case .emotion: MT.amber.opacity(0.28); case .mistake: MT.neg.opacity(0.16) }
+    }
+    private var ink: Color {
+        switch style { case .setup: MT.dark; case .emotion: MT.ink; case .mistake: MT.neg }
+    }
+
+    var body: some View {
+        FlowLayout(spacing: 6) {
+            ForEach(options, id: \.self) { o in
+                let on = selected.contains(o)
+                Button { withAnimation(.snappy(duration: 0.15)) { toggle(o) } } label: {
+                    HStack(spacing: 5) {
+                        if on { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)) }
+                        Text(o)
+                    }
+                    .font(.system(size: 12, weight: on ? .semibold : .medium))
+                    .padding(.horizontal, 11).frame(height: 28)
+                    .background(Capsule().fill(on ? tint : Color.black.opacity(0.04)))
+                    .overlay(Capsule().stroke(on ? Color.clear : Color.black.opacity(0.07), lineWidth: 1))
+                    .foregroundStyle(on ? ink : MT.ink.opacity(0.8))
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 }
 
-/// Kerzen aus dem Trade (vom ATAS-Indikator) mit Einstieg, Ausstieg und Stop.
-struct TradeChart: View {
-    var trade: JournalStore.Trade
+/// Gleich breite Segmente (z. B. Ja/Nein, A–D); erneuter Klick hebt die Auswahl auf.
+struct Segments: View {
+    var options: [(String, String)]
+    @Binding var selection: String
     var body: some View {
-        let bars = trade.bars
-        let lo = min(bars.map(\.l).min() ?? 0, trade.stop ?? .infinity, trade.entry, trade.exit)
-        let hi = max(bars.map(\.h).max() ?? 1, trade.stop ?? -.infinity, trade.entry, trade.exit)
-        let pad = max((hi - lo) * 0.05, 1)
-        Chart {
-            ForEach(bars) { b in
-                RuleMark(x: .value("i", b.id), yStart: .value("L", b.l), yEnd: .value("H", b.h))
-                    .foregroundStyle(b.c >= b.o ? MT.pos : MT.neg).lineStyle(StrokeStyle(lineWidth: 1))
-                RectangleMark(x: .value("i", b.id), yStart: .value("O", min(b.o, b.c)), yEnd: .value("C", max(b.o, b.c) + 0.01), width: .ratio(0.7))
-                    .foregroundStyle(b.c >= b.o ? MT.pos : MT.neg)
-            }
-            RuleMark(y: .value("Einstieg", trade.entry)).foregroundStyle(MT.ink).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                .annotation(position: .top, alignment: .leading) { Text("Einstieg \(Fmt.num(trade.entry, 2))").font(.system(size: 10, weight: .medium)) }
-            RuleMark(y: .value("Ausstieg", trade.exit)).foregroundStyle(Money.color(trade.netUsd)).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                .annotation(position: .bottom, alignment: .leading) {
-                    Text("Ausstieg \(Fmt.num(trade.exit, 2))").font(.system(size: 10, weight: .medium)).foregroundStyle(Money.color(trade.netUsd))
+        HStack(spacing: 2) {
+            ForEach(options.indices, id: \.self) { i in
+                let on = selection == options[i].0
+                Button { withAnimation(.snappy(duration: 0.15)) { selection = on ? "" : options[i].0 } } label: {
+                    Text(options[i].1).font(.system(size: 12.5, weight: on ? .semibold : .medium))
+                        .frame(width: 42, height: 26)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(on ? MT.ink : .clear))
+                        .foregroundStyle(on ? Color.white : MT.ink.opacity(0.75))
+                        .contentShape(Rectangle())
                 }
-            if let s = trade.stop {
-                RuleMark(y: .value("Stop", s)).foregroundStyle(MT.neg.opacity(0.6)).lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 3]))
-                    .annotation(position: .top, alignment: .trailing) { Text("Stop \(Fmt.num(s, 2))").font(.system(size: 10)).foregroundStyle(MT.neg) }
+                .buttonStyle(.plain)
             }
         }
-        .chartYScale(domain: (lo - pad)...(hi + pad))
-        .chartXAxis(.hidden)
-        .chartYAxis { AxisMarks(position: .trailing) { _ in AxisGridLine().foregroundStyle(MT.line); AxisValueLabel() } }
+        .padding(3)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.05)))
     }
 }

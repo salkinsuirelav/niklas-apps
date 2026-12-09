@@ -43,6 +43,7 @@ enum CardStyle { case white, glass, warm, dark }
 
 struct CardBackground: ViewModifier {
     var style: CardStyle
+    @Environment(\.cardLift) private var lift
     func body(content: Content) -> some View {
         content
             .padding(MT.pad)
@@ -51,7 +52,7 @@ struct CardBackground: ViewModifier {
             .clipShape(RoundedRectangle(cornerRadius: MT.radius, style: .continuous))
             .shadow(color: .black.opacity(0.05), radius: 14, y: 8)
             .foregroundStyle(style == .dark ? Color.white : MT.ink)
-            .hoverLift()
+            .hoverLift(lift)
     }
 
     @ViewBuilder private var background: some View {
@@ -218,6 +219,11 @@ struct HoverRow: ViewModifier {
             .animation(.smooth(duration: 0.15), value: hover)
             .onHover { hover = $0 }
     }
+}
+
+extension EnvironmentValues {
+    /// Karten heben sich beim Überfahren leicht an (aus für große Arbeitsflächen wie das Journal).
+    @Entry var cardLift = true
 }
 
 extension View {

@@ -24,9 +24,10 @@ enum Yahoo {
 
     enum Failure: Error { case noData }
 
-    nonisolated private static func request(_ symbol: String, interval: String, range: String) async throws -> [String: Any] {
+    nonisolated private static func request(_ symbol: String, interval: String, range: String, span: (Date, Date)? = nil) async throws -> [String: Any] {
         let path = symbol.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "=.-"))) ?? symbol
-        let url = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(path)?interval=\(interval)&range=\(range)&includePrePost=true")!
+        let when = span.map { "period1=\(Int($0.0.timeIntervalSince1970))&period2=\(Int($0.1.timeIntervalSince1970))" } ?? "range=\(range)"
+        let url = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(path)?interval=\(interval)&\(when)&includePrePost=true")!
         var req = URLRequest(url: url)
         req.timeoutInterval = 15
         req.cachePolicy = .reloadIgnoringLocalCacheData
@@ -61,7 +62,15 @@ enum Yahoo {
 
     /// Kerzen für den Chart (höchstens die letzten 300).
     nonisolated static func bars(_ symbol: String, _ tf: Timeframe) async throws -> [Bar] {
-        let r = try await request(symbol, interval: tf.query.interval, range: tf.query.range)
+        try parse(try await request(symbol, interval: tf.query.interval, range: tf.query.range))
+    }
+
+    /// Kerzen in einem festen Zeitraum (z. B. rund um einen Trade). 1m geht bei Yahoo nur ~30 Tage zurück.
+    nonisolated static func bars(_ symbol: String, interval: String, from: Date, to: Date) async throws -> [Bar] {
+        try parse(try await request(symbol, interval: interval, range: "", span: (from, to)))
+    }
+
+    nonisolated private static func parse(_ r: [String: Any]) throws -> [Bar] {
         guard let ts = r["timestamp"] as? [Double],
               let q = ((r["indicators"] as? [String: Any])?["quote"] as? [[String: Any]])?.first else { throw Failure.noData }
         func col(_ k: String) -> [Double?] { (q[k] as? [Any] ?? []).map { $0 as? Double } }

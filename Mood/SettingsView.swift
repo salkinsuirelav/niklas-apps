@@ -16,6 +16,7 @@ struct SettingsView: View {
     @Environment(JournalStore.self) private var journal
     @State private var pickFolder = false
     @State private var confirmArchive = false
+    @State private var editOptions = false
     @State private var archived: Int?
     @State private var hasKey = KeyStore.read() != nil
     @State private var cli: String?
@@ -23,7 +24,7 @@ struct SettingsView: View {
 
     var body: some View {
         #if os(macOS)
-        form.frame(width: 520, height: 600)
+        form.frame(width: 560, height: 680)
         #else
         NavigationStack {
             form
@@ -79,6 +80,10 @@ struct SettingsView: View {
                 Button("Ordner wählen …") { pickFolder = true }
                 Text("Der Ordner, in den der ATAS-Indikator die Trades schreibt (iCloud Drive → 03 Ressources → Trading Journal). Mood liest und schreibt dieselben Dateien wie die Journal-PWA.")
                     .font(.footnote).foregroundStyle(.secondary)
+                Button("Auswahl im Review bearbeiten (Setups, Emotionen, Fehler) …") { editOptions = true }
+                    .disabled(journal.folder == nil)
+                Text("Setups: \(journal.setups.joined(separator: ", "))")
+                    .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                 Button("Neu starten: alte Einträge archivieren …") { confirmArchive = true }
                     .disabled(journal.folder == nil)
                 if let archived { Text("\(archived) Dateien nach „Archiv/“ verschoben.").font(.footnote).foregroundStyle(.secondary) }
@@ -122,6 +127,7 @@ struct SettingsView: View {
         .fileImporter(isPresented: $pickFolder, allowedContentTypes: [.folder]) { r in
             if case let .success(url) = r { journal.choose(url) }
         }
+        .sheet(isPresented: $editOptions) { JournalOptionsEditor().environment(journal) }
         .confirmationDialog("Altes Journal archivieren?", isPresented: $confirmArchive) {
             Button("Alles vor heute archivieren") {
                 Task { archived = await journal.archive(before: JournalStore.nyDate()) }
