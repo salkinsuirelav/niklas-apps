@@ -52,7 +52,7 @@ struct SettingsView: View {
                     Text("Alle 5 Minuten").tag(300)
                     Text("Aus").tag(0)
                 }
-                Text("Gilt für Kurse und Chart. Kalender und News laden höchstens jede Minute, rund um eine Veröffentlichung im gewählten Takt. Gamma alle 5 Minuten, COT alle 6 Stunden.")
+                Text("Gilt für Kurse und Chart. News laden jede Minute, der Kalender alle 3 Minuten (rund um eine Veröffentlichung alle 30 s). Bremst investing.com, pausiert der Kalender 2 bis 30 Minuten. Gamma alle 5 Minuten, COT alle 6 Stunden.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section("Wirtschaftstermine") {
