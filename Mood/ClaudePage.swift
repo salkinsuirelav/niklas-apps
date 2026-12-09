@@ -51,7 +51,7 @@ struct ClaudePage: View {
                         Label(running ? "Claude denkt …" : "Analyse erstellen", systemImage: "sparkle")
                             .font(.system(size: 12.5, weight: .medium))
                             .padding(.horizontal, 16).padding(.vertical, 9)
-                            .background(Capsule().fill(ready ? MT.ink : MT.muted)).foregroundStyle(.white)
+                            .background(Capsule().fill(ready ? MT.ink : MT.muted)).foregroundStyle(MT.onInk)
                             .symbolEffect(.pulse, isActive: running)
                     }
                     .buttonStyle(.soft)

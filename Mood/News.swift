@@ -1,30 +1,45 @@
 import Foundation
 
-/// Headlines aus RSS-Feeds (letzte 48 h), gefiltert wie newsKind() der Vorlage:
-/// direkt (Instrument genannt) oder Makro (Fed, Inflation, Jobs …), ohne PR-Rauschen und ohne reines Ausland.
+/// Nachrichten aus frei zugänglichen RSS-Feeds (letzte 48 h).
+/// Für die Headlines-Karte gefiltert wie newsKind() der Vorlage: direkt (Instrument genannt) oder Makro
+/// (Fed, Inflation, Jobs …), ohne PR-Rauschen und ohne reines Ausland. Die News-Seite zeigt alles, sortiert nach Rubrik.
 enum News {
     struct Item {
         var title: String
         var link: String
         var source: String
         var time: Date
+        var summary = ""
+        var image: String?
+        var author: String?
+        var hint: NewsCategory?
     }
 
-    nonisolated static let feeds: [(String, String)] = [
-        ("CNBC", "https://www.cnbc.com/id/100003114/device/rss/rss.html"),
-        ("CNBC", "https://www.cnbc.com/id/20910258/device/rss/rss.html"),
-        ("MarketWatch", "https://feeds.content.dowjones.io/public/rss/mw_topstories"),
-        ("MarketWatch", "https://feeds.content.dowjones.io/public/rss/mw_marketpulse"),
-        ("investinglive", "https://investinglive.com/feed/"),
-        ("Investing.com", "https://www.investing.com/rss/news_25.rss"),
-        ("Investing.com", "https://www.investing.com/rss/news_95.rss"),
-        ("Yahoo Finance", "https://finance.yahoo.com/news/rssindex"),
+    /// Quellen (Dezember 2026 geprüft, alle ohne Anmeldung). Bilder liefern MarketWatch, Yahoo, BBC, CoinDesk
+    /// (media:content/thumbnail), FXStreet und Investing.com (enclosure); CNBC und investinglive nur Text.
+    nonisolated static let feeds: [(String, String, NewsCategory?)] = [
+        ("CNBC", "https://www.cnbc.com/id/100003114/device/rss/rss.html", nil),
+        ("CNBC", "https://www.cnbc.com/id/20910258/device/rss/rss.html", .makro),
+        ("CNBC", "https://www.cnbc.com/id/19854910/device/rss/rss.html", .tech),
+        ("MarketWatch", "https://feeds.content.dowjones.io/public/rss/mw_topstories", nil),
+        ("MarketWatch", "https://feeds.content.dowjones.io/public/rss/mw_marketpulse", .maerkte),
+        ("investinglive", "https://investinglive.com/feed/", nil),
+        ("Investing.com", "https://www.investing.com/rss/news_25.rss", .maerkte),
+        ("Investing.com", "https://www.investing.com/rss/news_95.rss", .makro),
+        ("Investing.com", "https://www.investing.com/rss/news_1.rss", .fx),
+        ("Investing.com", "https://www.investing.com/rss/news_11.rss", .rohstoffe),
+        ("Yahoo Finance", "https://finance.yahoo.com/news/rssindex", nil),
+        ("FXStreet", "https://www.fxstreet.com/rss/news", .fx),
+        ("BBC", "https://feeds.bbci.co.uk/news/business/rss.xml", nil),
+        ("CoinDesk", "https://www.coindesk.com/arc/outboundfeeds/rss/", .krypto),
+        ("Federal Reserve", "https://www.federalreserve.gov/feeds/press_monetary.xml", .makro),
+        ("EZB", "https://www.ecb.europa.eu/rss/press.html", .makro),
     ]
 
     nonisolated static func fetchAll() async -> [Item] {
         await withTaskGroup(of: [Item].self) { group in
-            for (src, url) in feeds {
-                group.addTask { (try? await fetch(src, url)) ?? [] }
+            for (src, url, hint) in feeds {
+                group.addTask { ((try? await fetch(src, url)) ?? []).map { var i = $0; i.hint = hint; return i } }
             }
             var all: [Item] = []
             for await list in group { all += list }
@@ -42,8 +57,50 @@ enum News {
         return xml.components(separatedBy: "<item").dropFirst().compactMap { chunk -> Item? in
             guard let title = tag("title", chunk).map(clean), !title.isEmpty,
                   let date = tag("pubDate", chunk).flatMap(parseDate), date > cutoff else { return nil }
-            return Item(title: title, link: tag("link", chunk).map(clean) ?? "", source: source, time: date)
+            let raw = tag("description", chunk) ?? ""
+            var summary = clean(raw)
+            if summary.count > 260 { summary = String(summary.prefix(257)) + " …" }
+            let author = (tag("dc:creator", chunk) ?? tag("author", chunk)).map(clean).flatMap { $0.isEmpty ? nil : $0 }
+            return Item(title: title, link: tag("link", chunk).map(clean) ?? "", source: source, time: date,
+                        summary: summary == title ? "" : summary, image: image(in: chunk, description: raw), author: author)
         }
+    }
+
+    /// Bild eines Eintrags: media:content/thumbnail, enclosure oder das erste <img> der Beschreibung.
+    nonisolated private static func image(in chunk: String, description: String) -> String? {
+        let patterns = [#"<media:(?:content|thumbnail)[^>]*\burl=["']([^"']+)["']"#,
+                        #"<enclosure[^>]*\burl=["']([^"']+\.(?:jpe?g|png|webp|gif)[^"']*)["']"#,
+                        #"<enclosure[^>]*type=["']image[^>]*\burl=["']([^"']+)["']"#]
+        for p in patterns {
+            if let u = first(p, in: chunk) { return decode(u) }
+        }
+        let html = description.replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+        return first(#"<img[^>]*\bsrc=["']([^"']+)["']"#, in: html).map(decode)
+    }
+
+    nonisolated private static func decode(_ s: String) -> String {
+        s.replacingOccurrences(of: "&amp;", with: "&").trimmingCharacters(in: .whitespaces)
+    }
+
+    nonisolated static func first(_ pattern: String, in s: String) -> String? {
+        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let m = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)), m.numberOfRanges > 1,
+              let r = Range(m.range(at: 1), in: s) else { return nil }
+        return String(s[r])
+    }
+
+    /// Vorschaubild eines Artikels (og:image), für Top-Meldungen ohne Bild im Feed.
+    nonisolated static func ogImage(_ link: String) async -> String? {
+        guard let url = URL(string: link) else { return nil }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 12
+        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", forHTTPHeaderField: "User-Agent")
+        guard let (data, _) = try? await URLSession.shared.data(for: req) else { return nil }
+        let html = String(decoding: data.prefix(400_000), as: UTF8.self)
+        let u = first(#"<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)["'][^>]*content=["']([^"']+)["']"#, in: html)
+            ?? first(#"<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name)=["'](?:og:image|twitter:image)["']"#, in: html)
+        return u.map(decode)
     }
 
     nonisolated private static func tag(_ name: String, _ s: String) -> String? {
@@ -54,10 +111,12 @@ enum News {
 
     nonisolated private static func clean(_ s: String) -> String {
         var t = s.replacingOccurrences(of: "<![CDATA[", with: "").replacingOccurrences(of: "]]>", with: "")
-        t = t.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-        for (a, b) in [("&amp;", "&"), ("&#039;", "'"), ("&#39;", "'"), ("&quot;", "\""), ("&lt;", "<"), ("&gt;", ">"), ("&#8217;", "’"), ("&#8216;", "‘"), ("&#8220;", "“"), ("&#8221;", "”"), ("&nbsp;", " ")] {
+        t = t.replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">")
+        t = t.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+        for (a, b) in [("&amp;", "&"), ("&#x27;", "'"), ("&rsquo;", "’"), ("&lsquo;", "‘"), ("&ldquo;", "“"), ("&rdquo;", "”"), ("&mdash;", "—"), ("&ndash;", "–"), ("&hellip;", "…"), ("&#8230;", "…"), ("&#8211;", "–"), ("&#8212;", "—"), ("&#039;", "'"), ("&#39;", "'"), ("&quot;", "\""), ("&#8217;", "’"), ("&#8216;", "‘"), ("&#8220;", "“"), ("&#8221;", "”"), ("&nbsp;", " ")] {
             t = t.replacingOccurrences(of: a, with: b)
         }
+        t = t.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
         return t.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 

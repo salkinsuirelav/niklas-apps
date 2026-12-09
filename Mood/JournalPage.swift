@@ -58,7 +58,7 @@ struct JournalPage: View {
             MonthGrid(stats: stats, openDay: openDay)
                 .containerRelativeFrame(.vertical, alignment: .top) { h, _ in max(h - 196, 470) }
             #else
-            MonthGrid(stats: stats, openDay: openDay)
+            MonthGrid(stats: stats, compact: true, openDay: openDay)
             #endif
         case "Statistik": JournalStatistics(stats: stats, openDay: openDay)
         case "Strategien": StrategiesView()
@@ -111,8 +111,8 @@ struct JournalPage: View {
         }
         .font(.system(size: 12, weight: .medium))
         .padding(.horizontal, 12).frame(height: 30)
-        .background(Capsule().fill(active ? MT.ink : Color.white.opacity(0.7)))
-        .foregroundStyle(active ? Color.white : MT.ink)
+        .background(Capsule().fill(active ? MT.ink : MT.surface(0.7)))
+        .foregroundStyle(active ? MT.onInk : MT.ink)
     }
 
     private var rangeMenu: some View {
@@ -203,6 +203,7 @@ struct JournalPage: View {
 
     private var subtitle: String {
         guard journal.folder != nil else { return "Kein Journal-Ordner gewählt" }
+        if journal.loaded == nil { return "Lädt aus iCloud … beim ersten Mal kann das etwas dauern" }
         return "\(journal.trades.count) Trades vom ATAS-Indikator · \(Fmt.ago(journal.loaded))"
     }
 }
@@ -240,7 +241,7 @@ struct JField: View {
                 .scrollIndicators(.never)
                 .padding(8)
                 .frame(minHeight: minHeight)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.035)))
+                .background(RoundedRectangle(cornerRadius: 12).fill(MT.shade(0.035)))
         }
     }
 }
@@ -258,8 +259,8 @@ struct Chips: View {
                 Button { withAnimation(.snappy(duration: 0.2)) { toggle(o) } } label: {
                     Text(o).font(.system(size: 12, weight: .medium))
                         .padding(.horizontal, 11).padding(.vertical, 6)
-                        .background(Capsule().fill(on ? tint : Color.black.opacity(0.05)))
-                        .foregroundStyle(on ? Color.white : MT.ink)
+                        .background(Capsule().fill(on ? tint : MT.shade(0.05)))
+                        .foregroundStyle(on ? MT.onInk : MT.ink)
                 }
                 .buttonStyle(.soft)
             }
@@ -310,7 +311,7 @@ struct JournalImage: View {
                 Image(uiImage: image).resizable().scaledToFit()
                 #endif
             } else {
-                RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.04))
+                RoundedRectangle(cornerRadius: 14).fill(MT.shade(0.04))
                     .overlay { Image(systemName: "photo").foregroundStyle(MT.muted) }
             }
         }
@@ -501,7 +502,7 @@ private struct PlanView: View {
                 Button { pasteImage() } label: {
                     Label("Einfügen", systemImage: "doc.on.clipboard").font(.system(size: 11.5, weight: .medium))
                         .padding(.horizontal, 10).frame(height: 26)
-                        .background(Capsule().fill(Color.black.opacity(0.05)))
+                        .background(Capsule().fill(MT.shade(0.05)))
                 }
                 .buttonStyle(.soft)
                 addButton { pickImage = true }
@@ -519,7 +520,7 @@ private struct PlanView: View {
                         JournalImage(url: journal.imageURL(n), height: 160)
                         Button { set("images", images.filter { $0 != n }) } label: {
                             Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(MT.ink)
-                                .frame(width: 22, height: 22).background(Circle().fill(Color.white.opacity(0.9)))
+                                .frame(width: 22, height: 22).background(Circle().fill(MT.surface(0.9)))
                         }
                         .buttonStyle(.plain).padding(6)
                         .help("Aus dem Plan entfernen (Datei bleibt im Ordner)")
@@ -681,7 +682,7 @@ private struct PlanView: View {
                             .multilineTextAlignment(.trailing)
                             .frame(width: 96)
                             .padding(.horizontal, 10).padding(.vertical, 8)
-                            .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.035)))
+                            .background(RoundedRectangle(cornerRadius: 10).fill(MT.shade(0.035)))
                         removeButton { var l = levels; l.remove(at: i); set("levels", l) }
                     }
                 }
@@ -757,7 +758,7 @@ private struct PlanView: View {
     private func addButton(_ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: "plus").font(.system(size: 11, weight: .semibold))
-                .frame(width: 26, height: 26).background(Circle().fill(Color.black.opacity(0.05)))
+                .frame(width: 26, height: 26).background(Circle().fill(MT.shade(0.05)))
         }
         .buttonStyle(.soft)
     }
@@ -774,7 +775,7 @@ private struct PlanView: View {
         TextField(prompt, text: Binding(get: { value }, set: onSet), axis: .vertical)
             .textFieldStyle(.plain).font(.system(size: 13.5))
             .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.035)))
+            .background(RoundedRectangle(cornerRadius: 10).fill(MT.shade(0.035)))
     }
 }
 
@@ -801,7 +802,7 @@ struct CircleIcon: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: name).font(.system(size: 11.5, weight: .semibold))
-                .frame(width: 28, height: 28).background(Circle().fill(Color.black.opacity(0.05)))
+                .frame(width: 28, height: 28).background(Circle().fill(MT.shade(0.05)))
         }
         .buttonStyle(.soft)
     }
@@ -822,7 +823,7 @@ private struct StrategiesView: View {
                 Button { editing = journal.newStrategy() } label: {
                     Label("Neue Strategie", systemImage: "plus").font(.system(size: 12.5, weight: .medium))
                         .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(Capsule().fill(MT.ink)).foregroundStyle(.white)
+                        .background(Capsule().fill(MT.ink)).foregroundStyle(MT.onInk)
                 }
                 .buttonStyle(.soft)
             }
@@ -846,7 +847,7 @@ private struct StrategiesView: View {
                 Text(s.str("name")).font(.system(size: 16, weight: .semibold))
                 Spacer()
                 Text(s.str("status")).font(.system(size: 11, weight: .medium)).padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Capsule().fill(Color.black.opacity(0.05)))
+                    .background(Capsule().fill(MT.shade(0.05)))
             }
             if !s.str("market").isEmpty { Text(s.str("market")).font(.system(size: 12.5)).foregroundStyle(MT.muted).lineLimit(2) }
             ForEach(s.strs("checklist"), id: \.self) { c in
@@ -901,7 +902,7 @@ private struct StrategyEditor: View {
                     }
                     HStack {
                         TextField("Punkt hinzufügen", text: $newCheck).textFieldStyle(.plain)
-                            .padding(8).background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.035)))
+                            .padding(8).background(RoundedRectangle(cornerRadius: 10).fill(MT.shade(0.035)))
                             .onSubmit(addCheck)
                         Button("Hinzufügen", action: addCheck).disabled(newCheck.isEmpty)
                     }

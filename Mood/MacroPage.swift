@@ -110,7 +110,7 @@ struct BiasDetailCard: View {
             }
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.black.opacity(0.06))
+                    Capsule().fill(MT.shade(0.06))
                     Capsule().fill(v < 0 ? MT.neg : MT.lime)
                         .frame(width: geo.size.width / 2 * CGFloat(min(100, abs(v))) / 100)
                         .offset(x: v < 0 ? geo.size.width / 2 - geo.size.width / 2 * CGFloat(min(100, abs(v))) / 100 : geo.size.width / 2)

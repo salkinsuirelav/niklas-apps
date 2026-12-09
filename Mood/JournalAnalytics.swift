@@ -147,7 +147,7 @@ struct JournalDashboard: View {
                         ForEach(0..<14, id: \.self) { sl in
                             let v = cells["\(d)|\(sl)"] ?? 0
                             RoundedRectangle(cornerRadius: 4)
-                                .fill(v == 0 ? Color.black.opacity(0.04) : (v > 0 ? MT.pos : MT.neg).opacity(0.2 + 0.7 * abs(v) / m))
+                                .fill(v == 0 ? MT.shade(0.04) : (v > 0 ? MT.pos : MT.neg).opacity(0.2 + 0.7 * abs(v) / m))
                                 .frame(maxWidth: .infinity).frame(height: 28)
                                 .help(v == 0 ? "" : "\(days[d]) \(String(format: "%02d:%02d", 8 + sl / 2, sl % 2 * 30)) · \(Money.usd(v))")
                         }
@@ -284,7 +284,7 @@ struct JournalStatistics: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.035)))
+        .background(RoundedRectangle(cornerRadius: 14).fill(MT.shade(0.035)))
     }
 
     private func bullets(_ title: String, _ items: [String], dot: Color) -> some View {
@@ -299,7 +299,7 @@ struct JournalStatistics: View {
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Color.black.opacity(0.035)))
+        .background(RoundedRectangle(cornerRadius: 16).fill(MT.shade(0.035)))
     }
 
     private func recent(_ s: JournalStats) -> some View {
@@ -381,7 +381,7 @@ struct JournalStatistics: View {
                     .frame(width: 110, alignment: .trailing)
                 }
                 .padding(10)
-                .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.03)))
+                .background(RoundedRectangle(cornerRadius: 14).fill(MT.shade(0.03)))
             }
         }
         .card()
@@ -406,7 +406,7 @@ struct JournalStatistics: View {
                         .frame(width: 128, alignment: .leading)
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
-                            Capsule().fill(Color.black.opacity(0.06))
+                            Capsule().fill(MT.shade(0.06))
                             Capsule().fill(g.net >= 0 ? MT.pos.opacity(0.75) : MT.neg.opacity(0.75))
                                 .frame(width: max(geo.size.width * CGFloat(abs(g.net) / m), 4))
                         }
@@ -471,11 +471,10 @@ struct MonthGrid: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.system(size: compact ? 16 : 22, weight: .semibold)).tracking(-0.5)
-                    if !compact {
-                        (Text(Money.usd(monthNet)).foregroundStyle(Money.color(monthNet))
-                         + Text(" · \(monthTrades) Trades · \(green)/\(monthDays.count) grüne Tage · \(plans) Tage mit Plan").foregroundStyle(MT.muted))
-                            .font(.system(size: 12.5))
-                    }
+                    (Text(Money.usd(monthNet)).foregroundStyle(Money.color(monthNet)).fontWeight(.semibold)
+                     + Text(" · \(monthTrades) Trades · \(green)/\(monthDays.count) grüne Tage · \(plans) mit Plan").foregroundStyle(MT.muted))
+                        .font(.system(size: compact ? 11.5 : 12.5))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 CircleIcon("chevron.left") { shift(-1) }
@@ -536,7 +535,7 @@ struct MonthGrid: View {
             .padding(compact ? 5 : 8)
             .frame(maxWidth: .infinity, minHeight: compact ? 44 : 64, maxHeight: compact ? 44 : .infinity, alignment: .topLeading)
             .background(RoundedRectangle(cornerRadius: compact ? 8 : 14)
-                .fill(net.map { ($0 >= 0 ? MT.pos : MT.neg).opacity(0.12 + 0.3 * abs($0) / m) } ?? Color.black.opacity(0.03)))
+                .fill(net.map { ($0 >= 0 ? MT.pos : MT.neg).opacity(0.12 + 0.3 * abs($0) / m) } ?? MT.shade(0.03)))
             .overlay(RoundedRectangle(cornerRadius: compact ? 8 : 14).stroke(isToday ? MT.ink.opacity(0.6) : .clear, lineWidth: 1.2))
             .contentShape(Rectangle())
         }
@@ -557,6 +556,6 @@ struct MonthGrid: View {
         }
         .padding(compact ? 5 : 8)
         .frame(maxWidth: .infinity, minHeight: compact ? 44 : 64, maxHeight: compact ? 44 : .infinity, alignment: .topLeading)
-        .overlay(RoundedRectangle(cornerRadius: compact ? 8 : 14).stroke(Color.black.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+        .overlay(RoundedRectangle(cornerRadius: compact ? 8 : 14).stroke(MT.shade(0.12), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
     }
 }

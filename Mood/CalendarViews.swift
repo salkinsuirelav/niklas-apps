@@ -29,13 +29,13 @@ struct PillMenu<V: Hashable>: View {
                         .background {
                             if selection == value { Capsule().fill(MT.ink).matchedGeometryEffect(id: "sel", in: ns) }
                         }
-                        .foregroundStyle(selection == value ? Color.white : MT.muted)
+                        .foregroundStyle(selection == value ? MT.onInk : MT.muted)
                 }
                 .buttonStyle(.soft)
             }
         }
         .padding(3)
-        .background(Capsule().fill(Color.black.opacity(0.04)))
+        .background(Capsule().fill(MT.shade(0.04)))
     }
 }
 
@@ -44,7 +44,7 @@ struct Stars: View {
     var body: some View {
         HStack(spacing: 3) {
             ForEach(0..<3, id: \.self) { i in
-                RoundedRectangle(cornerRadius: 2).fill(i < count ? MT.ink : Color.black.opacity(0.12)).frame(width: 6, height: 6)
+                RoundedRectangle(cornerRadius: 2).fill(i < count ? MT.ink : MT.shade(0.12)).frame(width: 6, height: 6)
             }
         }
     }
@@ -92,7 +92,7 @@ struct EventsCard: View {
                 if let openClaude {
                     Button(action: openClaude) {
                         Label("Claude-Analyse", systemImage: "sparkle").font(.system(size: 12, weight: .medium))
-                            .padding(.horizontal, 14).padding(.vertical, 8).background(Capsule().fill(MT.ink)).foregroundStyle(.white)
+                            .padding(.horizontal, 14).padding(.vertical, 8).background(Capsule().fill(MT.ink)).foregroundStyle(MT.onInk)
                     }
                     .buttonStyle(.soft)
                 }
@@ -114,7 +114,7 @@ struct EventsCard: View {
                 AnyView(Text($0).font(.system(size: 11, weight: .medium)).foregroundStyle(MT.muted))
             })
             .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.035)))
+            .background(RoundedRectangle(cornerRadius: 10).fill(MT.shade(0.035)))
             ForEach(list) { e in
                 row([
                     AnyView(Text(Fmt.day(e.date))),

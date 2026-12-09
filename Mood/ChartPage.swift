@@ -36,7 +36,10 @@ struct ChartPage: View {
         #endif
     }
 
-    private var tf: Yahoo.Timeframe { Yahoo.Timeframe(rawValue: tfRaw) ?? .m5 }
+    @AppStorage("chartRenkoTicks") private var renkoTicks = 40
+    private var isRenko: Bool { tfRaw == "renko" }
+    /// Renko wird aus 1-Minuten-Kerzen gebaut.
+    private var tf: Yahoo.Timeframe { isRenko ? .m1 : (Yahoo.Timeframe(rawValue: tfRaw) ?? .m5) }
     private var step: Double {
         switch tf { case .m1: 60; case .m5: 300; case .m15: 900; case .h1: 3600 }
     }
@@ -51,6 +54,15 @@ struct ChartPage: View {
         VStack(alignment: .leading, spacing: MT.gap) {
             PageTitle(title: "Chart \(store.instrument.rawValue)", sub: error ?? "Yahoo Finance · \(Fmt.ago(updated)) · Gamma: \(gamma?.source ?? "lädt") auf den Future umgerechnet")
             VStack(alignment: .leading, spacing: 12) {
+                if isRenko {
+                    HStack(spacing: 10) {
+                        tfPicker
+                        RenkoTicksField(ticks: $renkoTicks)
+                        Spacer(minLength: 0)
+                        levelMenu
+                    }
+                    renkoChart
+                } else {
                 #if os(macOS)
                 HStack(spacing: 10) {
                     tfPicker
@@ -69,6 +81,7 @@ struct ChartPage: View {
                 if let b = bars.last { ohlc(b) }
                 #endif
                 chart.frame(height: chartHeight)
+                }
                 legend
             }
             .card()
@@ -190,8 +203,20 @@ struct ChartPage: View {
     // MARK: Bedienleiste
 
     private var tfPicker: some View {
-        PillMenu(options: Yahoo.Timeframe.allCases.map { ($0.rawValue, $0.rawValue) }, selection: $tfRaw)
+        PillMenu(options: Yahoo.Timeframe.allCases.map { ($0.rawValue, $0.rawValue) } + [("renko", "Renko")], selection: $tfRaw)
             .fixedSize()
+    }
+
+    /// Renko aus den 1-Minuten-Kerzen (Range in Ticks), mit denselben Levels wie der Kerzen-Chart.
+    private var renkoChart: some View {
+        let raw = bars
+        let bricks = IndexChart.renko(raw, box: Double(max(renkoTicks, 1)) * IndexChart.tick)
+        let lv = levels(session).filter { $0.width > 0 } + oiLevels
+        let lines = lv.map { IndexChart.Line(name: $0.name, value: $0.value, color: $0.color, dash: $0.dash, width: $0.width, label: $0.label) }
+        let n = Double(bricks.count)
+        return IndexChart(bars: bricks, lines: lines, defaultWindow: (max(n - 80, -1), min(max(n, 20), 80) + 4),
+                          resetKey: "\(store.instrument.rawValue)|\(renkoTicks)",
+                          empty: error ?? "Lädt …", height: chartHeight, linesReach: 0.35)
     }
 
     private var zoomButtons: some View {
@@ -203,7 +228,7 @@ struct ChartPage: View {
                 Button { withAnimation(.smooth(duration: 0.25)) { yManual = nil } } label: {
                     Text("Auto").font(.system(size: 11, weight: .semibold))
                         .padding(.horizontal, 9).frame(height: 28)
-                        .background(Capsule().fill(MT.lime))
+                        .background(Capsule().fill(MT.lime)).foregroundStyle(MT.dark)
                 }
                 .buttonStyle(.soft)
                 .help("Preisachse wieder automatisch")
@@ -225,7 +250,7 @@ struct ChartPage: View {
     private func iconButton(_ name: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: name).font(.system(size: 11.5, weight: .medium))
-                .frame(width: 28, height: 28).background(Circle().fill(Color.black.opacity(0.04)))
+                .frame(width: 28, height: 28).background(Circle().fill(MT.shade(0.04)))
         }
         .buttonStyle(.soft)
     }
@@ -247,7 +272,7 @@ struct ChartPage: View {
             }
             .font(.system(size: 11.5, weight: .medium))
             .padding(.horizontal, 11).frame(height: 28)
-            .background(Capsule().fill(Color.black.opacity(0.04)))
+            .background(Capsule().fill(MT.shade(0.04)))
         }
         .menuStyle(.button)
         .buttonStyle(.soft)

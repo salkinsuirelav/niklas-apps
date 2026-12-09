@@ -76,7 +76,7 @@ private struct SectionCard: View {
             HStack(spacing: 10) {
                 Image(systemName: icon).font(.system(size: 12, weight: .semibold))
                     .frame(width: 28, height: 28)
-                    .background(Circle().fill(dark ? MT.lime : Color.black.opacity(0.05)))
+                    .background(Circle().fill(dark ? MT.lime : MT.shade(0.05)))
                     .foregroundStyle(dark ? MT.dark : MT.ink)
                 Text(section.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(ink)
             }
@@ -138,7 +138,7 @@ private struct SectionCard: View {
             HStack(alignment: .center, spacing: 10) {
                 Text(inst).font(.system(size: 12, weight: .bold))
                     .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Capsule().fill(MT.ink)).foregroundStyle(.white)
+                    .background(Capsule().fill(MT.ink)).foregroundStyle(MT.onInk)
                 Text(rest).font(.system(size: 14, weight: .semibold)).foregroundStyle(tone)
                 Spacer(minLength: 0)
             }

@@ -141,6 +141,9 @@ final class JournalStore {
             settings = snap.settings
             loaded = Date()
             error = nil
+            if snap.trades.isEmpty && !FileManager.default.fileExists(atPath: folder.appendingPathComponent("trades").path) {
+                error = "Im Ordner „\(folder.lastPathComponent)“ gibt es keinen Unterordner „trades“. Bitte den Ordner „Trading Journal“ wählen."
+            }
         } catch {
             self.error = "Journal nicht lesbar: \(error.localizedDescription)"
         }
@@ -148,17 +151,35 @@ final class JournalStore {
 
     @concurrent nonisolated static func read(_ folder: URL) async throws -> Snapshot {
         let fm = FileManager.default
+        /// JSON-Dateien eines Unterordners. iCloud-Platzhalter („.name.json.icloud“) zählen mit ihrem echten Namen,
+        /// der koordinierte Lesezugriff unten lädt sie dann herunter.
         func files(_ sub: String) -> [URL] {
             let dir = folder.appendingPathComponent(sub, isDirectory: true)
             let all = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-            for u in all where u.lastPathComponent.hasPrefix(".") && u.pathExtension == "icloud" {
-                try? fm.startDownloadingUbiquitousItem(at: u)    // iCloud-Platzhalter nachladen
+            var out: [URL] = []
+            for u in all {
+                let n = u.lastPathComponent
+                if n.hasPrefix("."), n.hasSuffix(".icloud") {
+                    try? fm.startDownloadingUbiquitousItem(at: u)
+                    let real = String(n.dropFirst().dropLast(7))
+                    if real.hasSuffix(".json") { out.append(dir.appendingPathComponent(real)) }
+                } else if u.pathExtension == "json" {
+                    out.append(u)
+                }
             }
-            return all.filter { $0.pathExtension == "json" }
+            return out
         }
         func doc(_ u: URL) -> Doc? {
-            guard let d = try? Data(contentsOf: u) else { return nil }
-            return (try? JSONSerialization.jsonObject(with: d)) as? Doc
+            #if os(iOS)
+            // iPhone: Dateien aus iCloud Drive (File Provider) nur koordiniert lesen, sonst sind sie leer bzw. nicht geladen.
+            var data: Data?
+            var err: NSError?
+            NSFileCoordinator().coordinate(readingItemAt: u, options: [], error: &err) { url in data = try? Data(contentsOf: url) }
+            guard let data else { return nil }
+            #else
+            guard let data = try? Data(contentsOf: u) else { return nil }
+            #endif
+            return (try? JSONSerialization.jsonObject(with: data)) as? Doc
         }
         func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
         let isoF = ISO8601DateFormatter()
