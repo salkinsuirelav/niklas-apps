@@ -302,6 +302,49 @@ final class JournalStore {
         folder?.appendingPathComponent("screenshots", isDirectory: true).appendingPathComponent(name)
     }
 
+    // MARK: Löschen (Papierkorb wie in der PWA)
+
+    /// Verschiebt Trades nach Papierkorb/<id>/ (trade.json, note.json, screenshots/, deleted.txt) – gleiches Format wie die PWA.
+    /// Nichts wird endgültig gelöscht; zum Wiederherstellen die Dateien zurück in trades/, notes/, screenshots/ legen.
+    @discardableResult
+    func trash(_ ids: [String]) -> Int {
+        guard let folder else { return 0 }
+        let fm = FileManager.default
+        let bin = folder.appendingPathComponent("Papierkorb", isDirectory: true)
+        let shotsDir = folder.appendingPathComponent("screenshots", isDirectory: true)
+        let allShots = (try? fm.contentsOfDirectory(atPath: shotsDir.path)) ?? []
+        var done = 0
+        for id in ids {
+            let src = folder.appendingPathComponent("trades", isDirectory: true).appendingPathComponent(id + ".json")
+            guard fm.fileExists(atPath: src.path) else { continue }
+            var dst = bin.appendingPathComponent(id, isDirectory: true)
+            var n = 2
+            while fm.fileExists(atPath: dst.path) { dst = bin.appendingPathComponent("\(id) (\(n))", isDirectory: true); n += 1 }
+            do {
+                try fm.createDirectory(at: dst.appendingPathComponent("screenshots", isDirectory: true), withIntermediateDirectories: true)
+                try fm.moveItem(at: src, to: dst.appendingPathComponent("trade.json"))
+                let note = folder.appendingPathComponent("notes", isDirectory: true).appendingPathComponent(id + ".json")
+                if fm.fileExists(atPath: note.path) { try? fm.moveItem(at: note, to: dst.appendingPathComponent("note.json")) }
+                let t = trades.first { $0.id == id }
+                var names = Set(allShots.filter { $0.hasPrefix(id + " ") })
+                if let e = t?.shotEntry { names.insert(e) }
+                if let x = t?.shotExit { names.insert(x) }
+                for name in names where fm.fileExists(atPath: shotsDir.appendingPathComponent(name).path) {
+                    try? fm.moveItem(at: shotsDir.appendingPathComponent(name), to: dst.appendingPathComponent("screenshots").appendingPathComponent(name))
+                }
+                try? Data(Self.stamp().utf8).write(to: dst.appendingPathComponent("deleted.txt"))
+                done += 1
+            } catch {
+                self.error = "Löschen fehlgeschlagen: \(error.localizedDescription)"
+            }
+        }
+        let gone = Set(ids)
+        trades.removeAll { gone.contains($0.id) }
+        for id in ids { notes[id] = nil }
+        if let o = openTrade, gone.contains(o) { openTrade = nil }
+        return done
+    }
+
     // MARK: Neustart
 
     /// Verschiebt Trades, Notizen, Pläne und Screenshots vor `date` (NY-Datum) nach „Archiv/“. Nichts wird gelöscht.

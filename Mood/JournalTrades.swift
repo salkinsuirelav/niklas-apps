@@ -7,6 +7,8 @@ struct TradesTable: View {
     var trades: [JournalStore.Trade]
     @State private var sort = "date"
     @State private var asc = false
+    @State private var confirmAll = false
+    @State private var confirmOne: JournalStore.Trade?
 
     struct Col: Identifiable {
         var id: String
@@ -66,6 +68,17 @@ struct TradesTable: View {
                 Spacer()
                 Text("\(list.count) Trades · ").font(.system(size: 12.5)).foregroundStyle(MT.muted)
                     + Text("\(Money.usd(net, 2)) netto").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Money.color(net))
+                if !list.isEmpty {
+                    Button { confirmAll = true } label: {
+                        Label(list.count == journal.trades.count ? "Alle löschen" : "Alle \(list.count) löschen", systemImage: "trash")
+                            .font(.system(size: 11.5, weight: .medium)).foregroundStyle(MT.neg)
+                            .padding(.horizontal, 10).frame(height: 26)
+                            .background(Capsule().fill(MT.neg.opacity(0.08)))
+                    }
+                    .buttonStyle(.soft)
+                    .padding(.leading, 8)
+                    .help("Alle Trades im aktuellen Filter in den Papierkorb verschieben")
+                }
             }
             .padding(.bottom, 14)
             #if os(macOS)
@@ -91,6 +104,20 @@ struct TradesTable: View {
             }
         }
         .card()
+        .confirmationDialog("\(list.count) Trades löschen?", isPresented: $confirmAll, titleVisibility: .visible) {
+            Button("\(list.count) Trades in den Papierkorb", role: .destructive) { journal.trash(list.map(\.id)) }
+        } message: {
+            Text("Gilt für alle Trades im aktuellen Filter. Trade, Review und Screenshots landen im Ordner „Papierkorb“ des Journals und lassen sich von dort zurückholen.")
+        }
+        .confirmationDialog("Trade löschen?", isPresented: Binding(get: { confirmOne != nil }, set: { if !$0 { confirmOne = nil } }), titleVisibility: .visible) {
+            Button("In den Papierkorb", role: .destructive) { if let t = confirmOne { journal.trash([t.id]) }; confirmOne = nil }
+        } message: {
+            Text(confirmOne.map { "\($0.side) \($0.instrument) vom \(Self.dayText($0.dateNy).0) \(String($0.timeNy.prefix(5)))" } ?? "")
+        }
+    }
+
+    private func deleteMenu(_ t: JournalStore.Trade) -> some View {
+        Button(role: .destructive) { confirmOne = t } label: { Label("In den Papierkorb", systemImage: "trash") }
     }
 
     private var header: some View {
@@ -172,6 +199,7 @@ struct TradesTable: View {
         }
         .buttonStyle(.plain)
         .hoverRow()
+        .contextMenu { deleteMenu(t) }
     }
 
     private func phoneRow(_ t: JournalStore.Trade) -> some View {
@@ -196,6 +224,7 @@ struct TradesTable: View {
             .padding(.vertical, 10).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu { deleteMenu(t) }
     }
 }
 
@@ -205,6 +234,7 @@ struct TradeDetail: View {
     var trade: JournalStore.Trade
     @State private var doc: JournalStore.Doc = [:]
     @State private var rev = 0
+    @State private var confirmDelete = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: MT.gap) {
@@ -216,6 +246,11 @@ struct TradeDetail: View {
                 }
                 .buttonStyle(.soft)
                 Spacer()
+                Button { confirmDelete = true } label: {
+                    Image(systemName: "trash").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(MT.neg)
+                        .frame(width: 30, height: 30).background(Circle().fill(Color.white.opacity(0.7)))
+                }
+                .buttonStyle(.soft).help("Trade in den Papierkorb")
                 navButton(-1, "chevron.up", "Neuerer Trade")
                 navButton(1, "chevron.down", "Älterer Trade")
             }
@@ -230,6 +265,17 @@ struct TradeDetail: View {
             #endif
         }
         .onAppear { doc = journal.notes[trade.id] ?? [:] }
+        .confirmationDialog("Trade löschen?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("In den Papierkorb", role: .destructive) {
+                rev = 0
+                let ids = journal.trades.map(\.id)
+                let next = ids.firstIndex(of: trade.id).flatMap { i in ids.indices.contains(i + 1) ? ids[i + 1] : (i > 0 ? ids[i - 1] : nil) }
+                journal.trash([trade.id])
+                journal.openTrade = next
+            }
+        } message: {
+            Text("Trade, Review und Screenshots landen im Ordner „Papierkorb“ des Journals und lassen sich von dort zurückholen.")
+        }
         .task(id: rev) {
             guard rev > 0 else { return }
             try? await Task.sleep(for: .milliseconds(800))

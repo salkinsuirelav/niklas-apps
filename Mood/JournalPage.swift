@@ -48,7 +48,7 @@ struct JournalPage: View {
         case "Plan": PlanView()
         case "Trades":
             if let id = journal.openTrade, let t = journal.trades.first(where: { $0.id == id }) {
-                TradeDetail(trade: t)
+                TradeDetail(trade: t).id(t.id)
             } else {
                 TradesTable(trades: filtered)
             }
