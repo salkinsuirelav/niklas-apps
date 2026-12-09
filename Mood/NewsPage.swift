@@ -21,7 +21,7 @@ struct NewsPage: View {
                 VStack(spacing: MT.gap) {
                     if !featured.isEmpty {
                         HStack(alignment: .top, spacing: MT.gap) {
-                            ForEach(featured) { FeaturedNewsCard(item: $0, image: imageURL($0), saved: isSaved($0), toggleSave: { toggleSave($0) }) }
+                            ForEach(featured) { n in FeaturedNewsCard(item: n, image: imageURL(n), saved: isSaved(n), toggleSave: { toggleSave(n) }) }
                         }
                     }
                     latest
@@ -36,7 +36,7 @@ struct NewsPage: View {
             if !featured.isEmpty {
                 ScrollView(.horizontal) {
                     HStack(spacing: MT.gap) {
-                        ForEach(featured) { FeaturedNewsCard(item: $0, image: imageURL($0), saved: isSaved($0), toggleSave: { toggleSave($0) }).frame(width: 290) }
+                        ForEach(featured) { n in FeaturedNewsCard(item: n, image: imageURL(n), saved: isSaved(n), toggleSave: { toggleSave(n) }).frame(width: 290) }
                     }
                     .scrollTargetLayout()
                 }
