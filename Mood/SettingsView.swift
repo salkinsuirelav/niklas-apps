@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Einstellungen: Mac über ⌘, bzw. Zahnrad, iPhone als Blatt.
 struct SettingsView: View {
@@ -12,6 +13,10 @@ struct SettingsView: View {
     @AppStorage(Pref.claudeModel) private var model = "claude-opus-5-5"
     @AppStorage(ChartLevel.storageKey) private var levelsOff = ""
     @State private var key = ""
+    @Environment(JournalStore.self) private var journal
+    @State private var pickFolder = false
+    @State private var confirmArchive = false
+    @State private var archived: Int?
     @State private var hasKey = KeyStore.read() != nil
     @State private var cli: String?
     @Environment(\.dismiss) private var dismiss
@@ -69,6 +74,15 @@ struct SettingsView: View {
                 Text("Gilt auch für das Levels-Menü über dem Chart. Vortag, Overnight, Cash-Open und VWAP rechnet Mood aus den Kerzen (Zeiten New York).")
                     .font(.footnote).foregroundStyle(.secondary)
             }
+            Section("Journal") {
+                LabeledContent("Ordner", value: journal.folder?.path ?? "nicht gewählt")
+                Button("Ordner wählen …") { pickFolder = true }
+                Text("Der Ordner, in den der ATAS-Indikator die Trades schreibt (iCloud Drive → 03 Ressources → Trading Journal). Mood liest und schreibt dieselben Dateien wie die Journal-PWA.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button("Neu starten: alte Einträge archivieren …") { confirmArchive = true }
+                    .disabled(journal.folder == nil)
+                if let archived { Text("\(archived) Dateien nach „Archiv/“ verschoben.").font(.footnote).foregroundStyle(.secondary) }
+            }
             Section("Claude") {
                 Picker("Zugang", selection: $access) {
                     ForEach(ClaudeAccess.available) { Text($0.label).tag($0.rawValue) }
@@ -105,6 +119,16 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .fileImporter(isPresented: $pickFolder, allowedContentTypes: [.folder]) { r in
+            if case let .success(url) = r { journal.choose(url) }
+        }
+        .confirmationDialog("Altes Journal archivieren?", isPresented: $confirmArchive) {
+            Button("Alles vor heute archivieren") {
+                Task { archived = await journal.archive(before: JournalStore.nyDate()) }
+            }
+        } message: {
+            Text("Trades, Reviews, Tagespläne und Screenshots vor heute werden in den Unterordner „Archiv“ verschoben. Gelöscht wird nichts, Strategien und Einstellungen bleiben. Zurück geht es, indem du die Dateien wieder herausziehst.")
+        }
         .task {
             #if os(macOS)
             cli = await ClaudeCLI.locate() ?? "nicht gefunden"
