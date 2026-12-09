@@ -366,7 +366,8 @@ struct CentralBanksCard: View {
             CardHeader(title: "Zentralbanken")
             Text("Leitzinsen und nächste Sitzungen").font(.system(size: 12)).foregroundStyle(MT.muted).padding(.top, 3)
             if store.banks.isEmpty {
-                Text("Wird geladen …").font(.system(size: 13)).foregroundStyle(MT.muted).padding(.vertical, 16)
+                Text(store.calendarError ?? "Wird geladen …").font(.system(size: 13))
+                    .foregroundStyle(store.calendarError == nil ? MT.muted : MT.neg).padding(.vertical, 16)
             } else {
                 VStack(spacing: 0) {
                     ForEach(store.banks) { row($0) }
@@ -426,7 +427,8 @@ struct KeyEventsCard: View {
             CardHeader(title: "Wichtige Termine")
             Text("USA ★★★ · nächste 4 Tage").font(.system(size: 12)).foregroundStyle(MT.muted).padding(.top, 3)
             if list.isEmpty {
-                Text("Keine Top-Termine in den nächsten Tagen.").font(.system(size: 13)).foregroundStyle(MT.muted).padding(.vertical, 14)
+                Text(store.events.isEmpty ? (store.calendarError ?? "Termine werden geladen …") : "Keine Top-Termine in den nächsten Tagen.")
+                    .font(.system(size: 13)).foregroundStyle(store.events.isEmpty && store.calendarError != nil ? MT.neg : MT.muted).padding(.vertical, 14)
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(list)) { e in
@@ -440,7 +442,7 @@ struct KeyEventsCard: View {
                             Spacer(minLength: 0)
                             if let a = e.actual, !a.isEmpty {
                                 Text(a).font(.system(size: 12, weight: .semibold)).monospacedDigit()
-                            } else if !e.forecast.isEmpty {
+                            } else if !e.forecast.isEmpty && e.forecast != "–" {
                                 Text("erw. " + e.forecast).font(.system(size: 11)).foregroundStyle(MT.muted)
                             }
                         }

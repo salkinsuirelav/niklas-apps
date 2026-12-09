@@ -3,7 +3,7 @@ import Foundation
 /// Wirtschaftskalender von investing.com (nur USA, alle Wichtigkeiten; gefiltert wird in der App).
 /// Gleiche Abfrage wie in der Vorlage-App: POST an getCalendarFilteredData, Antwort = JSON {"data": "<tr …>"}.
 enum EconCalendar {
-    struct Row {
+    nonisolated struct Row: Codable {
         var date: Date
         var name: String
         var bulls: Int

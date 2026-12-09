@@ -134,17 +134,22 @@ final class MakroStore {
     /// Alle Meldungen für die News-Seite, neueste zuerst.
     var news: [NewsItem] = []
     var newsUpdated: Date?
-    var banks: [CentralBanks.Bank] = []
+    var banks: [CentralBanks.Bank] = MakroStore.cached("cache.banks") ?? [] {
+        didSet { MakroStore.store(banks, "cache.banks") }
+    }
 
     var calendarError: String?
-    var calendarUpdated: Date?
+    var calendarUpdated: Date? = UserDefaults.standard.object(forKey: "cache.calendarDate") as? Date
     var quotesError: String?
     var quotesUpdated: Date?
     var newsError: String?
     var gammaError: String?
     var cot: [Instrument: [Cot.Report]] = [:]
     var cotError: String?
-    private(set) var calendarRows: [EconCalendar.Row] = []
+    /// Letzter erfolgreicher Stand bleibt gespeichert: Bremst investing.com nach einem Neustart, sind die Termine trotzdem da.
+    private(set) var calendarRows: [EconCalendar.Row] = MakroStore.cached("cache.calendar") ?? [] {
+        didSet { MakroStore.store(calendarRows, "cache.calendar") }
+    }
     private var lastGamma: Date = .distantPast
     private var lastNews: Date = .distantPast
     private var lastCalendar: Date = .distantPast
@@ -152,6 +157,13 @@ final class MakroStore {
     private var lastBanks: Date = .distantPast
     private var calendarPausedUntil: Date = .distantPast
     private var calendarStrikes = 0
+
+    static func cached<T: Decodable>(_ key: String) -> T? {
+        UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+    }
+    static func store<T: Encodable>(_ value: T, _ key: String) {
+        if let d = try? JSONEncoder().encode(value) { UserDefaults.standard.set(d, forKey: key) }
+    }
 
     // MARK: Laden
 
@@ -234,6 +246,7 @@ final class MakroStore {
         lastCalendar = now
         do {
             calendarRows = try await EconCalendar.fetch()
+            UserDefaults.standard.set(Date(), forKey: "cache.calendarDate")
             calendarUpdated = Date()
             calendarError = nil
             calendarStrikes = 0
