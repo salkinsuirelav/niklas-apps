@@ -531,7 +531,7 @@ private struct PlanView: View {
                             HStack(spacing: 8) {
                                 Text(Fmt.time(e.date)).font(.system(size: 12, weight: .medium)).monospacedDigit()
                                     .foregroundStyle(.white).frame(width: 42, alignment: .leading)
-                                Stars(count: e.importance)
+                                StarRating(count: e.importance)
                                 Text(e.name).font(.system(size: 12)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
                             }
                         }
@@ -716,7 +716,7 @@ private struct PlanView: View {
 }
 
 /// Wichtigkeit eines Termins: immer drei Sterne, gefüllt bis zur Wichtigkeit (★★★ in Lime).
-struct Stars: View {
+struct StarRating: View {
     var count: Int
     var body: some View {
         HStack(spacing: 1.5) {
