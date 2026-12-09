@@ -5,11 +5,13 @@ import SwiftUI
 @main
 struct MoodApp: App {
     @State private var store = MakroStore()
+    @State private var journal = JournalStore()
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(store)
+                .environment(journal)
                 .task { await store.run() }
         }
         #if os(macOS)

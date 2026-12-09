@@ -1,0 +1,280 @@
+import SwiftUI
+
+/// Trading-Journal: liest und schreibt denselben iCloud-Ordner wie die Journal-PWA und der ATAS-Indikator.
+/// Ordner: trades/*.json (vom ATAS-Indikator), notes/<trade>.json (Review), days/<yyyy-MM-dd>.json (Tagesplan),
+/// strategies/<id>.json, screenshots/, settings.json. Unbekannte Felder bleiben beim Speichern erhalten.
+@Observable
+final class JournalStore {
+    struct Trade: Identifiable, Sendable {
+        var id: String               // Dateiname ohne .json, z. B. „2026-12-08 094316 MNQ Long“
+        var side: String
+        var instrument: String
+        var qty: Double
+        var entry: Double
+        var exit: Double
+        var dateNy: String
+        var timeNy: String
+        var points: Double
+        var netUsd: Double
+        var r: Double?
+        var stop: Double?
+        var mae: Double?
+        var mfe: Double?
+        var minSinceOpen: Double?
+        var vwapSide: String?
+        var rangePos: Double?
+        var shotEntry: String?
+        var shotExit: String?
+        var long: Bool { side.lowercased() == "long" }
+    }
+
+    typealias Doc = [String: Any]
+
+    static let defaultPath = NSHomeDirectory().replacingOccurrences(of: "/Library/Containers/com.niklasvalerius.makro/Data", with: "")
+        + "/Library/Mobile Documents/com~apple~CloudDocs/03 Ressources/Trading Journal"
+    static let bookmarkKey = "journalBookmark"
+    static let pathKey = "journalPath"
+
+    private(set) var folder: URL?
+    private(set) var trades: [Trade] = []
+    private(set) var notes: [String: Doc] = [:]
+    private(set) var days: [String: Doc] = [:]
+    private(set) var strategies: [Doc] = []
+    private(set) var settings: Doc = [:]
+    private(set) var loaded: Date?
+    var error: String?
+
+    init() { resolveFolder() }
+
+    // MARK: Ordner
+
+    func resolveFolder() {
+        if let data = UserDefaults.standard.data(forKey: Self.bookmarkKey) {
+            var stale = false
+            #if os(macOS)
+            let opts: URL.BookmarkResolutionOptions = [.withSecurityScope]
+            #else
+            let opts: URL.BookmarkResolutionOptions = []
+            #endif
+            if let url = try? URL(resolvingBookmarkData: data, options: opts, relativeTo: nil, bookmarkDataIsStale: &stale) {
+                _ = url.startAccessingSecurityScopedResource()
+                folder = url
+                if stale { remember(url) }
+                return
+            }
+        }
+        #if os(macOS)
+        let path = UserDefaults.standard.string(forKey: Self.pathKey) ?? Self.defaultPath
+        if FileManager.default.fileExists(atPath: path) { folder = URL(fileURLWithPath: path, isDirectory: true) }
+        #endif
+    }
+
+    /// Ordner aus dem Auswahldialog übernehmen (iPhone: Pflicht, Mac: optional).
+    func choose(_ url: URL) {
+        _ = url.startAccessingSecurityScopedResource()
+        remember(url)
+        folder = url
+        UserDefaults.standard.set(url.path, forKey: Self.pathKey)
+        Task { await load() }
+    }
+
+    private func remember(_ url: URL) {
+        #if os(macOS)
+        let opts: URL.BookmarkCreationOptions = [.withSecurityScope]
+        #else
+        let opts: URL.BookmarkCreationOptions = []
+        #endif
+        if let data = try? url.bookmarkData(options: opts, includingResourceValuesForKeys: nil, relativeTo: nil) {
+            UserDefaults.standard.set(data, forKey: Self.bookmarkKey)
+        }
+    }
+
+    var folderName: String { folder?.lastPathComponent ?? "kein Ordner" }
+
+    // MARK: Laden
+
+    struct Snapshot: @unchecked Sendable {
+        var trades: [Trade]
+        var notes: [String: Doc]
+        var days: [String: Doc]
+        var strategies: [Doc]
+        var settings: Doc
+    }
+
+    func load() async {
+        guard let folder else { error = "Journal-Ordner wählen (Einstellungen → Journal)."; return }
+        do {
+            let snap = try await Self.read(folder)
+            trades = snap.trades
+            notes = snap.notes
+            days = snap.days
+            strategies = snap.strategies
+            settings = snap.settings
+            loaded = Date()
+            error = nil
+        } catch {
+            self.error = "Journal nicht lesbar: \(error.localizedDescription)"
+        }
+    }
+
+    @concurrent nonisolated static func read(_ folder: URL) async throws -> Snapshot {
+        let fm = FileManager.default
+        func files(_ sub: String) -> [URL] {
+            let dir = folder.appendingPathComponent(sub, isDirectory: true)
+            let all = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+            for u in all where u.lastPathComponent.hasPrefix(".") && u.pathExtension == "icloud" {
+                try? fm.startDownloadingUbiquitousItem(at: u)    // iCloud-Platzhalter nachladen
+            }
+            return all.filter { $0.pathExtension == "json" }
+        }
+        func doc(_ u: URL) -> Doc? {
+            guard let d = try? Data(contentsOf: u) else { return nil }
+            return (try? JSONSerialization.jsonObject(with: d)) as? Doc
+        }
+        func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
+
+        guard fm.fileExists(atPath: folder.path) else { throw CocoaError(.fileNoSuchFile) }
+        var trades: [Trade] = []
+        for u in files("trades") {
+            guard let d = doc(u) else { continue }
+            let ctx = d["context"] as? Doc ?? [:]
+            let shots = d["screenshots"] as? Doc ?? [:]
+            trades.append(Trade(
+                id: u.deletingPathExtension().lastPathComponent,
+                side: d["side"] as? String ?? "",
+                instrument: d["instrument"] as? String ?? "",
+                qty: num(d["qty"]) ?? 0, entry: num(d["entry"]) ?? 0, exit: num(d["exit"]) ?? 0,
+                dateNy: d["dateNy"] as? String ?? String(u.lastPathComponent.prefix(10)),
+                timeNy: d["timeNy"] as? String ?? "",
+                points: num(d["points"]) ?? 0, netUsd: num(d["netUsd"]) ?? num(d["pnlUsd"]) ?? 0,
+                r: num(d["r"]), stop: num(d["stop"]), mae: num(d["mae"]), mfe: num(d["mfe"]),
+                minSinceOpen: num(d["minSinceOpen"]),
+                vwapSide: ctx["vwapSide"] as? String, rangePos: num(ctx["rangePos"]),
+                shotEntry: shots["entry"] as? String, shotExit: shots["exit"] as? String))
+        }
+        trades.sort { ($0.dateNy, $0.timeNy) > ($1.dateNy, $1.timeNy) }
+        var notes: [String: Doc] = [:]
+        for u in files("notes") { if let d = doc(u) { notes[u.deletingPathExtension().lastPathComponent] = d } }
+        var days: [String: Doc] = [:]
+        for u in files("days") { if let d = doc(u) { days[u.deletingPathExtension().lastPathComponent] = d } }
+        var strategies = files("strategies").compactMap(doc)
+        strategies.sort { (num($0["order"]) ?? 99) < (num($1["order"]) ?? 99) }
+        let settings = doc(folder.appendingPathComponent("settings.json")) ?? [:]
+        return Snapshot(trades: trades, notes: notes, days: days, strategies: strategies, settings: settings)
+    }
+
+    // MARK: Schreiben
+
+    static func stamp() -> String {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.string(from: Date())
+    }
+
+    private func write(_ doc: Doc, _ sub: String, _ name: String) {
+        guard let folder else { return }
+        var d = doc
+        d["updated"] = Self.stamp()
+        let dir = folder.appendingPathComponent(sub, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let data = try JSONSerialization.data(withJSONObject: d, options: [.prettyPrinted, .withoutEscapingSlashes])
+            try data.write(to: dir.appendingPathComponent(name + ".json"), options: .atomic)
+            error = nil
+        } catch {
+            self.error = "Speichern fehlgeschlagen: \(error.localizedDescription)"
+        }
+    }
+
+    func saveNote(_ tradeId: String, _ doc: Doc) {
+        notes[tradeId] = doc
+        write(doc, "notes", tradeId)
+    }
+
+    func saveDay(_ date: String, _ doc: Doc) {
+        days[date] = doc
+        write(doc, "days", date)
+    }
+
+    func saveStrategy(_ doc: Doc) {
+        guard let id = doc["id"] as? String else { return }
+        if let i = strategies.firstIndex(where: { $0["id"] as? String == id }) { strategies[i] = doc } else { strategies.append(doc) }
+        write(doc, "strategies", id)
+    }
+
+    func newStrategy() -> Doc {
+        let f = DateFormatter(); f.dateFormat = "yyyyMMddHHmmssSSS"
+        let doc: Doc = ["id": "s" + f.string(from: Date()), "name": "Neue Strategie", "status": "aktiv",
+                        "order": strategies.count + 1, "checklist": [String](), "images": [String]()]
+        saveStrategy(doc)
+        return doc
+    }
+
+    func imageURL(_ name: String) -> URL? {
+        folder?.appendingPathComponent("screenshots", isDirectory: true).appendingPathComponent(name)
+    }
+
+    // MARK: Neustart
+
+    /// Verschiebt Trades, Notizen, Pläne und Screenshots vor `date` (NY-Datum) nach „Archiv/“. Nichts wird gelöscht.
+    /// Strategien und settings.json bleiben, der ATAS-Indikator schreibt weiter in denselben Ordner.
+    func archive(before date: String) async -> Int {
+        guard let folder else { return 0 }
+        let fm = FileManager.default
+        let archive = folder.appendingPathComponent("Archiv", isDirectory: true)
+        var moved = 0
+        for sub in ["trades", "notes", "days", "screenshots"] {
+            let src = folder.appendingPathComponent(sub, isDirectory: true)
+            let dst = archive.appendingPathComponent(sub, isDirectory: true)
+            try? fm.createDirectory(at: dst, withIntermediateDirectories: true)
+            let items = (try? fm.contentsOfDirectory(at: src, includingPropertiesForKeys: nil)) ?? []
+            for u in items {
+                let name = u.lastPathComponent
+                // Datei-Datum: „2026-11-30 …“ oder „Plan 2026-11-30 …“; Strategie-Bilder bleiben.
+                guard !name.hasPrefix("Strategie"),
+                      let r = name.range(of: #"\d{4}-\d{2}-\d{2}"#, options: .regularExpression),
+                      String(name[r]) < date else { continue }
+                if (try? fm.moveItem(at: u, to: dst.appendingPathComponent(name))) != nil { moved += 1 }
+            }
+        }
+        await load()
+        return moved
+    }
+
+    // MARK: Auswertung
+
+    struct DayGroup: Identifiable {
+        var id: String { day }
+        var day: String
+        var trades: [Trade]
+    }
+
+    var tradesByDay: [DayGroup] {
+        var out: [DayGroup] = []
+        for t in trades {
+            if let i = out.firstIndex(where: { $0.day == t.dateNy }) { out[i].trades.append(t) } else { out.append(DayGroup(day: t.dateNy, trades: [t])) }
+        }
+        return out
+    }
+
+    func list(_ key: String, fallback: [String]) -> [String] {
+        (settings[key] as? [String]).flatMap { $0.isEmpty ? nil : $0 } ?? fallback
+    }
+    var setups: [String] { list("setups", fallback: strategies.compactMap { $0["name"] as? String }) }
+    var emotions: [String] { list("emotions", fallback: ["ruhig", "ungeduldig", "FOMO", "Angst", "Rache"]) }
+    var mistakes: [String] { list("mistakes", fallback: ["zu früh", "zu spät", "Stop verschoben", "kein Setup", "gegen den Plan"]) }
+    var dailyLossLimit: Double? { (settings["dailyLossLimit"] as? NSNumber)?.doubleValue }
+    var maxTradesPerDay: Int? { (settings["maxTradesPerDay"] as? NSNumber)?.intValue }
+
+    func checklist(for setup: String) -> [String] {
+        strategies.first { $0["name"] as? String == setup }?["checklist"] as? [String] ?? []
+    }
+
+    /// Handelstag in New York (Journal-Dateien sind nach NY-Datum benannt).
+    static func nyDate(_ d: Date = Date()) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        f.timeZone = TimeZone(identifier: "America/New_York")
+        return f.string(from: d)
+    }
+}

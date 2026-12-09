@@ -1,13 +1,14 @@
 import SwiftUI
 
 enum AppPage: String, CaseIterable, Identifiable {
-    case overview = "Übersicht", macro = "Makro & COT", chart = "Chart", claude = "Claude"
+    case overview = "Übersicht", macro = "Makro & COT", chart = "Chart", journal = "Journal", claude = "Claude"
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .overview: "square.grid.2x2"
         case .macro: "globe"
         case .chart: "chart.bar"
+        case .journal: "book.closed"
         case .claude: "sparkle"
         }
     }
@@ -66,6 +67,7 @@ struct RootView: View {
         case .overview: DashboardView(openChart: { page = .chart }, openMacro: { page = .macro }, openClaude: openClaude)
         case .macro: MacroPage(openClaude: openClaude)
         case .chart: ChartPage()
+        case .journal: JournalPage()
         case .claude: ClaudePage(autoStart: $claudeAutoStart)
         }
     }
