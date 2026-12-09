@@ -58,7 +58,7 @@ struct JournalPage: View {
             MonthGrid(stats: stats, openDay: openDay)
                 .containerRelativeFrame(.vertical, alignment: .top) { h, _ in max(h - 196, 470) }
             #else
-            MonthGrid(stats: stats, openDay: openDay)
+            MonthGrid(stats: stats, compact: true, openDay: openDay)
             #endif
         case "Statistik": JournalStatistics(stats: stats, openDay: openDay)
         case "Strategien": StrategiesView()
@@ -203,6 +203,7 @@ struct JournalPage: View {
 
     private var subtitle: String {
         guard journal.folder != nil else { return "Kein Journal-Ordner gewählt" }
+        if journal.loaded == nil { return "Lädt aus iCloud … beim ersten Mal kann das etwas dauern" }
         return "\(journal.trades.count) Trades vom ATAS-Indikator · \(Fmt.ago(journal.loaded))"
     }
 }

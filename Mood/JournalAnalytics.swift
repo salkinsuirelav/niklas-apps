@@ -471,11 +471,10 @@ struct MonthGrid: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.system(size: compact ? 16 : 22, weight: .semibold)).tracking(-0.5)
-                    if !compact {
-                        (Text(Money.usd(monthNet)).foregroundStyle(Money.color(monthNet))
-                         + Text(" · \(monthTrades) Trades · \(green)/\(monthDays.count) grüne Tage · \(plans) Tage mit Plan").foregroundStyle(MT.muted))
-                            .font(.system(size: 12.5))
-                    }
+                    (Text(Money.usd(monthNet)).foregroundStyle(Money.color(monthNet)).fontWeight(.semibold)
+                     + Text(" · \(monthTrades) Trades · \(green)/\(monthDays.count) grüne Tage · \(plans) mit Plan").foregroundStyle(MT.muted))
+                        .font(.system(size: compact ? 11.5 : 12.5))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 CircleIcon("chevron.left") { shift(-1) }

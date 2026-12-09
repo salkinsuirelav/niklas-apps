@@ -14,15 +14,168 @@ struct TradeChartView: View {
     @State private var rawKey = ""
     @State private var loading = false
     @State private var error: String?
-    @State private var start: Double = 0              // erste sichtbare Kerze (Index)
-    @State private var count: Double = 0              // Kerzen im Ausschnitt, 0 = Standard
+
+    typealias CBar = IndexChart.CBar
+    static let sources: [(String, String)] = [("atas", "ATAS"), ("1m", "1m"), ("5m", "5m"), ("15m", "15m"), ("renko", "Renko")]
+
+    private var bars: [CBar] {
+        switch source {
+        case "atas":
+            return trade.bars.enumerated().map { i, b in CBar(id: i, t: b.t, o: b.o, h: b.h, l: b.l, c: b.c) }
+        case "renko":
+            return IndexChart.renko(raw, box: Double(max(renkoTicks, 1)) * IndexChart.tick)
+        default:
+            return IndexChart.aggregate(raw, minutes: Double(Int(source.dropLast()) ?? 1))
+        }
+    }
+
+    private var symbol: String {
+        let i = trade.instrument.uppercased()
+        for (k, v) in [("NQ", "NQ=F"), ("ES", "ES=F"), ("YM", "YM=F"), ("RTY", "RTY=F"), ("GC", "GC=F"), ("CL", "CL=F")] where i.hasSuffix(k) { return v }
+        return i + "=F"
+    }
+
+    private func loadYahoo() async {
+        guard source != "atas", let open = trade.open else { return }
+        let close = trade.close ?? open
+        let old = Date().timeIntervalSince(open) > 28 * 86400
+        let key = "\(trade.id)|\(old ? "5m" : "1m")"
+        guard rawKey != key else { return }
+        loading = true; error = nil
+        defer { loading = false }
+        do {
+            let r = try await Yahoo.bars(symbol, interval: old ? "5m" : "1m",
+                                         from: open.addingTimeInterval(-3 * 3600), to: close.addingTimeInterval(90 * 60))
+            raw = r; rawKey = key
+            if r.isEmpty { error = "Yahoo liefert für diesen Tag keine Kerzen." }
+            if old { error = "Trade älter als 28 Tage: Yahoo hat nur noch 5-Minuten-Kerzen." }
+        } catch {
+            self.error = "Kerzen von Yahoo nicht erreichbar."
+        }
+    }
+
+    private func defaultWindow(_ b: [CBar]) -> (Double, Double) {
+        guard !b.isEmpty else { return (0, 10) }
+        if b.count <= 120 { return (-1, Double(b.count) + 3) }
+        let e = IndexChart.index(of: trade.open, in: b) ?? b.count - 1
+        let x = IndexChart.index(of: trade.close, in: b) ?? e
+        let c = max(Double(x - e) + 80, 60)
+        return (max(Double(e) - c * 0.55, -1), c)
+    }
+
+    var body: some View {
+        let b = bars
+        let ei = IndexChart.index(of: trade.open, in: b)
+        let xi = IndexChart.index(of: trade.close, in: b)
+        var lines = [IndexChart.Line(name: "Einstieg", value: trade.entry, color: MT.ink.opacity(0.75), dash: [4, 3]),
+                     IndexChart.Line(name: "Ausstieg", value: trade.exit, color: Money.color(trade.netUsd), dash: [4, 3])]
+        if let st = trade.stop { lines.append(IndexChart.Line(name: "Stop", value: st, color: MT.neg, dash: [2, 2])) }
+        var marks: [IndexChart.Marker] = []
+        if let ei { marks.append(IndexChart.Marker(index: ei, price: trade.entry, color: trade.long ? MT.pos : MT.amber, entry: true)) }
+        if let xi { marks.append(IndexChart.Marker(index: xi, price: trade.exit, color: Money.color(trade.netUsd), entry: false)) }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                PillMenu(options: Self.sources, selection: $source).fixedSize()
+                if source == "renko" { RenkoTicksField(ticks: $renkoTicks) }
+                Spacer(minLength: 0)
+            }
+            IndexChart(bars: b, lines: lines, markers: marks,
+                       shade: (ei != nil && xi != nil && xi! > ei!) ? (ei!, xi!, Money.color(trade.netUsd)) : nil,
+                       defaultWindow: defaultWindow(b), resetKey: "\(source)|\(renkoTicks)|\(b.count > 0)",
+                       timeZone: TimeZone(identifier: "America/New_York")!,
+                       empty: loading ? "Lädt …" : (source == "atas" ? "Keine Kerzen im Trade gespeichert. Wähle 1m, 5m oder Renko." : (error ?? "Keine Kerzen")),
+                       height: chartHeight)
+            Text(status(b)).font(.system(size: 11)).foregroundStyle(MT.muted)
+        }
+        .task(id: source) { await loadYahoo() }
+    }
+
+    private var chartHeight: CGFloat {
+        #if os(macOS)
+        420
+        #else
+        300
+        #endif
+    }
+
+    private func status(_ b: [CBar]) -> String {
+        if loading { return "Kerzen werden geladen …" }
+        if let error, source != "atas" { return error }
+        if source == "atas" {
+            let f = trade.chartType.isEmpty ? "" : " · \(trade.chartType) \(trade.chartFrame)"
+            return "Vom ATAS-Indikator gespeichert\(f) · \(b.count) Kerzen"
+        }
+        return "Yahoo \(symbol) · \(b.count) \(source == "renko" ? "Bricks" : "Kerzen")"
+    }
+}
+
+/// Eingabe der Renko-Range in Ticks (gemeinsam für Trade-Chart und Chart-Seite).
+struct RenkoTicksField: View {
+    @Binding var ticks: Int
+    @State private var text = ""
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("Range").font(.system(size: 11.5, weight: .medium)).foregroundStyle(MT.muted)
+            TextField("40", text: $text)
+                .textFieldStyle(.plain).font(.system(size: 12.5, weight: .medium)).monospacedDigit()
+                .multilineTextAlignment(.center)
+                .frame(width: 44).padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.05)))
+                .onSubmit(apply)
+                .onChange(of: text) { apply() }
+            Text("Ticks").font(.system(size: 11.5)).foregroundStyle(MT.muted)
+        }
+        .onAppear { text = "\(ticks)" }
+    }
+    private func apply() {
+        if let v = Int(text.filter(\.isNumber)), v > 0, v <= 400, v != ticks { ticks = v }
+    }
+}
+
+/// Kerzen-Chart mit Index-x-Achse (Renko, Lücken), Zoom/Pan/Crosshair, Preislinien und Markern.
+struct IndexChart: View {
+    struct CBar: Identifiable {
+        var id: Int
+        var t: Date
+        var o: Double, h: Double, l: Double, c: Double
+    }
+    struct Line: Identifiable {
+        var id: String { name }
+        var name: String
+        var value: Double
+        var color: Color
+        var dash: [CGFloat] = []
+        var width: CGFloat = 1
+        var label = true
+    }
+    struct Marker: Identifiable {
+        var id: String { "\(index)|\(entry)" }
+        var index: Int
+        var price: Double
+        var color: Color
+        var entry: Bool
+    }
+
+    var bars: [CBar]
+    var lines: [Line] = []
+    var markers: [Marker] = []
+    var shade: (Int, Int, Color)? = nil
+    var defaultWindow: (Double, Double)
+    var resetKey: String
+    var timeZone: TimeZone = .current
+    var empty = "Keine Kerzen"
+    var height: CGFloat = 400
+    /// Weit entfernte Linien nicht in die automatische Preisachse aufnehmen.
+    var linesReach: Double = 1
+
+    @State private var start: Double = 0
+    @State private var count: Double = 0              // 0 = Standard-Ausschnitt
     @State private var yManual: ClosedRange<Double>?
     @State private var dragBase: (Double, ClosedRange<Double>?)?
     @State private var yBase: ClosedRange<Double>?
     @State private var pinchBase: Double?
     @State private var hover: Int?
     @State private var box = Box()
-    @State private var ticksText = ""
 
     final class Box {
         var plotWidth: CGFloat = 600
@@ -32,31 +185,11 @@ struct TradeChartView: View {
         #endif
     }
 
-    struct CBar: Identifiable {
-        var id: Int
-        var t: Date
-        var o: Double, h: Double, l: Double, c: Double
-    }
-
-    static let sources: [(String, String)] = [("atas", "ATAS"), ("1m", "1m"), ("5m", "5m"), ("15m", "15m"), ("renko", "Renko")]
     static let tick = 0.25
-    private static let nyF: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "HH:mm"; f.timeZone = TimeZone(identifier: "America/New_York"); return f
-    }()
-    static func ny(_ d: Date) -> String { nyF.string(from: d) }
 
-    // MARK: Daten
-
-    private var bars: [CBar] {
-        switch source {
-        case "atas":
-            return trade.bars.enumerated().map { i, b in CBar(id: i, t: b.t, o: b.o, h: b.h, l: b.l, c: b.c) }
-        case "renko":
-            return Self.renko(raw, box: Double(max(renkoTicks, 1)) * Self.tick)
-        default:
-            let m = Double(Int(source.dropLast()) ?? 1)
-            return Self.aggregate(raw, minutes: m)
-        }
+    static func index(of d: Date?, in b: [CBar]) -> Int? {
+        guard let d, !b.isEmpty else { return nil }
+        return b.lastIndex { $0.t <= d } ?? 0
     }
 
     static func aggregate(_ raw: [Yahoo.Bar], minutes: Double) -> [CBar] {
@@ -101,92 +234,43 @@ struct TradeChartView: View {
         return out
     }
 
-    private var symbol: String {
-        let i = trade.instrument.uppercased()
-        for (k, v) in [("NQ", "NQ=F"), ("ES", "ES=F"), ("YM", "YM=F"), ("RTY", "RTY=F"), ("GC", "GC=F"), ("CL", "CL=F")] where i.hasSuffix(k) { return v }
-        return i + "=F"
-    }
+    private var window: (Double, Double) { count > 0 ? (start, count) : defaultWindow }
 
-    private func loadYahoo() async {
-        guard source != "atas", let open = trade.open else { return }
-        let close = trade.close ?? open
-        let old = Date().timeIntervalSince(open) > 28 * 86400
-        let key = "\(trade.id)|\(old ? "5m" : "1m")"
-        guard rawKey != key else { return }
-        loading = true; error = nil
-        defer { loading = false }
-        do {
-            let r = try await Yahoo.bars(symbol, interval: old ? "5m" : "1m",
-                                         from: open.addingTimeInterval(-3 * 3600), to: close.addingTimeInterval(90 * 60))
-            raw = r; rawKey = key
-            if r.isEmpty { error = "Yahoo liefert für diesen Tag keine Kerzen." }
-            if old { error = "Trade älter als 28 Tage: Yahoo hat nur noch 5-Minuten-Kerzen." }
-        } catch {
-            self.error = "Kerzen von Yahoo nicht erreichbar."
-        }
-    }
-
-    // MARK: Ausschnitt
-
-    private func index(of d: Date?, in b: [CBar]) -> Int? {
-        guard let d, !b.isEmpty else { return nil }
-        return b.lastIndex { $0.t <= d } ?? 0
-    }
-
-    private func defaultWindow(_ b: [CBar]) -> (Double, Double) {
-        guard !b.isEmpty else { return (0, 10) }
-        if b.count <= 120 { return (-1, Double(b.count) + 3) }
-        let e = index(of: trade.open, in: b) ?? b.count - 1
-        let x = index(of: trade.close, in: b) ?? e
-        let c = max(Double(x - e) + 80, 60)
-        return (max(Double(e) - c * 0.55, -1), c)
-    }
-
-    private func window(_ b: [CBar]) -> (Double, Double) {
-        count > 0 ? (start, count) : defaultWindow(b)
-    }
-
-    private func zoom(by f: Double, anchor: Double = 0.5, _ b: [CBar]) {
-        let (s, c) = window(b)
-        let pivot = s + anchor * c
-        let n = min(max(c * f, 8), Double(max(b.count, 10)) + 20)
+    private func zoom(by f: Double, anchor: Double = 0.5) {
+        let w = window
+        let pivot = w.0 + anchor * w.1
+        let n = min(max(w.1 * f, 8), Double(max(bars.count, 10)) + 20)
         start = pivot - anchor * n
         count = n
     }
+
+    private func pin() { if count == 0 { start = defaultWindow.0; count = defaultWindow.1 } }
 
     private func reset() {
         withAnimation(.smooth(duration: 0.25)) { count = 0; yManual = nil }
     }
 
-    // MARK: Ansicht
+    private func timeText(_ d: Date) -> String {
+        let f = DateFormatter(); f.dateFormat = "HH:mm"; f.timeZone = timeZone
+        return f.string(from: d)
+    }
 
     var body: some View {
-        let b = bars
-        VStack(alignment: .leading, spacing: 10) {
-            toolbar(b)
-            chart(b).frame(height: chartHeight)
-            HStack {
-                Text(status(b)).font(.system(size: 11)).foregroundStyle(MT.muted)
-                Spacer()
-                Text(hint).font(.system(size: 11)).foregroundStyle(MT.muted)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                if let h = hover, bars.indices.contains(h) { ohlc(bars[h]) } else if let l = bars.last { ohlc(l) }
+                Spacer(minLength: 0)
+                iconButton("minus.magnifyingglass") { withAnimation(.smooth(duration: 0.2)) { zoom(by: 1.5) } }
+                iconButton("plus.magnifyingglass") { withAnimation(.smooth(duration: 0.2)) { zoom(by: 1 / 1.5) } }
+                iconButton("arrow.counterclockwise") { reset() }
             }
+            chart.frame(height: height)
+            Text(hint).font(.system(size: 11)).foregroundStyle(MT.muted)
         }
-        .task(id: source) {
-            count = 0; yManual = nil
-            await loadYahoo()
-        }
-        .onAppear { ticksText = "\(renkoTicks)" }
+        .onChange(of: resetKey) { count = 0; yManual = nil }
         #if os(macOS)
         .onAppear { installScrollMonitor() }
         .onDisappear { if let m = box.monitor { NSEvent.removeMonitor(m); box.monitor = nil } }
-        #endif
-    }
-
-    private var chartHeight: CGFloat {
-        #if os(macOS)
-        420
-        #else
-        300
         #endif
     }
 
@@ -196,44 +280,6 @@ struct TradeChartView: View {
         #else
         "Ziehen verschiebt · Pinch zoomt · Doppeltipp setzt zurück"
         #endif
-    }
-
-    private func status(_ b: [CBar]) -> String {
-        if loading { return "Kerzen werden geladen …" }
-        if let error, source != "atas" { return error }
-        if source == "atas" {
-            let f = trade.chartType.isEmpty ? "" : " · \(trade.chartType) \(trade.chartFrame)"
-            return "Vom ATAS-Indikator gespeichert\(f) · \(b.count) Kerzen"
-        }
-        return "Yahoo \(symbol) · \(b.count) \(source == "renko" ? "Bricks" : "Kerzen")"
-    }
-
-    private func toolbar(_ b: [CBar]) -> some View {
-        HStack(spacing: 10) {
-            PillMenu(options: Self.sources, selection: $source).fixedSize()
-            if source == "renko" {
-                HStack(spacing: 6) {
-                    Text("Range").font(.system(size: 11.5, weight: .medium)).foregroundStyle(MT.muted)
-                    TextField("40", text: $ticksText)
-                        .textFieldStyle(.plain).font(.system(size: 12.5, weight: .medium)).monospacedDigit()
-                        .multilineTextAlignment(.center)
-                        .frame(width: 44).padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.05)))
-                        .onSubmit { applyTicks() }
-                        .onChange(of: ticksText) { applyTicks() }
-                    Text("Ticks").font(.system(size: 11.5)).foregroundStyle(MT.muted)
-                }
-            }
-            Spacer(minLength: 0)
-            if let h = hover, b.indices.contains(h) { ohlc(b[h]) }
-            iconButton("minus.magnifyingglass") { withAnimation(.smooth(duration: 0.2)) { zoom(by: 1.5, b) } }
-            iconButton("plus.magnifyingglass") { withAnimation(.smooth(duration: 0.2)) { zoom(by: 1 / 1.5, b) } }
-            iconButton("arrow.counterclockwise") { reset() }
-        }
-    }
-
-    private func applyTicks() {
-        if let v = Int(ticksText.filter(\.isNumber)), v > 0, v <= 400, v != renkoTicks { renkoTicks = v; count = 0 }
     }
 
     private func iconButton(_ name: String, _ action: @escaping () -> Void) -> some View {
@@ -246,45 +292,40 @@ struct TradeChartView: View {
 
     private func ohlc(_ b: CBar) -> some View {
         HStack(spacing: 8) {
-            Text(Self.ny(b.t)).foregroundStyle(MT.muted)
+            Text(timeText(b.t)).foregroundStyle(MT.muted)
             Text("O \(Fmt.num(b.o, 2))")
             Text("H \(Fmt.num(b.h, 2))")
             Text("L \(Fmt.num(b.l, 2))")
             Text("C \(Fmt.num(b.c, 2))").fontWeight(.semibold).foregroundStyle(b.c >= b.o ? MT.pos : MT.neg)
         }
-        .font(.system(size: 11, weight: .medium)).monospacedDigit().lineLimit(1).fixedSize()
+        .font(.system(size: 11, weight: .medium)).monospacedDigit().lineLimit(1)
+        .minimumScaleFactor(0.7)
     }
 
     private func yDomain(_ vis: [CBar]) -> ClosedRange<Double> {
-        var lo = vis.map(\.l).min() ?? min(trade.entry, trade.exit)
-        var hi = vis.map(\.h).max() ?? max(trade.entry, trade.exit)
-        for p in [trade.entry, trade.exit] + (trade.stop.map { [$0] } ?? []) where p > lo - (hi - lo) && p < hi + (hi - lo) {
-            lo = min(lo, p); hi = max(hi, p)
+        var lo = vis.map(\.l).min() ?? (lines.map(\.value).min() ?? 0)
+        var hi = vis.map(\.h).max() ?? (lines.map(\.value).max() ?? 1)
+        let reach = max(hi - lo, 1) * linesReach
+        for l in lines where l.value > lo - reach && l.value < hi + reach {
+            lo = min(lo, l.value); hi = max(hi, l.value)
         }
         let pad = max((hi - lo) * 0.08, 1)
         return (lo - pad)...(hi + pad)
     }
 
-    @ChartContentBuilder
-    private func priceLine(_ name: String, _ v: Double, _ c: Color, dash: [CGFloat]) -> some ChartContent {
-        RuleMark(y: .value(name, v))
-            .lineStyle(StrokeStyle(lineWidth: 1, dash: dash))
-            .foregroundStyle(c)
-            .annotation(position: .top, alignment: .leading, spacing: 1) {
-                Text("\(name) \(Fmt.num(v, 2))").font(.system(size: 10, weight: .semibold)).foregroundStyle(c)
-            }
-    }
-
-    private func chart(_ b: [CBar]) -> some View {
-        let w = window(b)
+    private var chart: some View {
+        let b = bars
+        let w = window
         let s = w.0, c = w.1
         let vis = b.filter { Double($0.id) >= s - 1 && Double($0.id) <= s + c + 1 }
         let dom = yManual ?? yDomain(vis)
         let bodyW = max(min(Double(box.plotWidth) / max(c, 1) * 0.68, 14), 1.2)
-        let ei = index(of: trade.open, in: b)
-        let xi = index(of: trade.close, in: b)
-        let entryColor = trade.long ? MT.pos : MT.amber
+        let shown = lines.filter { dom.contains($0.value) }
         return Chart {
+            if let sh = shade {
+                RectangleMark(xStart: .value("a", Double(sh.0)), xEnd: .value("b", Double(sh.1)))
+                    .foregroundStyle(sh.2.opacity(0.06))
+            }
             ForEach(vis) { k in
                 RuleMark(x: .value("i", Double(k.id)), yStart: .value("L", k.l), yEnd: .value("H", k.h))
                     .lineStyle(StrokeStyle(lineWidth: 1))
@@ -292,20 +333,20 @@ struct TradeChartView: View {
                 RectangleMark(x: .value("i", Double(k.id)), yStart: .value("O", min(k.o, k.c)), yEnd: .value("C", max(k.o, k.c) + 0.0001), width: .fixed(bodyW))
                     .foregroundStyle(k.c >= k.o ? MT.pos : MT.neg)
             }
-            priceLine("Einstieg", trade.entry, MT.ink.opacity(0.75), dash: [4, 3])
-            priceLine("Ausstieg", trade.exit, Money.color(trade.netUsd), dash: [4, 3])
-            if let st = trade.stop { priceLine("Stop", st, MT.neg, dash: [2, 2]) }
-            if let ei {
-                PointMark(x: .value("i", Double(ei)), y: .value("Einstieg", trade.entry))
-                    .symbol(trade.long ? BasicChartSymbolShape.triangle : BasicChartSymbolShape.diamond).symbolSize(90).foregroundStyle(entryColor)
+            ForEach(shown) { l in
+                RuleMark(y: .value(l.name, l.value))
+                    .lineStyle(StrokeStyle(lineWidth: l.width, dash: l.dash))
+                    .foregroundStyle(l.color)
+                    .annotation(position: .top, alignment: .trailing, spacing: 1) {
+                        if l.label {
+                            Text("\(l.name) \(Fmt.num(l.value, 2))").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(l.color)
+                        }
+                    }
             }
-            if let xi {
-                PointMark(x: .value("i", Double(xi)), y: .value("Ausstieg", trade.exit))
-                    .symbol(BasicChartSymbolShape.circle).symbolSize(70).foregroundStyle(Money.color(trade.netUsd))
-            }
-            if let ei, let xi, xi > ei {
-                RectangleMark(xStart: .value("a", Double(ei)), xEnd: .value("b", Double(xi)))
-                    .foregroundStyle(Money.color(trade.netUsd).opacity(0.06))
+            ForEach(markers) { m in
+                PointMark(x: .value("i", Double(m.index)), y: .value("Preis", m.price))
+                    .symbol(m.entry ? BasicChartSymbolShape.triangle : BasicChartSymbolShape.circle)
+                    .symbolSize(m.entry ? 90 : 70).foregroundStyle(m.color)
             }
             if let h = hover, b.indices.contains(h) {
                 RuleMark(x: .value("i", Double(h))).foregroundStyle(MT.ink.opacity(0.25)).lineStyle(StrokeStyle(lineWidth: 1))
@@ -321,7 +362,7 @@ struct TradeChartView: View {
                 AxisGridLine().foregroundStyle(MT.line)
                 AxisValueLabel {
                     if let d = v.as(Double.self), b.indices.contains(Int(d.rounded())) {
-                        Text(Self.ny(b[Int(d.rounded())].t))
+                        Text(timeText(b[Int(d.rounded())].t))
                     }
                 }
             }
@@ -335,7 +376,7 @@ struct TradeChartView: View {
                         .gesture(
                             DragGesture(minimumDistance: 2)
                                 .onChanged { g in
-                                    if dragBase == nil { dragBase = (window(b).0, yManual) ; if count == 0 { let d = defaultWindow(b); start = d.0; count = d.1 } }
+                                    if dragBase == nil { pin(); dragBase = (start, yManual) }
                                     guard let base = dragBase else { return }
                                     start = base.0 - Double(g.translation.width) / Double(max(plot.width, 1)) * count
                                     if let yb = base.1 {
@@ -348,9 +389,9 @@ struct TradeChartView: View {
                         .simultaneousGesture(
                             MagnifyGesture()
                                 .onChanged { g in
-                                    if pinchBase == nil { pinchBase = window(b).1 }
+                                    if pinchBase == nil { pinchBase = window.1 }
                                     let target = (pinchBase ?? c) / Double(g.magnification)
-                                    zoom(by: target / window(b).1, anchor: Double((g.startLocation.x - plot.minX) / max(plot.width, 1)), b)
+                                    zoom(by: target / window.1, anchor: Double((g.startLocation.x - plot.minX) / max(plot.width, 1)))
                                 }
                                 .onEnded { _ in pinchBase = nil }
                         )
@@ -394,10 +435,7 @@ struct TradeChartView: View {
             }
         }
         .overlay {
-            if b.isEmpty {
-                Text(loading ? "Lädt …" : (source == "atas" ? "Keine Kerzen im Trade gespeichert. Wähle 1m, 5m oder Renko." : (error ?? "Keine Kerzen")))
-                    .font(.system(size: 13)).foregroundStyle(MT.muted)
-            }
+            if b.isEmpty { Text(empty).font(.system(size: 13)).foregroundStyle(MT.muted) }
         }
     }
 
@@ -408,14 +446,13 @@ struct TradeChartView: View {
         let bx = box
         box.monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { e in
             guard let frac = bx.hoverFraction else { return e }
-            let b = bars
             let dx = e.scrollingDeltaX, dy = e.scrollingDeltaY
             let precise = e.hasPreciseScrollingDeltas
-            if count == 0 { let d = defaultWindow(b); start = d.0; count = d.1 }
+            pin()
             if abs(dx) > abs(dy) {
                 start -= Double(dx) / Double(max(bx.plotWidth, 1)) * count * (precise ? 1 : 8)
             } else if dy != 0 {
-                zoom(by: exp(-Double(dy) * (precise ? 0.006 : 0.06)), anchor: frac, b)
+                zoom(by: exp(-Double(dy) * (precise ? 0.006 : 0.06)), anchor: frac)
             }
             return nil
         }
