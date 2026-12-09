@@ -94,7 +94,7 @@ extension News {
 /// Leitzinsen und nächste Sitzungen aus dem investing.com-Kalender (gleiche Quelle wie die Wirtschaftstermine):
 /// letzter Zinsentscheid = aktueller Satz und Änderung, nächster Termin = nächste Sitzung mit Prognose.
 enum CentralBanks {
-    struct Bank: Identifiable {
+    nonisolated struct Bank: Identifiable, Codable {
         var id: String { currency }
         var currency: String
         var name: String

@@ -134,22 +134,36 @@ final class MakroStore {
     /// Alle Meldungen für die News-Seite, neueste zuerst.
     var news: [NewsItem] = []
     var newsUpdated: Date?
-    var banks: [CentralBanks.Bank] = []
+    var banks: [CentralBanks.Bank] = MakroStore.cached("cache.banks") ?? [] {
+        didSet { MakroStore.store(banks, "cache.banks") }
+    }
 
     var calendarError: String?
-    var calendarUpdated: Date?
+    var calendarUpdated: Date? = UserDefaults.standard.object(forKey: "cache.calendarDate") as? Date
     var quotesError: String?
     var quotesUpdated: Date?
     var newsError: String?
     var gammaError: String?
     var cot: [Instrument: [Cot.Report]] = [:]
     var cotError: String?
-    private(set) var calendarRows: [EconCalendar.Row] = []
+    /// Letzter erfolgreicher Stand bleibt gespeichert: Bremst investing.com nach einem Neustart, sind die Termine trotzdem da.
+    private(set) var calendarRows: [EconCalendar.Row] = MakroStore.cached("cache.calendar") ?? [] {
+        didSet { MakroStore.store(calendarRows, "cache.calendar") }
+    }
     private var lastGamma: Date = .distantPast
     private var lastNews: Date = .distantPast
     private var lastCalendar: Date = .distantPast
     private var lastCot: Date = .distantPast
     private var lastBanks: Date = .distantPast
+    private var calendarPausedUntil: Date = .distantPast
+    private var calendarStrikes = 0
+
+    static func cached<T: Decodable>(_ key: String) -> T? {
+        UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+    }
+    static func store<T: Encodable>(_ value: T, _ key: String) {
+        if let d = try? JSONEncoder().encode(value) { UserDefaults.standard.set(d, forKey: key) }
+    }
 
     // MARK: Laden
 
@@ -161,7 +175,7 @@ final class MakroStore {
         async let n: Void = refreshNews()
         _ = await (cal, cotLoad, q, n)
         // Leitzinsen erst nach dem Kalender: beides geht an investing.com, parallel drosselt investing die App.
-        if Date().timeIntervalSince(lastBanks) > 600 { await refreshBanks() }
+        if Date() >= calendarPausedUntil, Date().timeIntervalSince(lastBanks) > 600 { await refreshBanks() }
         applyCalendar()
         await refreshGamma()
         computeRisk()
@@ -179,14 +193,16 @@ final class MakroStore {
             if secs == 0 { continue }
             await refreshQuotes()
             let now = Date()
-            if now.timeIntervalSince(lastCalendar) > 60 || releaseWindow(now) {
+            // Kalender alle 3 min, rund um eine Veröffentlichung alle 30 s, nie während investing bremst.
+            if now >= calendarPausedUntil,
+               now.timeIntervalSince(lastCalendar) > 180 || (releaseWindow(now) && now.timeIntervalSince(lastCalendar) > 30) {
                 await refreshCalendar()
                 applyCalendar()
             }
             if now.timeIntervalSince(lastNews) > 60 { await refreshNews() }
             if now.timeIntervalSince(lastGamma) > 300 { await refreshGamma() }
             if now.timeIntervalSince(lastCot) > 6 * 3600 { await refreshCot(); applyCalendar() }
-            if now.timeIntervalSince(lastBanks) > 3 * 3600 || bankWindow(now) { await refreshBanks() }
+            if now >= calendarPausedUntil, now.timeIntervalSince(lastBanks) > 6 * 3600 || bankWindow(now) { await refreshBanks() }
             computeRisk()
         }
     }
@@ -222,24 +238,28 @@ final class MakroStore {
         cotError = failed ? "COT nicht erreichbar" : nil
     }
 
+    /// investing.com antwortet bei zu vielen Anfragen mit 429 (oder 403). Dann wartet Mood immer länger
+    /// (2, 5, 15, 30 min), statt weiter jede Minute zu fragen, was die Sperre nur verlängert.
     private func refreshCalendar() async {
-        lastCalendar = Date()
+        let now = Date()
+        guard now >= calendarPausedUntil else { return }
+        lastCalendar = now
         do {
             calendarRows = try await EconCalendar.fetch()
+            UserDefaults.standard.set(Date(), forKey: "cache.calendarDate")
             calendarUpdated = Date()
             calendarError = nil
+            calendarStrikes = 0
+        } catch EconCalendar.Failure.http(let code) where code == 429 || code == 403 {
+            let waits: [Double] = [120, 300, 900, 1800]
+            let wait = waits[min(calendarStrikes, waits.count - 1)]
+            calendarStrikes += 1
+            calendarPausedUntil = now.addingTimeInterval(wait)
+            calendarError = "investing.com bremst (HTTP \(code)) · nächster Versuch \(Fmt.time(calendarPausedUntil))"
+        } catch EconCalendar.Failure.http(let code) {
+            calendarError = "Kalender nicht erreichbar (HTTP \(code))"
         } catch {
-            // Einmal kurz warten und neu versuchen (investing antwortet bei vielen Anfragen kurz mit 403/429).
-            try? await Task.sleep(for: .seconds(4))
-            do {
-                calendarRows = try await EconCalendar.fetch()
-                calendarUpdated = Date()
-                calendarError = nil
-            } catch EconCalendar.Failure.http(let code) {
-                calendarError = "Kalender nicht erreichbar (HTTP \(code))"
-            } catch {
-                calendarError = "Kalender nicht erreichbar"
-            }
+            calendarError = "Kalender nicht erreichbar"
         }
     }
 
@@ -253,7 +273,7 @@ final class MakroStore {
         newsUpdated = Date()
     }
 
-    /// Leitzinsen höchstens alle 3 h, rund um eine Sitzung (bis 20 min danach) alle 3 Minuten.
+    /// Leitzinsen höchstens alle 6 h, rund um eine Sitzung (bis 20 min danach) alle 3 Minuten.
     private func refreshBanks() async {
         lastBanks = Date()
         let list = await CentralBanks.fetch()
