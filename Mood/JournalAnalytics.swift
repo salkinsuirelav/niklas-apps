@@ -493,7 +493,7 @@ struct MonthGrid: View {
                             if let day = weeks[w][i] {
                                 dayCell(day, net: nets[day], count: byDay[day]?.count ?? 0, m: m)
                             } else {
-                                Color.clear.frame(height: compact ? 44 : 64)
+                                Color.clear.frame(minHeight: compact ? 44 : 64, maxHeight: compact ? 44 : .infinity)
                             }
                         }
                         weekCell(weeks[w].compactMap { $0 }, nets: nets, byDay: byDay)
@@ -534,7 +534,7 @@ struct MonthGrid: View {
                 Spacer(minLength: 0)
             }
             .padding(compact ? 5 : 8)
-            .frame(maxWidth: .infinity, minHeight: compact ? 44 : 64, maxHeight: compact ? 44 : 64, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: compact ? 44 : 64, maxHeight: compact ? 44 : .infinity, alignment: .topLeading)
             .background(RoundedRectangle(cornerRadius: compact ? 8 : 14)
                 .fill(net.map { ($0 >= 0 ? MT.pos : MT.neg).opacity(0.12 + 0.3 * abs($0) / m) } ?? Color.black.opacity(0.03)))
             .overlay(RoundedRectangle(cornerRadius: compact ? 8 : 14).stroke(isToday ? MT.ink.opacity(0.6) : .clear, lineWidth: 1.2))
@@ -556,7 +556,7 @@ struct MonthGrid: View {
             Spacer(minLength: 0)
         }
         .padding(compact ? 5 : 8)
-        .frame(maxWidth: .infinity, minHeight: compact ? 44 : 64, maxHeight: compact ? 44 : 64, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: compact ? 44 : 64, maxHeight: compact ? 44 : .infinity, alignment: .topLeading)
         .overlay(RoundedRectangle(cornerRadius: compact ? 8 : 14).stroke(Color.black.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
     }
 }

@@ -50,7 +50,13 @@ struct JournalPage: View {
                 TradesTable(trades: filtered)
             }
         case "Kalender":
+            #if os(macOS)
+            // Füllt das Fenster bis unten, ohne dass die Seite scrollt (Kopf, Tabs und Abstände abgezogen).
             MonthGrid(stats: allStats, openDay: openDay)
+                .containerRelativeFrame(.vertical, alignment: .top) { h, _ in max(h - 196, 470) }
+            #else
+            MonthGrid(stats: allStats, openDay: openDay)
+            #endif
         case "Statistik": JournalStatistics(stats: stats, openDay: openDay)
         case "Strategien": StrategiesView()
         default: JournalDashboard(stats: stats)
@@ -525,9 +531,7 @@ private struct PlanView: View {
                             HStack(spacing: 8) {
                                 Text(Fmt.time(e.date)).font(.system(size: 12, weight: .medium)).monospacedDigit()
                                     .foregroundStyle(.white).frame(width: 42, alignment: .leading)
-                                Text(String(repeating: "★", count: e.importance))
-                                    .font(.system(size: 9)).foregroundStyle(e.importance >= 3 ? MT.lime : MT.darkMuted)
-                                    .frame(width: 26, alignment: .leading)
+                                Stars(count: e.importance)
                                 Text(e.name).font(.system(size: 12)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
                             }
                         }
@@ -708,6 +712,22 @@ private struct PlanView: View {
             .textFieldStyle(.plain).font(.system(size: 13.5))
             .padding(.horizontal, 10).padding(.vertical, 8)
             .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.035)))
+    }
+}
+
+/// Wichtigkeit eines Termins: immer drei Sterne, gefüllt bis zur Wichtigkeit (★★★ in Lime).
+struct Stars: View {
+    var count: Int
+    var body: some View {
+        HStack(spacing: 1.5) {
+            ForEach(0..<3, id: \.self) { i in
+                Image(systemName: "star.fill")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(i < count ? (count >= 3 ? MT.lime : Color.white.opacity(0.85)) : Color.white.opacity(0.18))
+            }
+        }
+        .fixedSize()
+        .frame(width: 34, alignment: .leading)
     }
 }
 
