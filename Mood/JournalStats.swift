@@ -2,19 +2,43 @@ import SwiftUI
 
 /// Zeitraum- und Kontofilter für Dashboard, Trades, Statistik.
 enum JournalRange: String, CaseIterable, Identifiable {
-    case all = "Alles", year = "Dieses Jahr", month = "Dieser Monat", week = "Diese Woche", today = "Heute"
+    case all = "Alles"
+    case today = "Heutige Session"
+    case last = "Letzte Session"
+    case yesterday = "Gestern"
+    case week = "Diese Woche"
+    case last7 = "Letzte 7 Tage"
+    case month = "Dieser Monat"
+    case last30 = "Letzte 30 Tage"
+    case year = "Dieses Jahr"
+    case custom = "Eigener Zeitraum"
     var id: String { rawValue }
 
-    func contains(_ dateNy: String, today: String = JournalStore.nyDate()) -> Bool {
+    /// Gruppen fürs Menü (Trenner dazwischen).
+    static let groups: [[JournalRange]] = [[.today, .last, .yesterday], [.week, .last7, .month, .last30, .year], [.all, .custom]]
+
+    private static func shift(_ day: String, _ n: Int) -> String {
+        guard let d = JournalStats.day(day), let x = Calendar(identifier: .gregorian).date(byAdding: .day, value: n, to: d) else { return day }
+        return JournalStats.dayF.string(from: x)
+    }
+
+    /// Erster und letzter Tag (NY, „yyyy-MM-dd“) des Zeitraums; nil = unbegrenzt.
+    func bounds(today: String = JournalStore.nyDate(), lastSession: String?, from: String, to: String) -> (String, String)? {
         switch self {
-        case .all: return true
-        case .year: return dateNy.prefix(4) == today.prefix(4)
-        case .month: return dateNy.prefix(7) == today.prefix(7)
-        case .today: return dateNy == today
+        case .all: return nil
+        case .today: return (today, today)
+        case .last: let d = lastSession ?? today; return (d, d)
+        case .yesterday: let d = Self.shift(today, -1); return (d, d)
+        case .last7: return (Self.shift(today, -6), today)
+        case .last30: return (Self.shift(today, -29), today)
+        case .month: return (String(today.prefix(7)) + "-01", String(today.prefix(7)) + "-31")
+        case .year: return (String(today.prefix(4)) + "-01-01", String(today.prefix(4)) + "-12-31")
+        case .custom: return (min(from, to), max(from, to))
         case .week:
-            guard let d = JournalStats.day(dateNy), let t = JournalStats.day(today) else { return false }
-            var cal = Calendar(identifier: .gregorian); cal.firstWeekday = 2
-            return cal.isDate(d, equalTo: t, toGranularity: .weekOfYear)
+            guard let d = JournalStats.day(today) else { return nil }
+            var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
+            let wd = (cal.component(.weekday, from: d) + 5) % 7      // Mo = 0
+            return (Self.shift(today, -wd), Self.shift(today, 6 - wd))
         }
     }
 }
