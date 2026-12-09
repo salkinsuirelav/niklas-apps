@@ -110,37 +110,39 @@ enum CentralBanks {
     nonisolated static let list: [(String, Int, String, String, String)] = [
         ("USD", 5, "Fed", "🇺🇸", "fed interest rate decision"),
         ("EUR", 72, "EZB", "🇪🇺", "deposit facility rate"),
-        ("GBP", 4, "Bank of England", "🇬🇧", "interest rate decision"),
-        ("JPY", 35, "Bank of Japan", "🇯🇵", "interest rate decision"),
-        ("CHF", 12, "SNB", "🇨🇭", "interest rate decision"),
-        ("CAD", 6, "Bank of Canada", "🇨🇦", "interest rate decision"),
-        ("AUD", 25, "RBA", "🇦🇺", "interest rate decision"),
-        ("NZD", 43, "RBNZ", "🇳🇿", "interest rate decision"),
+        ("GBP", 4, "Bank of England", "🇬🇧", "boe interest rate decision"),
+        ("JPY", 35, "Bank of Japan", "🇯🇵", "boj interest rate decision"),
+        ("CHF", 12, "SNB", "🇨🇭", "snb interest rate decision"),
+        ("CAD", 6, "Bank of Canada", "🇨🇦", "boc interest rate decision"),
+        ("AUD", 25, "RBA", "🇦🇺", "rba interest rate decision"),
+        ("NZD", 43, "RBNZ", "🇳🇿", "rbnz interest rate decision"),
         ("KRW", 11, "Bank of Korea", "🇰🇷", "interest rate decision"),
     ]
 
+    /// EINE Anfrage für alle Länder, nur Rubrik Zentralbanken (investing-Filter `category[]=_centralBanks`).
+    /// Früher je Land parallel mit Nachladen: das waren bis zu 50 Anfragen, danach sperrte investing auch den Kalender.
     nonisolated static func fetch(now: Date = Date()) async -> [Bank] {
         let from = now.addingTimeInterval(-120 * 86400), to = now.addingTimeInterval(120 * 86400)
-        return await withTaskGroup(of: Bank?.self) { group in
-            for (cur, country, name, flag, event) in list {
-                group.addTask {
-                    guard let rows = try? await EconCalendar.fetchRange(from: from, to: to, importance: [2, 3], countries: [country]) else { return nil }
-                    let hits = rows.filter { $0.name.lowercased().contains(event) && ($0.currency.isEmpty || $0.currency == cur) }
-                        .sorted { $0.date < $1.date }
-                    guard !hits.isEmpty else { return nil }
-                    let past = hits.last { !$0.actual.isEmpty && $0.date <= now }
-                    let next = hits.first { $0.date > now || $0.actual.isEmpty }
-                    let rate = past.flatMap { percent($0.actual) } ?? next.flatMap { percent($0.previous) }
-                    var change: Double?
-                    if let past, let a = percent(past.actual), let p = percent(past.previous) { change = a - p }
-                    return Bank(currency: cur, name: name, flag: flag, rate: rate, change: change,
-                                last: past?.date, next: next?.date, forecast: next.flatMap { percent($0.forecast) })
-                }
-            }
-            var all: [Bank] = []
-            for await b in group { if let b { all.append(b) } }
-            return all.sorted { ($0.next ?? .distantFuture) < ($1.next ?? .distantFuture) }
+        guard let rows = try? await EconCalendar.fetchRange(from: from, to: to, importance: [2, 3],
+                                                             countries: list.map(\.1), extra: "&category[]=_centralBanks", maxPages: 3)
+        else { return [] }
+        var out: [Bank] = []
+        for (cur, _, name, flag, event) in list {
+            // Währung aus der Flaggen-Spalte; fehlt sie, reicht ein eindeutiger Name (Fed/BoE/…), nicht aber der allgemeine.
+            let generic = event == "interest rate decision"
+            let hits = rows.filter { r in
+                r.name.lowercased().contains(event) && (r.currency == cur || (r.currency.isEmpty && !generic))
+            }.sorted { $0.date < $1.date }
+            guard !hits.isEmpty else { continue }
+            let past = hits.last { !$0.actual.isEmpty && $0.date <= now }
+            let next = hits.first { $0.date > now || $0.actual.isEmpty }
+            let rate = past.flatMap { percent($0.actual) } ?? next.flatMap { percent($0.previous) }
+            var change: Double?
+            if let past, let a = percent(past.actual), let p = percent(past.previous) { change = a - p }
+            out.append(Bank(currency: cur, name: name, flag: flag, rate: rate, change: change,
+                            last: past?.date, next: next?.date, forecast: next.flatMap { percent($0.forecast) }))
         }
+        return out.sorted { ($0.next ?? .distantFuture) < ($1.next ?? .distantFuture) }
     }
 
     nonisolated static func percent(_ s: String) -> Double? {

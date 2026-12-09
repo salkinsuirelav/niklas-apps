@@ -159,8 +159,9 @@ final class MakroStore {
         async let cotLoad: Void = refreshCot()
         async let q: Void = refreshQuotes()
         async let n: Void = refreshNews()
-        async let cb: Void = refreshBanks()
-        _ = await (cal, cotLoad, q, n, cb)
+        _ = await (cal, cotLoad, q, n)
+        // Leitzinsen erst nach dem Kalender: beides geht an investing.com, parallel drosselt investing die App.
+        if Date().timeIntervalSince(lastBanks) > 600 { await refreshBanks() }
         applyCalendar()
         await refreshGamma()
         computeRisk()
@@ -228,7 +229,17 @@ final class MakroStore {
             calendarUpdated = Date()
             calendarError = nil
         } catch {
-            calendarError = "Kalender nicht erreichbar"
+            // Einmal kurz warten und neu versuchen (investing antwortet bei vielen Anfragen kurz mit 403/429).
+            try? await Task.sleep(for: .seconds(4))
+            do {
+                calendarRows = try await EconCalendar.fetch()
+                calendarUpdated = Date()
+                calendarError = nil
+            } catch EconCalendar.Failure.http(let code) {
+                calendarError = "Kalender nicht erreichbar (HTTP \(code))"
+            } catch {
+                calendarError = "Kalender nicht erreichbar"
+            }
         }
     }
 
@@ -242,7 +253,7 @@ final class MakroStore {
         newsUpdated = Date()
     }
 
-    /// Leitzinsen höchstens alle 3 h, rund um eine Sitzung (bis 20 min danach) jede Minute.
+    /// Leitzinsen höchstens alle 3 h, rund um eine Sitzung (bis 20 min danach) alle 3 Minuten.
     private func refreshBanks() async {
         lastBanks = Date()
         let list = await CentralBanks.fetch()
@@ -250,7 +261,7 @@ final class MakroStore {
     }
 
     private func bankWindow(_ now: Date) -> Bool {
-        now.timeIntervalSince(lastBanks) > 60 && banks.contains {
+        now.timeIntervalSince(lastBanks) > 180 && banks.contains {
             guard let n = $0.next else { return false }
             return now.timeIntervalSince(n) >= 0 && now.timeIntervalSince(n) < 1200
         }
