@@ -113,11 +113,35 @@ enum News {
         var t = s.replacingOccurrences(of: "<![CDATA[", with: "").replacingOccurrences(of: "]]>", with: "")
         t = t.replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">")
         t = t.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
-        for (a, b) in [("&amp;", "&"), ("&#x27;", "'"), ("&rsquo;", "’"), ("&lsquo;", "‘"), ("&ldquo;", "“"), ("&rdquo;", "”"), ("&mdash;", "—"), ("&ndash;", "–"), ("&hellip;", "…"), ("&#8230;", "…"), ("&#8211;", "–"), ("&#8212;", "—"), ("&#039;", "'"), ("&#39;", "'"), ("&quot;", "\""), ("&#8217;", "’"), ("&#8216;", "‘"), ("&#8220;", "“"), ("&#8221;", "”"), ("&nbsp;", " ")] {
-            t = t.replacingOccurrences(of: a, with: b)
-        }
+        // Zweimal, weil manche Feeds doppelt maskieren („&amp;#x2019;“).
+        t = entities(entities(t))
         t = t.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
         return t.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// HTML-Entities: benannte und numerische (&#8217; &#x2019;).
+    nonisolated private static func entities(_ s: String) -> String {
+        guard s.contains("&") else { return s }
+        var t = s
+        for (a, b) in [("&amp;", "&"), ("&quot;", "\""), ("&apos;", "'"), ("&rsquo;", "’"), ("&lsquo;", "‘"), ("&ldquo;", "“"), ("&rdquo;", "”"),
+                       ("&mdash;", "—"), ("&ndash;", "–"), ("&hellip;", "…"), ("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">")] {
+            t = t.replacingOccurrences(of: a, with: b)
+        }
+        guard let re = try? NSRegularExpression(pattern: "&#(x?)([0-9a-fA-F]+);", options: [.caseInsensitive]) else { return t }
+        let ns = t as NSString
+        var out = "", last = 0
+        for m in re.matches(in: t, range: NSRange(location: 0, length: ns.length)) {
+            out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
+            let hex = ns.substring(with: m.range(at: 1)).lowercased() == "x"
+            let num = ns.substring(with: m.range(at: 2))
+            if let v = UInt32(num, radix: hex ? 16 : 10), let u = Unicode.Scalar(v) {
+                out += String(Character(u))
+            } else {
+                out += ns.substring(with: m.range)
+            }
+            last = m.range.location + m.range.length
+        }
+        return out + ns.substring(from: last)
     }
 
     nonisolated private static func parseDate(_ s: String) -> Date? {

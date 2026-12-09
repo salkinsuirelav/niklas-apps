@@ -32,7 +32,8 @@ enum EconCalendar {
             .sorted { $0.date < $1.date }
     }
 
-    nonisolated static func fetchRange(from: Date, to: Date, importance: [Int], countries: [Int] = [5]) async throws -> [Row] {
+    nonisolated static func fetchRange(from: Date, to: Date, importance: [Int], countries: [Int] = [5],
+                                       extra: String = "", maxPages: Int = 6) async throws -> [Row] {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd"
@@ -40,8 +41,8 @@ enum EconCalendar {
         let ctry = countries.map { "&country[]=\($0)" }.joined()
         var rows: [Row] = []
         var lastScope: String?
-        for page in 0..<6 {
-            var body = "dateFrom=\(f.string(from: from))&dateTo=\(f.string(from: to))&timeZone=58&timeFilter=timeOnly&currentTab=custom&limit_from=\(page)\(ctry)\(imp)"
+        for page in 0..<maxPages {
+            var body = "dateFrom=\(f.string(from: from))&dateTo=\(f.string(from: to))&timeZone=58&timeFilter=timeOnly&currentTab=custom&limit_from=\(page)\(ctry)\(imp)\(extra)"
             if let lastScope { body += "&last_time_scope=\(lastScope)" }
 
             var req = URLRequest(url: URL(string: "https://www.investing.com/economic-calendar/Service/getCalendarFilteredData")!)
