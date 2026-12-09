@@ -124,6 +124,55 @@ struct JournalStats {
     var byEmotion: [Group] { groups { t in let e = note(t).str("emotion"); return e.isEmpty ? [] : [e] } }
     var bySide: [Group] { groups { [$0.long ? "Long" : "Short"] } }
 
+    static func lead(_ s: String) -> Int { Int(String(s.prefix(while: { c in c.isNumber }))) ?? 0 }
+
+    struct Breakdown: Identifiable {
+        var id: String { title }
+        var title: String
+        var groups: [Group]
+    }
+
+    private func ordered(_ g: [Group], _ order: [String]) -> [Group] {
+        g.sorted { (order.firstIndex(of: $0.name) ?? 99, $0.name) < (order.firstIndex(of: $1.name) ?? 99, $1.name) }
+    }
+
+    /// Alle Auswertungen wie in der Journal-PWA (je Gruppe: Netto, Anzahl, Winrate).
+    var breakdowns: [Breakdown] {
+        let side: (JournalStore.Trade) -> String = { $0.long ? "Long" : "Short" }
+        let weekdays = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
+        func third(_ p: Double) -> String { p < 33.4 ? "unteres Drittel" : p < 66.7 ? "mittleres Drittel" : "oberes Drittel" }
+        return [
+            Breakdown(title: "Emotion", groups: groups { t in let e = note(t).str("emotion"); return [e.isEmpty ? "(leer)" : e] }),
+            Breakdown(title: "Fehler", groups: byMistake.sorted { $0.net > $1.net }),
+            Breakdown(title: "Ausführung (Note)", groups: ordered(groups { t in let g = note(t).str("grade"); return [g.isEmpty ? "(leer)" : g] },
+                                                          ["(leer)", "A", "B", "C", "D"])),
+            Breakdown(title: "Lage zur Opening Range", groups: groups { t in
+                let o = t.orPosition ?? ""
+                return [o.isEmpty ? "(vor 09:45 / unbekannt)" : o]
+            }),
+            Breakdown(title: "Richtung und Session", groups: groups { t in ["\(side(t)) · \(t.session.isEmpty ? "?" : t.session)"] }),
+            Breakdown(title: "Wochentag", groups: ordered(groups { t in
+                guard let d = JournalStats.day(t.dateNy) else { return [] }
+                return [weekdays[(cal.component(.weekday, from: d) + 5) % 7]]
+            }, weekdays)),
+            Breakdown(title: "Uhrzeit NY", groups: groups { [String(format: "%02d:00", $0.minuteOfDay / 60)] }.sorted { $0.name < $1.name }),
+            Breakdown(title: "VWAP beim Einstieg", groups: groups { t in t.vwapSide.map { ["\(side(t)) \($0)"] } ?? [] }),
+            Breakdown(title: "Delta vor Einstieg", groups: groups { t in
+                guard let d = t.deltaAlign, !d.isEmpty else { return [] }
+                return [d == "mit" ? "mit der Richtung" : d == "gegen" ? "gegen die Richtung" : d]
+            }),
+            Breakdown(title: "Lage in der Tagesrange", groups: groups { t in t.rangePos.map { ["\(side(t)) · \(third($0))"] } ?? [] }),
+            Breakdown(title: "Relatives Volumen", groups: ordered(groups { t in
+                guard let v = t.relVol else { return [] }
+                return [v < 0.8 ? "niedrig (< 0,8×)" : v > 1.5 ? "hoch (> 1,5×)" : "normal"]
+            }, ["niedrig (< 0,8×)", "normal", "hoch (> 1,5×)"])),
+            Breakdown(title: "Kontrakte", groups: groups { t in
+                let q = Int(t.qty.rounded()); return ["\(q) \(q == 1 ? "Kontrakt" : "Kontrakte")"]
+            }.sorted { a, b in Self.lead(a.name) < Self.lead(b.name) }),
+        ].filter { !$0.groups.isEmpty }
+    }
+
     /// Disziplin-Score 0–100 aus sechs Achsen (je 0…1).
     var radar: [(String, Double)] {
         [("Winrate", min(winRate / 0.6, 1)),

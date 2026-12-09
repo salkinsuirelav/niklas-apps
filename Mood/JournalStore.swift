@@ -31,6 +31,12 @@ final class JournalStore {
         var fees: Double = 0
         var riskPoints: Double?
         var bars: [MiniBar] = []
+        var session = ""
+        var orPosition: String?
+        var deltaAlign: String?
+        var relVol: Double?
+        var chartType = ""
+        var chartFrame = ""
         var long: Bool { side.lowercased() == "long" }
         var minutes: Double? { open.flatMap { o in close.map { $0.timeIntervalSince(o) / 60 } } }
         var win: Bool { netUsd > 0 }
@@ -191,7 +197,13 @@ final class JournalStore {
                 account: d["account"] as? String ?? "",
                 open: (d["openUtc"] as? String).flatMap(iso), close: (d["closeUtc"] as? String).flatMap(iso),
                 fees: num(d["fees"]) ?? 0, riskPoints: num(d["riskPoints"]),
-                bars: bars(d["chart"] as? Doc)))
+                bars: bars(d["chart"] as? Doc),
+                session: d["session"] as? String ?? "",
+                orPosition: d["orPosition"] as? String,
+                deltaAlign: ctx["deltaAlign"] as? String,
+                relVol: num(ctx["relVol"]),
+                chartType: (d["chart"] as? Doc)?["type"] as? String ?? "",
+                chartFrame: "\((d["chart"] as? Doc)?["timeFrame"] ?? "")"))
         }
         trades.sort { ($0.dateNy, $0.timeNy) > ($1.dateNy, $1.timeNy) }
         var notes: [String: Doc] = [:]
@@ -249,6 +261,41 @@ final class JournalStore {
                         "order": strategies.count + 1, "checklist": [String](), "images": [String]()]
         saveStrategy(doc)
         return doc
+    }
+
+    /// Speichert ein Bild in screenshots/ und gibt den Dateinamen zurück (z. B. „Plan 2026-12-09 161203.png“).
+    func saveImage(_ data: Data, ext: String, prefix: String) -> String? {
+        guard let folder else { return nil }
+        let dir = folder.appendingPathComponent("screenshots", isDirectory: true)
+        let f = DateFormatter(); f.dateFormat = "HHmmss"
+        var name = "\(prefix) \(f.string(from: Date())).\(ext.isEmpty ? "png" : ext.lowercased())"
+        var n = 2
+        while FileManager.default.fileExists(atPath: dir.appendingPathComponent(name).path) {
+            name = "\(prefix) \(f.string(from: Date()))-\(n).\(ext.isEmpty ? "png" : ext.lowercased())"; n += 1
+        }
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try data.write(to: dir.appendingPathComponent(name), options: .atomic)
+            return name
+        } catch {
+            self.error = "Bild speichern fehlgeschlagen: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    /// Schreibt settings.json (Auswahl-Listen, Limits); andere Felder der PWA bleiben erhalten.
+    func saveSettings(_ change: (inout Doc) -> Void) {
+        guard let folder else { return }
+        var d = settings
+        change(&d)
+        settings = d
+        do {
+            let data = try JSONSerialization.data(withJSONObject: d, options: [.prettyPrinted, .withoutEscapingSlashes])
+            try data.write(to: folder.appendingPathComponent("settings.json"), options: .atomic)
+            error = nil
+        } catch {
+            self.error = "Einstellungen speichern fehlgeschlagen: \(error.localizedDescription)"
+        }
     }
 
     func imageURL(_ name: String) -> URL? {

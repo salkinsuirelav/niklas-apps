@@ -31,6 +31,7 @@ struct JournalPage: View {
                 content
             }
         }
+        .environment(\.cardLift, false)
         .task {
             while !Task.isCancelled {
                 await journal.load()
@@ -290,6 +291,7 @@ private struct PlanView: View {
     @State private var doc: JournalStore.Doc = [:]
     @State private var rev = 0
     @State private var loadedFor = ""
+    @State private var pickImage = false
 
     private var date: String { journal.planDate }
     private var isToday: Bool { date == JournalStore.nyDate() }
@@ -299,7 +301,7 @@ private struct PlanView: View {
             dayBar
             #if os(macOS)
             HStack(alignment: .top, spacing: MT.gap) {
-                VStack(spacing: MT.gap) { biasCard; scenariosCard; focusCard }
+                VStack(spacing: MT.gap) { biasCard; scenariosCard; focusCard; imagesCard }
                     .frame(maxWidth: .infinity, alignment: .top)
                     .fixedSize(horizontal: false, vertical: true)
                 VStack(spacing: MT.gap) { moodCard; levelsCard; reviewCard }
@@ -307,7 +309,7 @@ private struct PlanView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             #else
-            moodCard; biasCard; levelsCard; scenariosCard; focusCard; reviewCard
+            moodCard; biasCard; levelsCard; scenariosCard; focusCard; imagesCard; reviewCard
             #endif
         }
         .onAppear { reload(force: true) }
@@ -417,6 +419,78 @@ private struct PlanView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
+    }
+
+    // MARK: Bilder (liegen in screenshots/, wie in der PWA)
+
+    private var images: [String] { doc.strs("images") }
+
+    private var imagesCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                CardHeader(title: "Bilder")
+                Button { pasteImage() } label: {
+                    Label("Einfügen", systemImage: "doc.on.clipboard").font(.system(size: 11.5, weight: .medium))
+                        .padding(.horizontal, 10).frame(height: 26)
+                        .background(Capsule().fill(Color.black.opacity(0.05)))
+                }
+                .buttonStyle(.soft)
+                addButton { pickImage = true }
+            }
+            if images.isEmpty {
+                #if os(macOS)
+                hint("Chart-Screenshots mit + auswählen, hier hineinziehen oder aus der Zwischenablage einfügen.")
+                #else
+                hint("Chart-Screenshots mit + auswählen oder aus der Zwischenablage einfügen.")
+                #endif
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 10)], spacing: 10) {
+                ForEach(images, id: \.self) { n in
+                    ZStack(alignment: .topTrailing) {
+                        JournalImage(url: journal.imageURL(n), height: 160)
+                        Button { set("images", images.filter { $0 != n }) } label: {
+                            Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(MT.ink)
+                                .frame(width: 22, height: 22).background(Circle().fill(Color.white.opacity(0.9)))
+                        }
+                        .buttonStyle(.plain).padding(6)
+                        .help("Aus dem Plan entfernen (Datei bleibt im Ordner)")
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+        .fileImporter(isPresented: $pickImage, allowedContentTypes: [.image], allowsMultipleSelection: true) { r in
+            if case let .success(urls) = r { for u in urls { addFile(u) } }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            for u in urls { addFile(u) }
+            return !urls.isEmpty
+        }
+    }
+
+    private func addFile(_ u: URL) {
+        let scoped = u.startAccessingSecurityScopedResource()
+        defer { if scoped { u.stopAccessingSecurityScopedResource() } }
+        guard let d = try? Data(contentsOf: u) else { return }
+        addData(d, ext: u.pathExtension)
+    }
+
+    private func addData(_ d: Data, ext: String) {
+        if let n = journal.saveImage(d, ext: ext, prefix: "Plan \(date)") { set("images", images + [n]) }
+    }
+
+    private func pasteImage() {
+        #if os(macOS)
+        let pb = NSPasteboard.general
+        if let d = pb.data(forType: .png) { addData(d, ext: "png"); return }
+        if let img = NSImage(pasteboard: pb), let tiff = img.tiffRepresentation,
+           let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) {
+            addData(png, ext: "png")
+        }
+        #else
+        if let png = UIPasteboard.general.image?.pngData() { addData(png, ext: "png") }
+        #endif
     }
 
     // MARK: Mood-Kontext (klein): Bias, Risk Tone, Termine
