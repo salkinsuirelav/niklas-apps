@@ -24,6 +24,9 @@ enum Theme {
     static let glassBg = Color(light: Color(hex: 0xf2efea), dark: Color(hex: 0x0f0f12))
     static let card = Color(light: .white, dark: Color(hex: 0x20201e))
     static let glassCard = Color(light: Color.white.opacity(0.58), dark: Color(hex: 0x302e34, alpha: 0.48))
+    /// Glasfläche OHNE Weichzeichner: etwas deckender, damit Text gut lesbar bleibt.
+    /// (Echter Blur hinter jeder Karte war beim Scrollen der größte Bremsklotz.)
+    static let glassFill = Color(light: Color.white.opacity(0.68), dark: Color(hex: 0x2c2a30, alpha: 0.72))
     static let line = Color(light: Color(hex: 0xe6e4de), dark: Color(hex: 0x2e2d2a))
     static let glassLine = Color(light: Color.white.opacity(0.75), dark: Color.white.opacity(0.12))
     static let hair = Color(light: Color(hex: 0x3c3228, alpha: 0.10), dark: Color.white.opacity(0.08))
@@ -81,17 +84,12 @@ struct CardStyle: ViewModifier {
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                if glass {
-                    shape.fill(.ultraThinMaterial)
-                    shape.fill(Theme.glassCard)
-                    if let tint { shape.fill(tint) }
-                } else {
-                    shape.fill(Theme.card)
-                    if let tint { shape.fill(tint) }
-                }
+                // Schatten nur an der Fläche, nicht am ganzen Inhalt (sonst rechnet iOS jeden Text mit)
+                shape.fill(glass ? Theme.glassFill : Theme.card)
+                    .shadow(color: .black.opacity(glass ? 0.06 : 0.04), radius: glass ? 10 : 6, y: glass ? 4 : 2)
+                if let tint { shape.fill(tint) }
+                shape.strokeBorder(glass ? Theme.glassLine : Theme.line, lineWidth: 1)
             }
-            .overlay(shape.strokeBorder(glass ? Theme.glassLine : Theme.line, lineWidth: 1))
-            .shadow(color: .black.opacity(glass ? 0.07 : 0.04), radius: glass ? 14 : 8, y: glass ? 6 : 2)
     }
 }
 extension View {
@@ -117,12 +115,10 @@ struct PillButtonStyle: ButtonStyle {
             .padding(.vertical, wide ? 14 : 10)
             .frame(maxWidth: wide ? .infinity : nil)
             .background {
-                if primary { shape.fill(Theme.primary) }
-                else if glass { shape.fill(.ultraThinMaterial); shape.fill(Theme.glassCard) }
-                else { shape.fill(Theme.card) }
+                shape.fill(primary ? Theme.primary : glass ? Theme.glassFill : Theme.card)
+                    .shadow(color: .black.opacity(primary ? 0.18 : 0.06), radius: primary ? 8 : 5, y: primary ? 5 : 2)
+                if !primary { shape.strokeBorder(glass ? Theme.glassLine : Theme.line) }
             }
-            .overlay { if !primary { shape.strokeBorder(glass ? Theme.glassLine : Theme.line) } }
-            .shadow(color: .black.opacity(primary ? 0.18 : 0.06), radius: primary ? 9 : 6, y: primary ? 6 : 2)
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .animation(.spring(duration: 0.25, bounce: 0.4), value: configuration.isPressed)
     }
@@ -193,8 +189,7 @@ struct Seg: View {
             }
         }
         .padding(4)
-        .background(.ultraThinMaterial, in: Capsule())
-        .background(Theme.glassCard, in: Capsule())
+        .background(Theme.glassFill, in: Capsule())
         .overlay(Capsule().strokeBorder(Theme.glassLine))
     }
 }
@@ -253,8 +248,7 @@ struct UnitField: View {
             Text(unit).font(.system(size: 13)).foregroundStyle(Theme.muted)
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .background(Theme.glassCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Theme.glassFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.glassLine))
     }
 }
@@ -266,8 +260,7 @@ struct GlassField: View {
     var body: some View {
         TextField(placeholder, text: $text)
             .padding(.horizontal, 12).padding(.vertical, 11)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .background(Theme.glassCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Theme.glassFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.glassLine))
     }
 }

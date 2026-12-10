@@ -73,6 +73,7 @@ struct PlanEditView: View {
     @State private var name = ""
     @State private var showPicker = false
     @State private var confirmDelete = false
+    @State private var showReorder = false
     @FocusState private var nameFocused: Bool
 
     var body: some View {
@@ -106,7 +107,14 @@ struct PlanEditView: View {
                 }
                 .card()
 
-                SectionLabel("Übungen")
+                HStack {
+                    SectionLabel("Übungen")
+                    Spacer()
+                    if p.items.count > 1 {
+                        Button { showReorder = true } label: { Label("Sortieren", systemImage: "arrow.up.arrow.down") }
+                            .font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.accent)
+                    }
+                }
                 if p.items.isEmpty { Text("Noch keine Übungen im Plan.").foregroundStyle(Theme.muted) }
                 ForEach(Array(p.items.enumerated()), id: \.offset) { i, it in
                     PlanItemCard(plan: p, index: i)
@@ -123,6 +131,13 @@ struct PlanEditView: View {
                 ExercisePicker(title: "Übung zum Plan", exclude: p.items.map(\.exId)) { exId in
                     store.addPlanItem(p, exId)
                     showPicker = false
+                }
+            }
+            .sheet(isPresented: $showReorder) {
+                ReorderSheet(title: "Reihenfolge", rows: p.items.enumerated().map { i, it in
+                    ReorderRow(id: i, title: store.exName(it.exId), sub: [it.sets.map { "\($0) Sätze" }, it.reps].compactMap { $0 }.joined(separator: " × "))
+                }) { order in
+                    store.setItems(p, order.map { p.items[$0] })
                 }
             }
             .confirmationDialog("Plan „\(p.name)“ löschen? Deine geloggten Sätze bleiben erhalten.", isPresented: $confirmDelete, titleVisibility: .visible) {
@@ -155,8 +170,6 @@ struct PlanItemCard: View {
             HStack(spacing: 2) {
                 Text(store.exName(it.exId)).bold()
                 Spacer()
-                IconButton(symbol: "chevron.up", size: 32) { move(-1) }.disabled(index == 0).opacity(index == 0 ? 0.25 : 1)
-                IconButton(symbol: "chevron.down", size: 32) { move(1) }.disabled(index == plan.items.count - 1).opacity(index == plan.items.count - 1 ? 0.25 : 1)
                 IconButton(symbol: "xmark", size: 32, faint: true) {
                     var items = plan.items; items.remove(at: index); store.setItems(plan, items)
                 }
@@ -178,12 +191,6 @@ struct PlanItemCard: View {
         .onChange(of: focus) { old, _ in if old != nil { save() } }
     }
 
-    private func move(_ dir: Int) {
-        var items = plan.items
-        guard items.indices.contains(index + dir) else { return }
-        items.swapAt(index, index + dir)
-        store.setItems(plan, items)
-    }
     private func save() {
         guard plan.items.indices.contains(index) else { return }
         var items = plan.items

@@ -55,6 +55,10 @@ final class PulseStore {
     private(set) var logByDate: [String: [LogEntry]] = [:]
     private(set) var activitiesByDate: [String: [Activity]] = [:]
     private(set) var trainingDates: [String] = []               // Tage mit Sätzen, neueste zuerst
+    private(set) var sessionsByEx: [String: [Session]] = [:]    // Einheiten je Übung, neueste zuerst
+    private(set) var prIds: Set<String> = []                    // Sätze, die eine Bestleistung waren
+    private(set) var bestE1rmByEx: [String: Double] = [:]
+    private(set) var kindById: [String: Kind] = [:]
 
     private var listeners: [ListenerRegistration] = []
 
@@ -143,6 +147,25 @@ final class PulseStore {
         setsByDate = Dictionary(grouping: sorted, by: \.date)
         setsByEx = Dictionary(grouping: sorted, by: \.exId)
         trainingDates = setsByDate.keys.sorted(by: >)
+
+        // Alles, was die Karten sonst bei jedem Zeichnen neu durchsuchen würden, EINMAL hier rechnen
+        kindById = exercisesById.mapValues { $0.kind ?? kindOfName($0.name) }
+        var ses: [String: [Session]] = [:], prs: Set<String> = [], best: [String: Double] = [:]
+        for (exId, list) in setsByEx {
+            ses[exId] = Dictionary(grouping: list, by: \.date).map { Session(date: $0.key, sets: $0.value) }.sorted { $0.date > $1.date }
+            let isWeight = (kindById[exId] ?? .weight) == .weight
+            var maxSoFar = 0.0, hadEarlier = false
+            for s in list {   // list ist nach Zeit sortiert
+                if s.isRep {
+                    let v = e1rm(s.w ?? 0, s.r ?? 0)
+                    if isWeight && hadEarlier && v > maxSoFar { prs.insert(s.id) }
+                    maxSoFar = max(maxSoFar, v)
+                    hadEarlier = true
+                }
+            }
+            best[exId] = maxSoFar
+        }
+        sessionsByEx = ses; prIds = prs; bestE1rmByEx = best
     }
 
     private func rebuildNutrition() {
