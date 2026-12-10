@@ -391,7 +391,7 @@ struct AiSheet: View {
             TextField("z. B. 200 g Hähnchen, eine Schüssel Reis, Kimchi – oder leer lassen und nur ein Foto schicken", text: $t, axis: .vertical)
                 .lineLimit(3...6)
                 .padding(12)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(Theme.glassFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.glassLine))
             HStack(spacing: 8) {
                 if UIImagePickerController.isSourceTypeAvailable(.camera) {

@@ -73,7 +73,13 @@ extension PulseStore {
         for s in setsOfDay(date) where !ids.contains(s.exId) { ids.append(s.exId) }
         return ids.filter { exercisesById[$0] != nil }
     }
-    func targetOf(_ date: String, _ exId: String) -> PlanItem? { planOfDate(date)?.items.first { $0.exId == exId } }
+    func targetOf(_ date: String, _ exId: String) -> PlanItem? {
+        guard let items = planOfDate(date)?.items else { return nil }
+        if let t = items.first(where: { $0.exId == exId }) { return t }
+        // Gleiche Übung, aber andere ID (z. B. doppelt angelegt): über den Namen finden
+        let n = Search.norm(exName(exId))
+        return items.first { Search.norm(exName($0.exId)) == n }
+    }
 
     /// Tag speichern (gym_days) – wie saveDay() in der PWA
     func saveDay(_ date: String, exIds: [String]? = nil, planId: String?? = nil, taskId: String? = nil) {
@@ -84,12 +90,11 @@ extension PulseStore {
         if days[date] == nil { create("gym_days", date, f) } else { put("gym_days", date, f) }
     }
 
-    func sessions(_ exId: String) -> [Session] {
-        Dictionary(grouping: setsOf(exId), by: \.date).map { Session(date: $0.key, sets: $0.value) }.sorted { $0.date > $1.date }
-    }
+    func sessions(_ exId: String) -> [Session] { sessionsByEx[exId] ?? [] }
     func lastSession(_ exId: String, before: String) -> Session? { sessions(exId).first { $0.date < before } }
 
     func kindOf(_ exId: String) -> Kind {
+        if let k = kindById[exId] { return k }
         guard let ex = exercisesById[exId] else { return .weight }
         return ex.kind ?? kindOfName(ex.name)
     }
@@ -100,13 +105,8 @@ extension PulseStore {
     }
     func cardioMin(_ sets: [GymSet]) -> Double { sets.filter(\.isCardio).reduce(0) { $0 + ($1.min ?? 0) } }
     func weightSets(_ sets: [GymSet]) -> [GymSet] { sets.filter(\.isRep) }
-    func bestE1rm(_ exId: String) -> Double { weightSets(setsOf(exId)).map { e1rm($0.w ?? 0, $0.r ?? 0) }.max() ?? 0 }
-    func isPR(_ s: GymSet) -> Bool {
-        guard s.isRep, kindOf(s.exId) == .weight else { return false }
-        let earlier = weightSets(setsOf(s.exId).filter { $0.t < s.t })
-        guard !earlier.isEmpty else { return false }
-        return e1rm(s.w ?? 0, s.r ?? 0) > (earlier.map { e1rm($0.w ?? 0, $0.r ?? 0) }.max() ?? 0)
-    }
+    func bestE1rm(_ exId: String) -> Double { bestE1rmByEx[exId] ?? 0 }
+    func isPR(_ s: GymSet) -> Bool { prIds.contains(s.id) }
 
     /// Satz als kurzer Text: „80×8“, „12 Wdh“, „1:30 min“, „20 min · 8 km/h“
     func setText(_ s: GymSet) -> String {
@@ -173,7 +173,8 @@ extension PulseStore {
     func moveEx(_ date: String, _ exId: String, _ dir: Int) {
         var ids = exIdsOfDay(date)
         guard let i = ids.firstIndex(of: exId), ids.indices.contains(i + dir) else { return }
-        ids.swapAt(i, i + dir)
+        ids.remove(at: i)
+        ids.insert(exId, at: i + dir)
         saveDay(date, exIds: ids)
     }
     func removeEx(_ date: String, _ exId: String) {

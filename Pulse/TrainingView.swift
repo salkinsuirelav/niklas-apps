@@ -32,6 +32,7 @@ struct TrainingView: View {
     @Environment(UIState.self) private var ui
     @State private var showPicker = false
     @State private var showPlans = false
+    @State private var showReorder = false
     @State private var forward = true
 
     var body: some View {
@@ -66,15 +67,21 @@ struct TrainingView: View {
                 .buttonStyle(PressScale(scale: 0.97))
 
                 ForEach(ids, id: \.self) { id in
-                    ExerciseCard(exId: id, date: d).id(d + id)
+                    ExerciseCard(exId: id, date: d, onReorder: { showReorder = true }).id(d + id)
                 }
                 if ids.isEmpty {
                     EmptyHint(symbol: "dumbbell", text: store.plans.isEmpty
                               ? "Füge Übungen hinzu – oder leg oben unter „Pläne“ eine Vorlage pro Wochentag an."
                               : "Wähle oben einen Plan oder füge einzelne Übungen hinzu.")
                 }
-                Button { showPicker = true } label: { Label("Übung hinzufügen", systemImage: "plus") }
-                    .buttonStyle(.pill(primary: true, wide: true))
+                HStack(spacing: 10) {
+                    Button { showPicker = true } label: { Label("Übung hinzufügen", systemImage: "plus") }
+                        .buttonStyle(.pill(primary: true, wide: true))
+                    if ids.count > 1 {
+                        Button { showReorder = true } label: { Label("Sortieren", systemImage: "arrow.up.arrow.down") }
+                            .buttonStyle(.pill())
+                    }
+                }
             }
             .id(d)
             .transition(.asymmetric(insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity), removal: .opacity))
@@ -90,6 +97,14 @@ struct TrainingView: View {
             }
         }
         .sheet(isPresented: $showPlans) { PlanChooser(date: d) }
+        .sheet(isPresented: $showReorder) {
+            ReorderSheet(title: "Reihenfolge", rows: ids.enumerated().map { i, id in
+                let n = store.setsOf(id, date: d).count
+                return ReorderRow(id: i, title: store.exName(id), sub: n > 0 ? "\(n) \(n == 1 ? "Satz" : "Sätze")" : "")
+            }) { order in
+                store.saveDay(d, exIds: order.map { ids[$0] })
+            }
+        }
     }
 
     private func go(_ n: Int) {
@@ -175,6 +190,7 @@ struct ExerciseCard: View {
     @Environment(UIState.self) private var ui
     let exId: String
     let date: String
+    var onReorder: () -> Void = {}
     @State private var values: [String: String] = [:]
     @State private var confirmRemove = false
     @State private var renaming = false
@@ -247,8 +263,10 @@ struct ExerciseCard: View {
         let ids = store.exIdsOfDay(date)
         let i = ids.firstIndex(of: exId) ?? 0
         return Menu {
-            if i > 0 { Button { store.moveEx(date, exId, -1) } label: { Label("Nach oben", systemImage: "arrow.up") } }
-            if i < ids.count - 1 { Button { store.moveEx(date, exId, 1) } label: { Label("Nach unten", systemImage: "arrow.down") } }
+            if ids.count > 1 {
+                Button { onReorder() } label: { Label("Reihenfolge ändern", systemImage: "arrow.up.arrow.down") }
+                if i > 0 { Button { store.moveEx(date, exId, -i) } label: { Label("Ganz nach oben", systemImage: "arrow.up.to.line") } }
+            }
             Button { ui.openDetail(exId) } label: { Label("Verlauf ansehen", systemImage: "chart.xyaxis.line") }
             Button { newName = store.exName(exId); renaming = true } label: { Label("Umbenennen", systemImage: "pencil") }
             Section("Erfassen als") {

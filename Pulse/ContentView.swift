@@ -130,7 +130,7 @@ struct LoginView: View {
                     SecureField("Passwort", text: $password)
                         .textContentType(.password)
                         .padding(.horizontal, 12).padding(.vertical, 11)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(Theme.glassFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     Button {
                         busy = true
                         Task { await store.login(email: email, password: password); busy = false }
