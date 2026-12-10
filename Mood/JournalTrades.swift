@@ -1,5 +1,8 @@
 import SwiftUI
 import Charts
+#if os(macOS)
+import AppKit
+#endif
 
 /// Trades als Tabelle (wie die Journal-PWA). Klick öffnet die Detailansicht zum Journalen.
 struct TradesTable: View {
@@ -9,6 +12,11 @@ struct TradesTable: View {
     @State private var asc = false
     @State private var confirmAll = false
     @State private var confirmOne: JournalStore.Trade?
+    /// Auswahlmodus: Häkchen je Zeile, Klick wählt statt zu öffnen (Mac: ⇧-Klick wählt einen Bereich).
+    @State private var selecting = false
+    @State private var picked = Set<String>()
+    @State private var anchor: String?
+    @State private var confirmPicked = false
 
     struct Col: Identifiable {
         var id: String
@@ -63,37 +71,39 @@ struct TradesTable: View {
         let list = sorted
         let net = list.map(\.netUsd).reduce(0, +)
         VStack(alignment: .leading, spacing: 0) {
+            #if os(macOS)
             HStack(alignment: .firstTextBaseline) {
                 Text("Alle Trades").font(.system(size: 17, weight: .semibold))
                 Spacer()
-                Text("\(list.count) Trades · ").font(.system(size: 12.5)).foregroundStyle(MT.muted)
-                    + Text("\(Money.usd(net, 2)) netto").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Money.color(net))
-                if !list.isEmpty {
-                    Button { confirmAll = true } label: {
-                        Label(list.count == journal.trades.count ? "Alle löschen" : "Alle \(list.count) löschen", systemImage: "trash")
-                            .font(.system(size: 11.5, weight: .medium)).foregroundStyle(MT.neg)
-                            .padding(.horizontal, 10).frame(height: 26)
-                            .background(Capsule().fill(MT.neg.opacity(0.08)))
-                    }
-                    .buttonStyle(.soft)
-                    .padding(.leading, 8)
-                    .help("Alle Trades im aktuellen Filter in den Papierkorb verschieben")
-                }
+                summary(list, net)
+                actions(list)
             }
             .padding(.bottom, 14)
+            #else
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Alle Trades").font(.system(size: 17, weight: .semibold))
+                    Spacer()
+                    summary(list, net)
+                }
+                ScrollView(.horizontal) { HStack(spacing: 0) { actions(list) }.padding(.leading, -8) }
+                    .scrollIndicators(.never)
+            }
+            .padding(.bottom, 14)
+            #endif
             #if os(macOS)
             header
             Divider()
             LazyVStack(spacing: 0) {
                 ForEach(list) { t in
-                    row(t)
+                    row(t, list)
                     Divider().opacity(0.5)
                 }
             }
             #else
             LazyVStack(spacing: 0) {
                 ForEach(list) { t in
-                    phoneRow(t)
+                    phoneRow(t, list)
                     Divider().opacity(0.5)
                 }
             }
@@ -109,11 +119,93 @@ struct TradesTable: View {
         } message: {
             Text("Gilt für alle Trades im aktuellen Filter. Trade, Review und Screenshots landen im Ordner „Papierkorb“ des Journals und lassen sich von dort zurückholen.")
         }
+        .confirmationDialog("\(picked.count) Trades löschen?", isPresented: $confirmPicked, titleVisibility: .visible) {
+            Button("\(picked.count) Trades in den Papierkorb", role: .destructive) {
+                let ids = list.map(\.id).filter(picked.contains)
+                journal.trash(ids)
+                withAnimation(.snappy(duration: 0.2)) { picked = []; selecting = false }
+            }
+        } message: {
+            Text("Nur die ausgewählten Trades. Trade, Review und Screenshots landen im Ordner „Papierkorb“ des Journals und lassen sich von dort zurückholen.")
+        }
+        .onChange(of: trades.map(\.id)) { _, ids in picked.formIntersection(ids) }
         .confirmationDialog("Trade löschen?", isPresented: Binding(get: { confirmOne != nil }, set: { if !$0 { confirmOne = nil } }), titleVisibility: .visible) {
             Button("In den Papierkorb", role: .destructive) { if let t = confirmOne { journal.trash([t.id]) }; confirmOne = nil }
         } message: {
             Text(confirmOne.map { "\($0.side) \($0.instrument) vom \(Self.dayText($0.dateNy).0) \(String($0.timeNy.prefix(5)))" } ?? "")
         }
+    }
+
+    private func summary(_ list: [JournalStore.Trade], _ net: Double) -> some View {
+        Text(selecting ? "\(picked.count) von \(list.count) gewählt · " : "\(list.count) Trades · ").font(.system(size: 12.5)).foregroundStyle(MT.muted)
+            + Text("\(Money.usd(net, 2)) netto").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Money.color(net))
+    }
+
+    @ViewBuilder private func actions(_ list: [JournalStore.Trade]) -> some View {
+        if !list.isEmpty {
+            if selecting {
+                selectionBar(list)
+            } else {
+                pill("Auswählen", icon: "checkmark.circle", tint: MT.ink) {
+                    withAnimation(.snappy(duration: 0.2)) { selecting = true; picked = [] }
+                }
+                .help("Trades einzeln auswählen und löschen")
+                pill(list.count == journal.trades.count ? "Alle löschen" : "Alle \(list.count) löschen", icon: "trash", tint: MT.neg) {
+                    confirmAll = true
+                }
+                .help("Alle Trades im aktuellen Filter in den Papierkorb verschieben")
+            }
+        }
+    }
+
+    private func pill(_ title: String, icon: String, tint: Color, disabled: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.system(size: 11.5, weight: .medium)).foregroundStyle(tint)
+                .padding(.horizontal, 10).frame(height: 26)
+                .background(Capsule().fill(tint.opacity(0.08)))
+        }
+        .buttonStyle(.soft)
+        .disabled(disabled)
+        .opacity(disabled ? 0.45 : 1)
+        .padding(.leading, 8)
+    }
+
+    @ViewBuilder private func selectionBar(_ list: [JournalStore.Trade]) -> some View {
+        let all = !list.isEmpty && list.allSatisfy { picked.contains($0.id) }
+        pill(all ? "Keine" : "Alle", icon: all ? "circle" : "checkmark.circle.fill", tint: MT.ink) {
+            picked = all ? [] : Set(list.map(\.id))
+        }
+        pill("Umkehren", icon: "arrow.left.arrow.right", tint: MT.ink) {
+            picked = Set(list.map(\.id)).subtracting(picked)
+        }
+        .help("Ausgewählte abwählen und alle anderen auswählen")
+        pill("\(picked.count) löschen", icon: "trash", tint: MT.neg, disabled: picked.isEmpty) { confirmPicked = true }
+        pill("Fertig", icon: "xmark", tint: MT.muted) {
+            withAnimation(.snappy(duration: 0.2)) { selecting = false; picked = [] }
+        }
+    }
+
+    private func checkbox(_ on: Bool) -> some View {
+        Image(systemName: on ? "checkmark.circle.fill" : "circle")
+            .font(.system(size: 15)).foregroundStyle(on ? MT.ink : MT.muted.opacity(0.6))
+            .frame(width: 22)
+    }
+
+    /// Klick im Auswahlmodus: einzeln umschalten, am Mac mit ⇧ den Bereich seit dem letzten Klick setzen.
+    private func tap(_ t: JournalStore.Trade, _ list: [JournalStore.Trade]) {
+        guard selecting else { journal.openTrade = t.id; return }
+        #if os(macOS)
+        if NSEvent.modifierFlags.contains(.shift), let a = anchor,
+           let i = list.firstIndex(where: { $0.id == a }), let j = list.firstIndex(where: { $0.id == t.id }) {
+            let on = picked.contains(a)
+            for k in min(i, j)...max(i, j) { if on { picked.insert(list[k].id) } else { picked.remove(list[k].id) } }
+            anchor = t.id
+            return
+        }
+        #endif
+        if picked.contains(t.id) { picked.remove(t.id) } else { picked.insert(t.id) }
+        anchor = t.id
     }
 
     private func deleteMenu(_ t: JournalStore.Trade) -> some View {
@@ -122,6 +214,7 @@ struct TradesTable: View {
 
     private var header: some View {
         HStack(spacing: 8) {
+            if selecting { Color.clear.frame(width: 22, height: 1) }
             ForEach(Self.cols) { c in
                 Button {
                     if sort == c.id { asc.toggle() } else { sort = c.id; asc = false }
@@ -159,11 +252,12 @@ struct TradesTable: View {
         return (d, w)
     }
 
-    private func row(_ t: JournalStore.Trade) -> some View {
+    private func row(_ t: JournalStore.Trade, _ list: [JournalStore.Trade]) -> some View {
         let n = journal.notes[t.id] ?? [:]
         let (d, w) = Self.dayText(t.dateNy)
-        return Button { journal.openTrade = t.id } label: {
+        return Button { tap(t, list) } label: {
             HStack(spacing: 8) {
+                if selecting { checkbox(picked.contains(t.id)) }
                 cell("date") { Text(d) + Text(" \(w)").foregroundStyle(MT.muted) }
                 cell("time") { Text(String(t.timeNy.prefix(5))) }
                 cell("symbol") { Text(t.instrument) }
@@ -202,11 +296,12 @@ struct TradesTable: View {
         .contextMenu { deleteMenu(t) }
     }
 
-    private func phoneRow(_ t: JournalStore.Trade) -> some View {
+    private func phoneRow(_ t: JournalStore.Trade, _ list: [JournalStore.Trade]) -> some View {
         let n = journal.notes[t.id] ?? [:]
         let (d, w) = Self.dayText(t.dateNy)
-        return Button { journal.openTrade = t.id } label: {
+        return Button { tap(t, list) } label: {
             HStack(spacing: 10) {
+                if selecting { checkbox(picked.contains(t.id)) }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(w) \(d)").font(.system(size: 12.5, weight: .medium))
                     Text("\(String(t.timeNy.prefix(5))) · \(t.instrument) · \(Fmt.num(t.qty))×").font(.system(size: 11.5)).foregroundStyle(MT.muted)
