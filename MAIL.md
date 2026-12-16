@@ -17,3 +17,10 @@ Die Gmail-API ist im Projekt schon aktiv (die Web-App nutzt sie). Auf dem Mac gi
 
 ## iCloud-Mail
 Soul holt iCloud-Mail direkt (IMAP), auf iPhone und Mac, ohne Mac-Helfer. In **Mehr → Mail → Konten** deine iCloud-Adresse und ein App-spezifisches Passwort eintragen ([account.apple.com](https://account.apple.com) → Anmelden und Sicherheit → App-spezifische Passwörter). Lesen, archivieren, löschen, antworten und neue Mails gehen (Senden über smtp.mail.me.com, Kopie landet in „Gesendet“).
+
+## Google Kalender (Soul → Google)
+Soul spiegelt alle Termine mit Uhrzeit in einen eigenen Kalender „Soul“, damit KI-Assistenten ihn lesen können.
+1. In der Google Cloud Console (dasselbe Projekt): **APIs & Dienste → Bibliothek → „Google Calendar API“ → Aktivieren**.
+2. In Soul: **Einstellungen → Google Kalender → Mit Google Kalender verbinden** (nutzt dieselbe Client-ID wie Mail).
+3. Soul legt den Kalender „Soul“ an. Er erscheint automatisch in deinem Google Calendar. Assistenten (ChatGPT, Claude) mit Google-Calendar-Connector sehen ihn dann.
+Recht: nur `calendar.app.created` – Soul sieht und ändert nur diesen einen Kalender, nicht deine anderen.

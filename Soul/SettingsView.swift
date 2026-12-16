@@ -5,6 +5,7 @@
 
 import SwiftUI
 import FirebaseFirestore
+import AuthenticationServices
 
 extension TaskStore {
     /// Standard-Vorlauf für Erinnerungen speichern (gilt auch für die Push-Erinnerungen der PWA)
@@ -31,6 +32,8 @@ struct SettingsView: View {
     @State private var loaded = false
     @State private var editingOrder = false
     var showHeader = false        // Mac: eigener Seitenkopf (wenn die Einstellungen als Seite offen sind)
+    @State private var gcal = GoogleCalendarSync.shared
+    @Environment(\.webAuthenticationSession) private var webAuth
 
     var body: some View {
         #if os(macOS)
@@ -125,6 +128,25 @@ struct SettingsView: View {
             .onChange(of: remindOn) { if loaded { store.savePushPrefs(enabled: remindOn, lead: lead) } }
             .onChange(of: lead) { if loaded { store.savePushPrefs(enabled: remindOn, lead: lead) } }
 
+            Section {
+                if gcal.isSignedIn {
+                    LabeledContent("Verbunden", value: gcal.account ?? "Google")
+                    if let d = gcal.lastSync {
+                        LabeledContent("Zuletzt abgeglichen", value: d.formatted(date: .omitted, time: .shortened))
+                    }
+                    Button(gcal.syncing ? "Gleiche ab…" : "Jetzt abgleichen") { Task { await gcal.sync(store) } }
+                        .disabled(gcal.syncing)
+                    Button("Trennen", role: .destructive) { gcal.logout() }
+                } else if gcal.clientId.isEmpty {
+                    Text("Zuerst unter Mail → Konten die Google-Client-ID eintragen.").foregroundStyle(.secondary)
+                } else {
+                    Button("Mit Google Kalender verbinden") { Task { await connectCalendar() } }
+                }
+                if let e = gcal.error { Text(e).foregroundStyle(.red) }
+            } header: { Text("Google Kalender") } footer: {
+                Text("Soul legt einen eigenen Kalender „Soul“ an und spiegelt dorthin alle Termine mit Uhrzeit (7 Tage zurück, 90 voraus). Nur Soul → Google. So können ChatGPT, Claude & Co. deinen Kalender lesen. Pro Gerät einmal verbinden.")
+            }
+
             Section("Konto") {
                 if let mail = store.userEmail { LabeledContent("Angemeldet als", value: mail) }
                 Button("Abmelden", role: .destructive) { store.logout() }
@@ -152,6 +174,16 @@ struct SettingsView: View {
                 lead = l ?? 10
             } catch {}
             loaded = true
+        }
+    }
+
+    func connectCalendar() async {
+        guard let req = gcal.loginRequest() else { return }
+        do {
+            let callback = try await webAuth.authenticate(using: req.url, callbackURLScheme: req.scheme)
+            await gcal.finishLogin(callback: callback, verifier: req.verifier, store: store)
+        } catch {
+            gcal.error = error.localizedDescription
         }
     }
 
