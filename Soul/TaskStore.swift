@@ -130,6 +130,7 @@ final class TaskStore {
         let a = Clock.ms(of: t0)
         assign(\.doneToday, tasks.filter { $0.isDone && ($0.doneAt ?? 0) >= a }.sorted { ($0.doneAt ?? 0) > ($1.doneAt ?? 0) })
         WidgetSync.push(self)   // Home-Bildschirm-Widget mit den neuen Listen versorgen
+        GoogleCalendarSync.shared.schedule(self)   // Termine in den Google-Kalender „Soul“ spiegeln (falls verbunden)
     }
 
     /// Nur zuweisen, wenn sich wirklich etwas geändert hat – sonst würden alle Ansichten,
