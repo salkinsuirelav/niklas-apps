@@ -123,6 +123,7 @@ final class PulseStore {
         listen("gym_activities") { s, d in
             s.activities = d.map { Activity(id: $0.0, data: $0.1) }
             s.activitiesByDate = Dictionary(grouping: s.activities, by: \.date).mapValues { $0.sorted { $0.t < $1.t } }
+            PulseWidgetSync.push(s)
         }
         listen("gym_meta") { s, d in s.settings = GymSettings(d.first { $0.0 == "settings" }?.1) }
         listen("nut_foods") { s, d in s.foods = Dictionary(d.map { ($0.0, Food(id: $0.0, data: $0.1)) }, uniquingKeysWith: { a, _ in a }) }
@@ -131,7 +132,7 @@ final class PulseStore {
         listen("jobs") { s, d in s.jobs = d.map { Job(id: $0.0, data: $0.1) }.filter { $0.type == "nutrition" }.sorted { $0.createdAt < $1.createdAt } }
         listen("meta") { s, d in s.helper = d.first { $0.0 == "helper" }.map { HelperInfo($0.1) } }
         listen("tasks") { s, d in s.tasks = Dictionary(d.map { ($0.0, TaskLite(id: $0.0, data: $0.1)) }, uniquingKeysWith: { a, _ in a }) }
-        listen("entries") { s, d in s.entries = d.map { Entry(id: $0.0, data: $0.1) } }
+        listen("entries") { s, d in s.entries = d.map { Entry(id: $0.0, data: $0.1) }; PulseWidgetSync.push(s) }
         listen("projects") { s, d in s.projects = d.map { ProjectLite(id: $0.0, data: $0.1) } }
     }
 
@@ -166,6 +167,7 @@ final class PulseStore {
             best[exId] = maxSoFar
         }
         sessionsByEx = ses; prIds = prs; bestE1rmByEx = best
+        PulseWidgetSync.push(self)   // Home-Bildschirm-Widget mit den Sport-Tagen versorgen
     }
 
     private func rebuildNutrition() {
