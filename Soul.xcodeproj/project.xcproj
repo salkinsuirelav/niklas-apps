@@ -20,6 +20,7 @@
     },
   ],
   "files": [
+    { "path": "PulseWidgetExtension.entitlements" },
     { "path": "SoulWidgetExtension.entitlements" },
     { "path": "Soul-Info.plist" },
     { "path": "Soul-mac.entitlements" },
@@ -43,11 +44,36 @@
     { "kind": "folder", "path": "Pulse", "target-membership": [ "Pulse" ] },
     { "kind": "folder", "path": "Mood", "target-membership": [ "Mood" ] },
     {
+      "kind": "folder",
+      "path": "PulseWidget",
+      "target-membership": [
+        "PulseWidgetExtension",
+      ],
+      "membership-exceptions": [
+        {
+          "target": "PulseWidgetExtension",
+          "exclusions": [
+            "Info.plist",
+          ],
+        },
+      ],
+    }, {
       "kind": "group",
       "name": "Frameworks",
       "children": [
-        { "path": "<SDK>/System/Library/Frameworks/WidgetKit.framework", "target-membership": [ "SoulWidgetExtension/frameworks" ] },
-        { "path": "<SDK>/System/Library/Frameworks/SwiftUI.framework", "target-membership": [ "SoulWidgetExtension/frameworks" ] },
+        {
+          "path": "<SDK>/System/Library/Frameworks/WidgetKit.framework",
+          "target-membership": [
+            "SoulWidgetExtension/frameworks",
+            "PulseWidgetExtension/frameworks",
+          ],
+        }, {
+          "path": "<SDK>/System/Library/Frameworks/SwiftUI.framework",
+          "target-membership": [
+            "SoulWidgetExtension/frameworks",
+            "PulseWidgetExtension/frameworks",
+          ],
+        },
       ],
     }, {
       "kind": "group",
@@ -57,6 +83,7 @@
         { "path": "<PRODUCTS>/SoulWidgetExtension.appex", "id": "6EE8028C30C5343A002CAC50", "type": "wrapper.app-extension", "index": false, "target-membership": [ { "build-phase": "Soul/copy/Embed Foundation Extensions", "platforms": [ "ios" ], "header-preservation": "remove-on-copy" } ] },
         { "path": "<PRODUCTS>/Pulse.app", "id": "6E55646330C5575700292278", "type": "wrapper.application", "index": false },
         { "path": "<PRODUCTS>/Mood.app", "id": "4D414B524F00000000000002", "type": "wrapper.application", "index": false },
+        { "path": "<PRODUCTS>/PulseWidgetExtension.appex", "id": "6E7CE51130D3FB6B004110AB", "type": "wrapper.app-extension", "index": false, "target-membership": [ { "build-phase": "Pulse/copy/Embed Foundation Extensions", "header-preservation": "remove-on-copy" } ] },
       ],
     },
   ],
@@ -176,10 +203,18 @@
       "id": "6E55646230C5575700292278",
       "product": "Products/Pulse.app",
       "product-type": "application",
+      "dependencies": [
+        "PulseWidgetExtension",
+      ],
       "build-phases": [
         "compile-sources",
         "frameworks",
         "resources",
+        {
+          "kind": "copy",
+          "name": "Embed Foundation Extensions",
+          "bundle-base-path": "plugins-directory",
+        },
       ],
       "package-product-members": [
         {
@@ -195,6 +230,7 @@
       "build-settings": {
         "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
         "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": "AccentColor",
+        "CODE_SIGN_ENTITLEMENTS": "Pulse/Pulse.entitlements",
         "CODE_SIGN_STYLE": "Automatic",
         "CURRENT_PROJECT_VERSION": "1",
         "DEVELOPMENT_TEAM": "NAJS5U3RQD",
@@ -214,6 +250,7 @@
         "MARKETING_VERSION": "1.0",
         "PRODUCT_BUNDLE_IDENTIFIER": "com.niklasvalerius.pulse",
         "PRODUCT_NAME": "$(TARGET_NAME)",
+        "REGISTER_APP_GROUPS": "YES",
         "SDKROOT": "iphoneos",
         "STRING_CATALOG_GENERATE_SYMBOLS": "YES",
         "SWIFT_APPROACHABLE_CONCURRENCY": "YES",
@@ -268,6 +305,46 @@
         "SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY": "YES",
         "SWIFT_VERSION": "5.0",
         "TARGETED_DEVICE_FAMILY": "1,2",
+      },
+    }, {
+      "name": "PulseWidgetExtension",
+      "id": "6E7CE51030D3FB6B004110AB",
+      "product": "Products/PulseWidgetExtension.appex",
+      "product-type": "app-extension",
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources",
+      ],
+      "build-settings": {
+        "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": "AccentColor",
+        "ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME": "WidgetBackground",
+        "CODE_SIGN_ENTITLEMENTS": "PulseWidgetExtension.entitlements",
+        "CODE_SIGN_STYLE": "Automatic",
+        "CURRENT_PROJECT_VERSION": "1",
+        "DEVELOPMENT_TEAM": "NAJS5U3RQD",
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "INFOPLIST_FILE": "PulseWidget/Info.plist",
+        "INFOPLIST_KEY_CFBundleDisplayName": "PulseWidget",
+        "INFOPLIST_KEY_NSHumanReadableCopyright": "",
+        "LD_RUNPATH_SEARCH_PATHS": [
+          "$(inherited)",
+          "@executable_path/Frameworks",
+          "@executable_path/../../Frameworks",
+        ],
+        "MARKETING_VERSION": "1.0",
+        "PRODUCT_BUNDLE_IDENTIFIER": "com.niklasvalerius.pulse.PulseWidget",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "REGISTER_APP_GROUPS": "YES",
+        "SDKROOT": "iphoneos",
+        "SKIP_INSTALL": "YES",
+        "STRING_CATALOG_GENERATE_SYMBOLS": "YES",
+        "SWIFT_APPROACHABLE_CONCURRENCY": "YES",
+        "SWIFT_EMIT_LOC_STRINGS": "YES",
+        "SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY": "YES",
+        "SWIFT_VERSION": "5.0",
+        "TARGETED_DEVICE_FAMILY": "1,2",
+        "VALIDATE_PRODUCT[config=Release]": "YES",
       },
     },
   ],
