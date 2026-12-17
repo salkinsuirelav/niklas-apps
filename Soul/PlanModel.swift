@@ -197,6 +197,12 @@ extension TaskStore {
         }
     }
 
+    /// In die Inbox: ohne Tag und ohne Uhrzeit
+    func moveToInbox(_ t: TaskItem) {
+        guard let uid = currentUID else { return }
+        Self.tasksRef(uid).document(t.id).updateData(["date": NSNull(), "time": NSNull(), "updatedAt": Self.nowMs()])
+    }
+
     func move(_ id: String, to day: String?, before: String? = nil, manual: Bool) {
         guard let uid = currentUID, let t = task(id) else { return }
         let now = Self.nowMs()

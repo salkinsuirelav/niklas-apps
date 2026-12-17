@@ -35,6 +35,8 @@ struct PlanView: View {
 
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(alignment: .top, spacing: 12) {
+                            // Inbox: immer ganz links – alles ohne Tag, zum Verplanen auf einen Tag ziehen
+                            InboxColumn(store: store, onOpen: { editing = $0 })
                             if start <= DateText.today(), !overdue.isEmpty { overdueColumn }
                             ForEach(days, id: \.self) { d in
                                 DayColumn(store: store, day: d, sort: sort, hideRepeat: hideRepeat, workStart: workStart, workEnd: workEnd,
@@ -265,6 +267,61 @@ struct DayColumn: View {
         if pct >= 0.8 { return .orange }
         if pct >= 0.4 { return Theme.accent }
         return .green
+    }
+}
+
+// MARK: - Inbox-Spalte (Aufgaben ohne Tag)
+
+struct InboxColumn: View {
+    let store: TaskStore
+    let onOpen: (TaskItem) -> Void
+    @State private var newTitle = ""
+    @State private var targeted = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("Inbox").font(.cardHeading)
+                Text("\(store.inbox.count)").font(.cardHeading.monospacedDigit()).foregroundStyle(.secondary)
+                Spacer()
+            }
+            .padding(.bottom, 2)
+
+            TextField("+ Aufgabe", text: $newTitle)
+                .textFieldStyle(.plain)
+                .font(.small)
+                .padding(.horizontal, 10).padding(.vertical, 8)
+                .background(Theme.fieldBox, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .submitLabel(.done)
+                .onSubmit {
+                    store.add(title: newTitle, date: nil, time: nil)
+                    newTitle = ""
+                }
+
+            ForEach(store.inbox) { t in
+                PlanCard(store: store, task: t) { onOpen(t) }
+            }
+            if targeted { DropLine() }
+            Color.clear.frame(height: 60)
+        }
+        .padding(10)
+        .frame(width: PlanView.columnWidth, alignment: .top)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
+                .fill(targeted ? Theme.accent.opacity(0.10) : Theme.card)
+        )
+        .overlay {
+            if targeted {
+                RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
+                    .stroke(Theme.accent.opacity(0.8), style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+            }
+        }
+        // Zurück in die Inbox ziehen = Tag (und Uhrzeit) entfernen. Termine einer Serie gehen nicht.
+        .dropDestination(for: String.self) { ids, _ in
+            guard let id = ids.first, !id.hasPrefix("occ|"), let t = store.task(id), t.date != nil else { return false }
+            store.moveToInbox(t)
+            return true
+        } isTargeted: { targeted = $0 }
     }
 }
 
