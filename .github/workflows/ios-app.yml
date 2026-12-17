@@ -150,6 +150,37 @@ jobs:
           grep -q "BUILD SUCCEEDED" build.log
           grep -E "SwiftCompile|CompileSwift" build.log | grep -o "PulseApp/[A-Za-z]*\.swift" | sort -u | tee compiled.txt
           grep -q "PulseStore.swift" compiled.txt
+      - name: Pulse-Widget prüfen
+        run: |
+          set -o pipefail
+          mkdir -p pwcheck/Sources/PulseWidget
+          cp ios/PulseWidget/*.swift pwcheck/Sources/PulseWidget/
+          cat > pwcheck/Package.swift <<'SWIFT'
+          // swift-tools-version: 6.2
+          import PackageDescription
+          let package = Package(
+            name: "PulseWidgetCheck",
+            platforms: [.iOS(.v18)],
+            products: [.library(name: "PulseWidget", targets: ["PulseWidget"])],
+            targets: [.target(
+              name: "PulseWidget",
+              swiftSettings: [
+                .swiftLanguageMode(.v5),
+                .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+                .enableUpcomingFeature("InferIsolatedConformances"),
+                .enableUpcomingFeature("MemberImportVisibility"),
+              ]
+            )]
+          )
+          SWIFT
+          cd pwcheck
+          xcodebuild -list -json > schemes.json || true
+          SCHEME=$(python3 -c "import json;d=json.load(open('schemes.json'));s=(d.get('workspace') or d.get('project') or {}).get('schemes',[]);print(next((x for x in ['PulseWidget','PulseWidgetCheck-Package','PulseWidgetCheck'] if x in s), s[0] if s else 'PulseWidget'))")
+          echo "Scheme: $SCHEME"
+          xcodebuild -scheme "$SCHEME" -destination 'generic/platform=iOS' -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | grep -E "error:|BUILD" || true
+          grep -q "BUILD SUCCEEDED" build.log
+          grep -E "SwiftCompile|CompileSwift" build.log | grep -q "PulseWidget.swift"
 
   # Mood (früher Makro Terminal) – eigenes Target, iPhone + Mac, ohne Firebase
   makro:
