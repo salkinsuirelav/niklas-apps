@@ -131,15 +131,15 @@ struct ProjectsView: View {
                     ForEach(store.areas) { a in
                         VStack(alignment: .leading, spacing: 10) {
                             areaHeader(a)
-                            routinesCard(store.routines.filter { $0.areaId == a.id })
                             let ps = store.projects(inArea: a.id)
-                            if ps.isEmpty {
+                            let rs = store.routines.filter { $0.areaId == a.id }
+                            if ps.isEmpty && rs.isEmpty {
                                 Button { newInArea = .some(a.id) } label: {
                                     Label("Erstes Projekt in \(a.name)", systemImage: "plus").font(.small).foregroundStyle(.secondary)
                                 }
                                 .buttonStyle(.plain)
                             } else {
-                                grid(ps, ws: ws, addButton: false)
+                                grid(ps, ws: ws, addButton: false, routines: rs, area: a)
                             }
                         }
                         .padding(.top, 6)
@@ -183,19 +183,50 @@ struct ProjectsView: View {
         }
     }
 
-    /// Routinen eines Bereichs (inkl. der an seinen Projekten) – eigene Karte mit ↻, getrennt von den Projekten
-    @ViewBuilder func routinesCard(_ list: [Routine]) -> some View {
-        if !list.isEmpty {
-            let t0 = DateText.today()
-            VStack(spacing: 0) {
-                ForEach(Array(list.enumerated()), id: \.element.id) { i, r in
-                    if i > 0 { Divider() }
-                    RoutineRow(store: store, routine: r, day: t0) { editingRoutine = r }
-                }
+    /// Routinen eines Bereichs als eigene Kachel im Raster neben den Projekten (gestrichelt, mit ↻ – wie in der Mindmap)
+    func routinesTile(_ list: [Routine], area: Area?) -> some View {
+        let t0 = DateText.today()
+        let color = area?.color ?? Theme.accent
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 14, weight: .semibold)).foregroundStyle(color)
+                Text("Routinen").font(.system(size: 14, weight: .semibold))
+                Spacer()
+                Text("\(list.filter { $0.isDue(t0) && !$0.isDoneNow(t0) }.count) heute offen").font(.meta).foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 14).padding(.vertical, 4)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            .padding(.bottom, 2)
+            ForEach(list) { r in
+                let done = r.isDoneNow(t0)
+                HStack(spacing: 8) {
+                    Button { store.toggleRoutine(r) } label: {
+                        Image(systemName: done ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 17, weight: .light))
+                            .foregroundStyle(done ? color : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(r.name).font(.system(size: 13.5, weight: .medium)).lineLimit(1)
+                        Text([store.project(r.projectId)?.name, r.rhythmLabel].compactMap { $0 }.joined(separator: " · "))
+                            .font(.meta).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    let st = r.streak(t0)
+                    if st > 0 { Text("🔥 \(st)").font(.meta.monospacedDigit().weight(.semibold)).foregroundStyle(st >= 3 ? Color.orange : .secondary) }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { editingRoutine = r }
+            }
+            Spacer(minLength: 0)
         }
+        .padding(16)
+        #if os(macOS)
+        .frame(maxWidth: .infinity, minHeight: ProjectCard.macHeight, alignment: .topLeading)
+        #else
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        #endif
+        .background(color.opacity(0.06), in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
+            .strokeBorder(color.opacity(0.45), style: StrokeStyle(lineWidth: 1.2, dash: [5, 4])))
     }
 
     /// Kopf eines Bereichs: Farbe · Name · Halbjahresziel · Bearbeiten / + Projekt
@@ -227,8 +258,10 @@ struct ProjectsView: View {
     }
 
     /// Projekt-Karten im Raster (Mac: Klick öffnet im Tab, iPhone: Detailseite)
-    func grid(_ list: [Project], ws: String, addButton: Bool) -> some View {
+    func grid(_ list: [Project], ws: String, addButton: Bool, routines: [Routine] = [], area: Area? = nil) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 14)], spacing: 14) {
+            // Routinen als erste Kachel: gehören zum Bereich, sind aber kein Projekt
+            if !routines.isEmpty { routinesTile(routines, area: area) }
             ForEach(list) { p in
                 #if os(macOS)
                 Button { router?.open("project:\(p.id)") } label: {

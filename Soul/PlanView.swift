@@ -162,6 +162,7 @@ struct DayColumn: View {
     @State private var newTitle = ""
     @State private var targeted = false
     @State private var dropBefore: String?     // über welcher Karte gerade der Einfüge-Balken steht
+    @State private var editingRoutine: Routine?
 
     var body: some View {
         let isToday = day == DateText.today()
@@ -184,6 +185,13 @@ struct DayColumn: View {
                     store.addOn(day: day, title: newTitle)
                     newTitle = ""
                 }
+
+            // Routinen, die an diesem Tag fällig sind (nicht ziehbar, eigener Haken)
+            if !hideRepeat {
+                ForEach(dayRoutines) { r in
+                    PlanRoutineCard(store: store, routine: r, day: day) { editingRoutine = r }
+                }
+            }
 
             // Eine gemeinsame Liste: Aufgaben + künftige Termine von Wiederholungen, frei sortierbar
             ForEach(entries) { e in
@@ -228,6 +236,22 @@ struct DayColumn: View {
             guard let raw = ids.first else { return false }
             return drop(raw, before: nil)
         } isTargeted: { targeted = $0 }
+        .sheet(item: $editingRoutine) { r in
+            RoutineEditor(store: store, routine: r)
+        }
+    }
+
+    /// Täglich = jeden Tag, Werktags = Mo–Fr, Wöchentlich = nur am gewählten Wochentag.
+    var dayRoutines: [Routine] {
+        let wd = DateText.weekday(day)
+        return store.routines.filter { r in
+            switch r.rhythm {
+            case "weekdays": wd < 5
+            case "weekly": wd == r.weekday
+            default: true
+            }
+        }
+        .sorted { ($0.order, $0.name) < ($1.order, $1.name) }
     }
 
     var entries: [PlanEntry] {
