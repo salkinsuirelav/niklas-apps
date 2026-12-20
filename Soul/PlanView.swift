@@ -186,16 +186,16 @@ struct DayColumn: View {
                     newTitle = ""
                 }
 
-            // Routinen, die an diesem Tag fällig sind (nicht ziehbar, eigener Haken)
-            if !hideRepeat {
-                ForEach(dayRoutines) { r in
-                    PlanRoutineCard(store: store, routine: r, day: day) { editingRoutine = r }
+            // Eine gemeinsame Liste: Aufgaben, künftige Termine von Wiederholungen und Routinen, frei sortierbar
+            ForEach(items) { e in
+                Group {
+                    switch e {
+                    case .task(let e):
+                        PlanCard(store: store, task: e.task, preview: e.preview, occ: e.occ) { onOpen(e.task) }
+                    case .routine(let r, let origin):
+                        PlanRoutineCard(store: store, routine: r, day: day, origin: origin) { editingRoutine = r }
+                    }
                 }
-            }
-
-            // Eine gemeinsame Liste: Aufgaben + künftige Termine von Wiederholungen, frei sortierbar
-            ForEach(entries) { e in
-                PlanCard(store: store, task: e.task, preview: e.preview, occ: e.occ) { onOpen(e.task) }
                     // Einfüge-Balken wie .drop-line in der PWA: zeigt, wo die Aufgabe landet
                     .overlay(alignment: .top) {
                         if dropBefore == e.id { DropLine().offset(y: -6) }
@@ -241,29 +241,18 @@ struct DayColumn: View {
         }
     }
 
-    /// Täglich = jeden Tag, Werktags = Mo–Fr, Wöchentlich = nur am gewählten Wochentag.
-    var dayRoutines: [Routine] {
-        let wd = DateText.weekday(day)
-        return store.routines.filter { r in
-            switch r.rhythm {
-            case "weekdays": wd < 5
-            case "weekly": wd == r.weekday
-            default: true
-            }
-        }
-        .sorted { ($0.order, $0.name) < ($1.order, $1.name) }
-    }
-
-    var entries: [PlanEntry] {
-        let list = store.planEntries(day, sort)
-        return hideRepeat ? list.filter { $0.task.repeatRule.isEmpty } : list
-    }
+    /// Aufgaben + Routinen (täglich jeden Tag, werktags Mo–Fr, wöchentlich am Wochentag, plus hierher verschobene)
+    var items: [PlanItem] { store.planItems(day, sort, hideRepeat: hideRepeat) }
 
     /// Karte (Aufgabe "id" oder Termin "occ|id|tag") in diese Spalte fallen lassen, vor `before` (nil = ans Ende)
     func drop(_ raw: String, before: String?) -> Bool {
         var moving = raw
         let parts = raw.split(separator: "|").map(String.init)
-        if parts.count == 3, parts[0] == "occ" {
+        if parts.count == 3, parts[0] == "rt" {
+            // Routine-Termin: auf diesen Tag legen (Haken/Streak bleiben am ursprünglichen Tag)
+            guard let r = store.routine(parts[1]) else { return false }
+            if r.moves[parts[2]] ?? parts[2] != day { store.moveRoutine(r, origin: parts[2], to: day) }
+        } else if parts.count == 3, parts[0] == "occ" {
             // Termin einer Serie an einen anderen Tag → nur diesen Termin verschieben (wird eine eigene Aufgabe)
             if parts[2] != day {
                 guard let nid = store.moveOccurrence(parts[1], occ: parts[2], to: day) else { return false }

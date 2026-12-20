@@ -252,7 +252,7 @@ struct ReviewView: View {
             + (e.end.map { DateText.timeString(from: Date(timeIntervalSince1970: $0 / 1000)) } ?? "läuft")
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(t?.title ?? "Gelöschte Aufgabe").font(.body15).lineLimit(1)
+                Text(t?.title ?? store.entryTitle(e) ?? "Gelöschte Aufgabe").font(.body15).lineLimit(1)
                 HStack(spacing: 5) {
                     if let p = store.project(store.entryProject(e)) { ProjectChip(project: p) }
                     Text(span).font(.meta.monospacedDigit()).foregroundStyle(.secondary)

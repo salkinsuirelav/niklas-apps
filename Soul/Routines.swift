@@ -5,7 +5,12 @@
 //
 // Firestore: users/<ID>/routines/<id>
 //   { name, areaId, projectId (optional, z. B. Trading), rhythm "daily" | "weekdays" | "weekly",
-//     weekday 0–6 (nur weekly, 0 = Montag), done ["YYYY-MM-DD", …], order, createdAt }
+//     weekday 0–6 (nur weekly, 0 = Montag), done ["YYYY-MM-DD", …], order, createdAt,
+//     moves { "<ursprünglicher Tag>": "<neuer Tag>" }  – einzelne Termine im Plan verschoben,
+//     dayOrder { "<tag>": n }                         – Position in der Plan-Spalte dieses Tages }
+//
+// Ein Termin bleibt über seinen URSPRÜNGLICHEN Tag erkennbar: Abhaken schreibt diesen Tag in done,
+// damit die Streak auch nach dem Verschieben stimmt. Zeiterfassung: entries mit taskId = Routinen-ID.
 //
 // Fällig: täglich = jeden Tag, Werktage = Mo–Fr, wöchentlich = ab dem gewählten Wochentag bis erledigt (in dieser Woche).
 // Streak: wie viele Zeiträume (Tage bzw. Wochen) am Stück erledigt. Ein heute noch offener Tag bricht sie nicht.
@@ -23,6 +28,8 @@ nonisolated struct Routine: Identifiable, Sendable, Equatable {
     var done: [String]
     var order: Double
     var createdAt: Double
+    var moves: [String: String] = [:]
+    var dayOrder: [String: Double] = [:]
 
     init(id: String, data d: [String: Any]) {
         self.id = id
@@ -34,7 +41,28 @@ nonisolated struct Routine: Identifiable, Sendable, Equatable {
         done = d["done"] as? [String] ?? []
         order = (d["order"] as? NSNumber)?.doubleValue ?? 0
         createdAt = (d["createdAt"] as? NSNumber)?.doubleValue ?? 0
+        moves = d["moves"] as? [String: String] ?? [:]
+        dayOrder = (d["dayOrder"] as? [String: Any])?.compactMapValues { ($0 as? NSNumber)?.doubleValue } ?? [:]
     }
+
+    /// Plan: Steht an diesem Tag von Natur aus ein Termin? (wöchentlich nur am gewählten Wochentag)
+    func naturallyOn(_ day: String) -> Bool {
+        switch rhythm {
+        case "weekdays": DateText.weekday(day) < 5
+        case "weekly": DateText.weekday(day) == weekday
+        default: true
+        }
+    }
+
+    /// Ursprüngliche Tage aller Termine, die im Plan an `day` stehen (inkl. hierher verschobener)
+    func origins(showingOn day: String) -> [String] {
+        var list = naturallyOn(day) && moves[day] == nil ? [day] : []
+        list += moves.filter { $0.value == day && $0.key != day }.map(\.key).sorted()
+        return list
+    }
+
+    /// Termin (über seinen ursprünglichen Tag) erledigt?
+    func isOccurrenceDone(_ origin: String) -> Bool { isDoneNow(origin) }
 
     static let rhythms: [(String, String)] = [("daily", "Täglich"), ("weekdays", "Werktage"), ("weekly", "Wöchentlich")]
     var rhythmLabel: String {
@@ -99,7 +127,33 @@ extension TaskStore {
     func routines(inProject id: String) -> [Routine] { routines.filter { $0.projectId == id } }
 
     /// Heute fällig (inkl. schon erledigte, damit man den Haken sieht)
-    var routinesToday: [Routine] { let d = DateText.today(); return routines.filter { $0.isDue(d) } }
+    var routinesToday: [Routine] {
+        let d = DateText.today()
+        return routines.filter { ($0.isDue(d) && $0.moves[d] == nil) || $0.moves.values.contains(d) }
+    }
+
+    func routine(_ id: String?) -> Routine? { id.flatMap { i in routines.first { $0.id == i } } }
+
+    /// Titel eines Zeiteintrags: Aufgabe oder Routine
+    func entryTitle(_ e: TimeEntry) -> String? { task(e.taskId)?.title ?? routine(e.taskId).map { "↻ " + $0.name } }
+
+    /// Timer für eine Routine (Eintrag mit taskId = Routinen-ID, Projekt der Routine)
+    func startRoutineTimer(_ r: Routine) {
+        guard let uid = currentUID, !isLive(r.id) else { return }
+        let id = Self.newID(), now = Self.nowMs()
+        Firestore.firestore().collection("users").document(uid).collection("entries").document(id).setData([
+            "id": id, "taskId": r.id, "routineId": r.id, "projectId": r.projectId ?? NSNull(),
+            "start": now, "end": NSNull(), "createdAt": now, "updatedAt": now,
+        ])
+    }
+
+    /// Einen Termin im Plan auf einen anderen Tag legen (zurück auf den Ursprung = Verschiebung löschen)
+    func moveRoutine(_ r: Routine, origin: String, to day: String) {
+        guard let uid = currentUID else { return }
+        let value: Any = day == origin ? FieldValue.delete() : day
+        let fields: [AnyHashable: Any] = [FieldPath(["moves", origin]): value, "updatedAt": Self.nowMs()]
+        Self.routinesRef(uid).document(r.id).updateData(fields)
+    }
 
     func addRoutine(name: String, areaId: String?, projectId: String?, rhythm: String, weekday: Int) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -328,20 +382,22 @@ struct RoutineEditor: View {
 }
 
 
-/// Routine in einer Plan-Spalte: gestrichelte Kapsel mit ↻, Haken und Streak.
+/// Routine in einer Plan-Spalte: gestrichelte Kapsel mit ↻, Haken, Timer und Streak. Ziehbar wie Aufgaben.
 struct PlanRoutineCard: View {
     let store: TaskStore
     let routine: Routine
-    let day: String
+    let day: String          // Spalte, in der die Karte steht
+    let origin: String       // ursprünglicher Tag des Termins (für Haken + Streak)
     let onOpen: () -> Void
 
     var body: some View {
-        let done = routine.isDoneNow(day)
+        let done = routine.isOccurrenceDone(origin)
         let canCheck = day <= DateText.today()
-        let color = store.area(routine.areaId).map { Color(hex: $0.colorHex) } ?? Theme.accent
+        let color = store.area(routine.areaId)?.color ?? Theme.accent
+        let live = store.isLive(routine.id)
         HStack(spacing: 8) {
             Button {
-                if canCheck { store.toggleRoutine(routine, on: day) }
+                if canCheck { store.toggleRoutine(routine, on: origin) }
             } label: {
                 Image(systemName: done ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(done ? color : .secondary)
@@ -349,19 +405,47 @@ struct PlanRoutineCard: View {
             }
             .buttonStyle(.plain)
             Text("↻").font(.small).foregroundStyle(color)
-            Text(routine.name)
-                .font(.small)
-                .strikethrough(done)
-                .foregroundStyle(done ? .secondary : .primary)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(routine.name)
+                    .font(.small)
+                    .strikethrough(done)
+                    .foregroundStyle(done ? .secondary : .primary)
+                    .lineLimit(1)
+                if origin != day {
+                    Text("verschoben von " + ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"][DateText.weekday(origin)])
+                        .font(.meta).foregroundStyle(.secondary)
+                }
+            }
             Spacer(minLength: 0)
             let st = routine.streak(DateText.today())
             if st > 1 { Text("🔥\(st)").font(.small.monospacedDigit()).foregroundStyle(.secondary) }
+            if !done {
+                Button { live ? store.stopTimer(routine.id) : store.startRoutineTimer(routine) } label: {
+                    Image(systemName: live ? "stop.fill" : "play")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(live ? .white : .secondary)
+                        .frame(width: 22, height: 22)
+                        .background(live ? color : .clear, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(live ? "Timer stoppen" : "Timer starten")
+            }
         }
-        .padding(.horizontal, 10).padding(.vertical, 7)
+        .padding(.leading, 10).padding(.trailing, 6).padding(.vertical, 6)
         .background(color.opacity(0.06), in: Capsule())
-        .overlay(Capsule().strokeBorder(color.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+        .overlay(Capsule().strokeBorder(color.opacity(live ? 0.9 : 0.45), style: StrokeStyle(lineWidth: live ? 1.5 : 1, dash: [4, 3])))
+        .opacity(done ? 0.7 : 1)
         .contentShape(Capsule())
         .onTapGesture(perform: onOpen)
+        .draggable("rt|\(routine.id)|\(origin)")
+        .contextMenu {
+            Button(action: onOpen) { Label("Bearbeiten", systemImage: "pencil") }
+            if origin != day {
+                Button { store.moveRoutine(routine, origin: origin, to: origin) } label: {
+                    Label("Zurück auf ursprünglichen Tag", systemImage: "arrow.uturn.backward")
+                }
+            }
+        }
     }
 }
