@@ -57,6 +57,10 @@ struct ProjectsView: View {
     let store: TaskStore
     @State private var showClosed = false
     @State private var creating = false
+    @State private var creatingArea = false
+    @State private var editingArea: Area?
+    @State private var newInArea: String?? = nil
+    @AppStorage("projectsMode") private var mode = "list"     // "list" | "map"
     #if os(macOS)
     @Environment(MacRouter.self) private var router: MacRouter?
     #endif
@@ -76,60 +80,77 @@ struct ProjectsView: View {
                     statBox("Abgeschlossen", "\(all.filter(\.archived).count)")
                 }
                 HStack {
-                    PillSegment(options: [("open", "Aktiv  \(all.filter { !$0.archived }.count)"), ("closed", "Abgeschlossen  \(all.filter(\.archived).count)")],
-                                selection: Binding(get: { showClosed ? "closed" : "open" }, set: { showClosed = $0 == "closed" }))
+                    PillSegment(options: [("list", "Liste"), ("map", "Mindmap")], selection: $mode)
+                    if mode == "list" {
+                        PillSegment(options: [("open", "Aktiv  \(all.filter { !$0.archived }.count)"), ("closed", "Abgeschlossen  \(all.filter(\.archived).count)")],
+                                    selection: Binding(get: { showClosed ? "closed" : "open" }, set: { showClosed = $0 == "closed" }))
+                    }
                     Spacer()
+                    HeadButton(title: "Neuer Bereich", symbol: "square.stack.3d.up") { creatingArea = true }
                     HeadButton(title: "Neues Projekt", symbol: "plus", primary: true) { creating = true }
                 }
                 #else
-                Picker("", selection: $showClosed) {
-                    Text("Aktiv \(all.filter { !$0.archived }.count)").tag(false)
-                    Text("Abgeschlossen \(all.filter(\.archived).count)").tag(true)
+                Picker("", selection: $mode) {
+                    Text("Liste").tag("list")
+                    Text("Mindmap").tag("map")
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
+                if mode == "list" {
+                    Picker("", selection: $showClosed) {
+                        Text("Aktiv \(all.filter { !$0.archived }.count)").tag(false)
+                        Text("Abgeschlossen \(all.filter(\.archived).count)").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
                 #endif
 
-                #if os(iOS)
-                if shown.isEmpty {
-                    Text(showClosed ? "Noch nichts abgeschlossen." : "Noch kein Projekt. Tipp oben auf +.")
-                        .foregroundStyle(.secondary).card()
-                }
-                #else
-                if shown.isEmpty && showClosed {
-                    Text("Noch nichts abgeschlossen. Öffne ein Projekt und tipp auf „Abschließen“, wenn es fertig ist.")
-                        .foregroundStyle(.secondary).card()
-                }
-                #endif
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 14)], spacing: 14) {
-                    ForEach(shown) { p in
+                if mode == "map" {
+                    MindMapView(store: store)
                         #if os(macOS)
-                        // Mac: Projekt im aktiven Tab öffnen (wie #project/<id> in der PWA)
-                        Button { router?.open("project:\(p.id)") } label: {
-                            ProjectCard(store: store, project: p, weekStart: ws)
-                        }
-                        .buttonStyle(.plain)
+                        .frame(height: 640)
                         #else
-                        NavigationLink { ProjectDetailView(store: store, projectId: p.id) } label: {
-                            ProjectCard(store: store, project: p, weekStart: ws)
-                        }
-                        .buttonStyle(.plain)
+                        .frame(height: 560)
                         #endif
+                } else if showClosed {
+
+                    if shown.isEmpty {
+                        Text("Noch nichts abgeschlossen. Öffne ein Projekt und tipp auf „Abschließen“, wenn es fertig ist.")
+                            .foregroundStyle(.secondary).card()
                     }
-                    #if os(macOS)
-                    if !showClosed {
-                        Button { creating = true } label: {
-                            Label("Projekt anlegen", systemImage: "plus")
-                                .font(.system(size: 14))
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, minHeight: ProjectCard.macHeight)
-                                .overlay(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
-                                    .strokeBorder(Color.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
-                                .contentShape(Rectangle())
+                    grid(shown, ws: ws, addButton: false)
+                } else {
+                    // Aktiv: nach Bereichen gruppiert (Bereich → Projekte), dann „Ohne Bereich“
+                    if store.areas.isEmpty && shown.isEmpty {
+                        Text("Noch nichts angelegt. Leg zuerst einen Bereich an (z. B. Finance), dann Projekte darin.")
+                            .foregroundStyle(.secondary).card()
+                    }
+                    ForEach(store.areas) { a in
+                        VStack(alignment: .leading, spacing: 10) {
+                            areaHeader(a)
+                            let ps = store.projects(inArea: a.id)
+                            if ps.isEmpty {
+                                Button { newInArea = .some(a.id) } label: {
+                                    Label("Erstes Projekt in \(a.name)", systemImage: "plus").font(.small).foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            } else {
+                                grid(ps, ws: ws, addButton: false)
+                            }
                         }
-                        .buttonStyle(.plain)
+                        .padding(.top, 6)
                     }
-                    #endif
+                    let loose = store.projects(inArea: nil)
+                    if !loose.isEmpty || store.areas.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            if !store.areas.isEmpty {
+                                Text("Ohne Bereich").font(.sectionTitle).foregroundStyle(.secondary)
+                            }
+                            grid(loose, ws: ws, addButton: true)
+                        }
+                        .padding(.top, 6)
+                    }
                 }
             }
             #if os(macOS)
@@ -143,10 +164,74 @@ struct ProjectsView: View {
         .navigationTitle("Projekte")
         #if os(iOS)
         .toolbar {
-            Button { creating = true } label: { Label("Neues Projekt", systemImage: "plus") }
+            Menu {
+                Button { creating = true } label: { Label("Neues Projekt", systemImage: "folder.badge.plus") }
+                Button { creatingArea = true } label: { Label("Neuer Bereich", systemImage: "square.stack.3d.up") }
+            } label: { Label("Neu", systemImage: "plus") }
         }
         #endif
         .sheet(isPresented: $creating) { ProjectEditor(store: store) }
+        .sheet(isPresented: $creatingArea) { AreaEditor(store: store) }
+        .sheet(item: $editingArea) { a in AreaEditor(store: store, area: a) }
+        .sheet(isPresented: Binding(get: { newInArea != nil }, set: { if !$0 { newInArea = nil } })) {
+            ProjectEditor(store: store, presetArea: newInArea ?? nil)
+        }
+    }
+
+    /// Kopf eines Bereichs: Farbe · Name · Halbjahresziel · Bearbeiten / + Projekt
+    func areaHeader(_ a: Area) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            RoundedRectangle(cornerRadius: 2).fill(a.color).frame(width: 4, height: a.goal.isEmpty ? 22 : 38)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(a.name).font(.sectionTitle)
+                if !a.goal.isEmpty { Text("🎯 \(a.goal)").font(.small).foregroundStyle(.secondary).lineLimit(2) }
+            }
+            CountBadge(count: store.projects(inArea: a.id).count)
+            Spacer()
+            Button { newInArea = .some(a.id) } label: {
+                Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).frame(width: 30, height: 30)
+                    .background(Theme.card, in: Circle())
+            }
+            .buttonStyle(.plain).help("Projekt in \(a.name) anlegen")
+            Button { editingArea = a } label: {
+                Image(systemName: "pencil").font(.system(size: 13, weight: .semibold)).frame(width: 30, height: 30)
+                    .background(Theme.card, in: Circle())
+            }
+            .buttonStyle(.plain).help("Bereich bearbeiten")
+        }
+    }
+
+    /// Projekt-Karten im Raster (Mac: Klick öffnet im Tab, iPhone: Detailseite)
+    func grid(_ list: [Project], ws: String, addButton: Bool) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 14)], spacing: 14) {
+            ForEach(list) { p in
+                #if os(macOS)
+                Button { router?.open("project:\(p.id)") } label: {
+                    ProjectCard(store: store, project: p, weekStart: ws)
+                }
+                .buttonStyle(.plain)
+                #else
+                NavigationLink { ProjectDetailView(store: store, projectId: p.id) } label: {
+                    ProjectCard(store: store, project: p, weekStart: ws)
+                }
+                .buttonStyle(.plain)
+                #endif
+            }
+            #if os(macOS)
+            if addButton {
+                Button { creating = true } label: {
+                    Label("Projekt anlegen", systemImage: "plus")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: ProjectCard.macHeight)
+                        .overlay(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
+                            .strokeBorder(Color.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            #endif
+        }
     }
 
     func statBox(_ label: String, _ value: String) -> some View {
@@ -541,11 +626,13 @@ struct ProjectSidePanel: View {
 struct ProjectEditor: View {
     let store: TaskStore
     var project: Project? = nil
+    var presetArea: String? = nil         // neues Projekt direkt in diesem Bereich (aus der Mindmap)
     @State private var name = ""
     @State private var goal = ""
     @State private var notes = ""
     @State private var color = Project.colors[5]
     @State private var icon: String? = nil
+    @State private var areaId: String? = nil
     @State private var loaded = false
     @Environment(\.dismiss) private var dismiss
 
@@ -556,6 +643,12 @@ struct ProjectEditor: View {
                     TextField("Name", text: $name)
                     TextField("Ziel: Woran merkst du, dass es fertig ist?", text: $goal)
                     TextField("Notizen", text: $notes, axis: .vertical).lineLimit(2...6)
+                }
+                Section {
+                    Picker("Bereich", selection: $areaId) {
+                        Text("Ohne Bereich").tag(String?.none)
+                        ForEach(store.areas) { a in Text(a.name).tag(Optional(a.id)) }
+                    }
                 }
                 Section("Farbe") {
                     HStack {
@@ -588,9 +681,14 @@ struct ProjectEditor: View {
                 }
             }
             .onAppear {
-                guard !loaded, let p = project else { return }
+                guard !loaded else { return }
                 loaded = true
-                name = p.name; goal = p.goal; notes = p.notes; color = p.colorHex; icon = p.icon
+                guard let p = project else {
+                    areaId = presetArea
+                    if let a = store.area(presetArea) { color = a.colorHex }
+                    return
+                }
+                name = p.name; goal = p.goal; notes = p.notes; color = p.colorHex; icon = p.icon; areaId = p.areaId
             }
         }
         #if os(macOS)
@@ -601,10 +699,10 @@ struct ProjectEditor: View {
     func save() {
         if let p = project {
             store.patchProject(p.id, ["name": name.trimmingCharacters(in: .whitespaces), "goal": goal, "notes": notes,
-                                      "color": color, "icon": icon ?? NSNull()])
+                                      "color": color, "icon": icon ?? NSNull(), "areaId": areaId ?? NSNull()])
         } else {
             let id = store.addProject(name: name, colorHex: color, icon: icon, goal: goal)
-            if let id, !notes.isEmpty { store.patchProject(id, ["notes": notes]) }
+            if let id, !notes.isEmpty || areaId != nil { store.patchProject(id, ["notes": notes, "areaId": areaId ?? NSNull()]) }
         }
         dismiss()
     }

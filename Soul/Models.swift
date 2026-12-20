@@ -15,6 +15,9 @@ nonisolated struct Project: Identifiable, Sendable, Equatable {
     var createdAt: Double
     var goal: String = ""
     var notes: String = ""
+    var areaId: String?          // gehört zu welchem Bereich (Area, z. B. „Finance“) – nil = ohne Bereich
+    var mapX: Double?            // eigene Position in der Mindmap (nil = automatisch)
+    var mapY: Double?
 
     static let colors = ["#e5484d", "#f76b15", "#e2a336", "#30a46c", "#12a594", "#0090ff", "#6e56cf", "#d6409f", "#8d8d86"]
     static let icons = ["folder", "briefcase", "coins", "code", "book", "dumbbell", "heart", "home", "plane", "star"]
@@ -28,6 +31,9 @@ nonisolated struct Project: Identifiable, Sendable, Equatable {
         icon = d["icon"] as? String
         archived = d["archived"] as? Bool ?? false
         createdAt = (d["createdAt"] as? NSNumber)?.doubleValue ?? 0
+        areaId = d["areaId"] as? String
+        mapX = (d["mapX"] as? NSNumber)?.doubleValue
+        mapY = (d["mapY"] as? NSNumber)?.doubleValue
     }
 
     var color: Color { Color(hex: colorHex) }

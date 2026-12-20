@@ -25,6 +25,8 @@ final class TaskStore {
     // damit die fertigen Listen darunter mitgerechnet werden.
     private(set) var tasks: [TaskItem] = []
     private(set) var projects: [Project] = []
+    /// Bereiche (Areas) über den Projekten, z. B. Finance / Health / Social (Areas.swift)
+    private(set) var areas: [Area] = []
     private(set) var entries: [TimeEntry] = []
 
     private var listener: ListenerRegistration?   // die Live-Verbindung (zum Beenden beim Abmelden)
@@ -82,6 +84,10 @@ final class TaskStore {
         projectsById = Dictionary(new.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         assign(\.activeProjects, new.filter { !$0.archived }.sorted { $0.createdAt < $1.createdAt })
         rebuildTasks()   // Projekt-Aufgaben vs. Sonstiges hängt an den Projekten
+    }
+    func setAreas(_ new: [Area]) {
+        let sorted = new.sorted { ($0.order, $0.createdAt) < ($1.order, $1.createdAt) }
+        if sorted != areas { areas = sorted }
     }
     func setEntries(_ new: [TimeEntry]) {
         entries = new
@@ -185,6 +191,7 @@ final class TaskStore {
         try? Auth.auth().signOut()
         setTasks([])
         setProjects([])
+        setAreas([])
         setEntries([])
         blocks = []
         aiBusy = []
@@ -206,6 +213,10 @@ final class TaskStore {
             base.collection("entries").addSnapshotListener { [weak self] snap, _ in
                 let items = snap?.documents.map { TimeEntry(id: $0.documentID, data: $0.data()) }
                 Task { @MainActor in if let items { self?.setEntries(items) } }
+            },
+            base.collection("areas").addSnapshotListener { [weak self] snap, _ in
+                let items = snap?.documents.map { Area(id: $0.documentID, data: $0.data()) }
+                Task { @MainActor in if let items { self?.setAreas(items) } }
             },
             base.collection("blocks").addSnapshotListener { [weak self] snap, _ in
                 let items = snap?.documents.map { TimeBlock(id: $0.documentID, data: $0.data()) }
