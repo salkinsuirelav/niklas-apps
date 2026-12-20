@@ -71,6 +71,7 @@ struct TodayView: View {
         // Eine echte List (statt ScrollView): Umsortieren mit dem System-Ziehen (flüssig) und Wischen.
         List {
             row(header, top: 0)
+            row(RoutinesBlock(store: store), top: Gap.section)   // fällige Routinen oben, getrennt von den Aufgaben
             row(statsCard, top: Gap.section)
             ForEach(liveOutsideList) { t in row(card(t), top: Gap.item) }
 
@@ -165,6 +166,7 @@ struct TodayView: View {
     /// Stunden-Karte + alle Abschnitte
     var mainColumn: some View {
         VStack(alignment: .leading, spacing: Gap.section) {
+            RoutinesBlock(store: store)      // fällige Routinen oben, getrennt von den Aufgaben
             statsCard
             ForEach(liveOutsideList) { live in card(live) }
 

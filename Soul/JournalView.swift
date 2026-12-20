@@ -372,6 +372,7 @@ struct JournalView: View {
         flush()
         // Die wiederkehrende Aufgabe „Morning Check-In“ gleich mit abhaken
         if day == DateText.today(), let t = store.today.first(where: isCheckInTask) { store.toggleDone(t) }
+        if day == DateText.today() { store.markCheckInRoutineDone() }   // Routine „Morning Check-In“ zählt mit
     }
 
     func isCheckInTask(_ t: TaskItem) -> Bool {
