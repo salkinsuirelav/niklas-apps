@@ -526,7 +526,7 @@ struct CalEventView: View {
         case .entry(let en, let t):
             let p = store.project(store.entryProject(en))
             let end = en.isRunning ? "jetzt" : Self.hhmm(item.e)
-            return (t?.title ?? "Gelöschte Aufgabe", arrow + "\(Self.hhmm(item.s))–\(end)", p?.color ?? Theme.accent, en.isRunning ? .live : .entry)
+            return (t?.title ?? store.entryTitle(en) ?? "Gelöschte Aufgabe", arrow + "\(Self.hhmm(item.s))–\(end)", p?.color ?? Theme.accent, en.isRunning ? .live : .entry)
         }
     }
 

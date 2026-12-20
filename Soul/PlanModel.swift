@@ -38,6 +38,18 @@ nonisolated enum Prio {
     }
 }
 
+/// Eine Zeile in einer Plan-Spalte: Aufgabe/Serientermin oder Routine-Termin (origin = ursprünglicher Tag)
+nonisolated enum PlanItem: Identifiable, Sendable {
+    case task(PlanEntry)
+    case routine(Routine, origin: String)
+    var id: String {
+        switch self {
+        case .task(let e): e.id
+        case .routine(let r, let o): "rt|\(r.id)|\(o)"
+        }
+    }
+}
+
 /// Ein Eintrag in einer Plan-Spalte: echte Aufgabe oder künftiger Termin einer Wiederholung (occ = Tag)
 nonisolated struct PlanEntry: Identifiable, Sendable {
     let task: TaskItem
@@ -175,18 +187,53 @@ extension TaskStore {
         }
     }
 
+    /// Aufgaben + Routinen einer Spalte in einer Reihenfolge. Routinen ohne eigene Position stehen oben.
+    func planItems(_ day: String, _ mode: PlanSort, hideRepeat: Bool = false) -> [PlanItem] {
+        var tasks = planEntries(day, mode)
+        if hideRepeat { tasks = tasks.filter { $0.task.repeatRule.isEmpty } }
+        var rts: [(Routine, String)] = hideRepeat ? [] : routines
+            .sorted { ($0.order, $0.name) < ($1.order, $1.name) }
+            .flatMap { r in r.origins(showingOn: day).map { (r, $0) } }
+        if mode == .manual {
+            rts = rts.enumerated().sorted { a, b in
+                let ka = a.element.0.dayOrder[day] ?? -2, kb = b.element.0.dayOrder[day] ?? -2
+                return ka != kb ? ka < kb : a.offset < b.offset
+            }.map(\.element)
+        }
+        guard mode == .manual else {
+            return rts.map { PlanItem.routine($0.0, origin: $0.1) } + tasks.map { PlanItem.task($0) }
+        }
+        func key(_ e: PlanEntry) -> Double {
+            if e.occ != nil { return e.task.occOrder[day] ?? -1 }
+            return e.task.order ?? (e.task.repeatRule.isEmpty ? 1e15 : -1)
+        }
+        // Stabil mischen: beide Listen sind schon sortiert, nach Schlüssel zusammenführen
+        var out: [PlanItem] = []
+        var i = 0, j = 0
+        while i < rts.count || j < tasks.count {
+            let rk = i < rts.count ? (rts[i].0.dayOrder[day] ?? -2) : .infinity
+            let tk = j < tasks.count ? key(tasks[j]) : .infinity
+            if rk <= tk { out.append(.routine(rts[i].0, origin: rts[i].1)); i += 1 } else { out.append(.task(tasks[j])); j += 1 }
+        }
+        return out
+    }
+
     /// Neue Reihenfolge einer Spalte schreiben: `moving` (Aufgaben-ID oder "occ|id|tag") vor `before` einsortieren.
     /// Echte Aufgaben bekommen "order", künftige Termine "occOrder.<tag>" an ihrer Serie. Nur Geändertes wird geschrieben.
     /// `mode`: Reihenfolge, die gerade zu sehen ist (beim Umschalten von „Zeit“ auf „Eigene“ springt so nichts).
     func reorderPlan(_ day: String, moving: String, before: String?, mode: PlanSort = .manual) {
         guard let uid = currentUID else { return }
-        var keys = planEntries(day, mode).map(\.id).filter { $0 != moving }
+        var keys = planItems(day, mode).map(\.id).filter { $0 != moving }
         let j = before.flatMap { b in keys.firstIndex(of: b) } ?? keys.count
         keys.insert(moving, at: j)
         let ref = Self.tasksRef(uid), now = Self.nowMs()
         for (k, key) in keys.enumerated() {
             let parts = key.split(separator: "|").map(String.init)
-            if parts.count == 3, parts[0] == "occ" {
+            if parts.count == 3, parts[0] == "rt" {
+                guard routine(parts[1])?.dayOrder[day] != Double(k) else { continue }
+                let fields: [AnyHashable: Any] = [FieldPath(["dayOrder", day]): k, "updatedAt": now]
+                Self.routinesRef(uid).document(parts[1]).updateData(fields)
+            } else if parts.count == 3, parts[0] == "occ" {
                 guard task(parts[1])?.occOrder[day] != Double(k) else { continue }
                 let fields: [AnyHashable: Any] = [FieldPath(["occOrder", day]): k, "updatedAt": now]
                 ref.document(parts[1]).updateData(fields)

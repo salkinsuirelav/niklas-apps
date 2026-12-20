@@ -160,7 +160,7 @@ struct TimerPill: View {
     @State private var pulse = false
 
     var title: String {
-        store.task(entry.taskId)?.title ?? store.project(entry.projectId)?.name ?? "Timer"
+        store.entryTitle(entry) ?? store.project(entry.projectId)?.name ?? "Timer"
     }
 
     var body: some View {

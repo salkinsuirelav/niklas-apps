@@ -23,7 +23,7 @@ struct EntryEditor: View {
         _running = State(initialValue: entry.isRunning)
     }
 
-    var title: String { store.task(entry.taskId)?.title ?? "Gelöschte Aufgabe" }
+    var title: String { store.entryTitle(entry) ?? "Gelöschte Aufgabe" }
     var valid: Bool { running || end > start }
 
     var body: some View {
