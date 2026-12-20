@@ -125,9 +125,11 @@ extension TaskStore {
     }
 
     /// Haken für heute setzen/entfernen (wöchentlich: entfernt den Haken dieser Woche)
-    func toggleRoutine(_ r: Routine) {
+    func toggleRoutine(_ r: Routine) { toggleRoutine(r, on: DateText.today()) }
+
+    /// Abhaken für einen bestimmten Tag (Plan-Spalten). Wöchentlich: Haken gilt für die ganze Woche.
+    func toggleRoutine(_ r: Routine, on t0: String) {
         guard let uid = currentUID else { return }
-        let t0 = DateText.today()
         let ref = Self.routinesRef(uid).document(r.id)
         if r.isDoneNow(t0) {
             let ws = DateText.addDays(t0, -DateText.weekday(t0))
@@ -322,5 +324,44 @@ struct RoutineEditor: View {
             store.addRoutine(name: n, areaId: areaId, projectId: projectId, rhythm: rhythm, weekday: weekday)
         }
         dismiss()
+    }
+}
+
+
+/// Routine in einer Plan-Spalte: gestrichelte Kapsel mit ↻, Haken und Streak.
+struct PlanRoutineCard: View {
+    let store: TaskStore
+    let routine: Routine
+    let day: String
+    let onOpen: () -> Void
+
+    var body: some View {
+        let done = routine.isDoneNow(day)
+        let canCheck = day <= DateText.today()
+        let color = store.area(routine.areaId).map { Color(hex: $0.colorHex) } ?? Theme.accent
+        HStack(spacing: 8) {
+            Button {
+                if canCheck { store.toggleRoutine(routine, on: day) }
+            } label: {
+                Image(systemName: done ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(done ? color : .secondary)
+                    .opacity(canCheck ? 1 : 0.4)
+            }
+            .buttonStyle(.plain)
+            Text("↻").font(.small).foregroundStyle(color)
+            Text(routine.name)
+                .font(.small)
+                .strikethrough(done)
+                .foregroundStyle(done ? .secondary : .primary)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            let st = routine.streak(DateText.today())
+            if st > 1 { Text("🔥\(st)").font(.small.monospacedDigit()).foregroundStyle(.secondary) }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(color.opacity(0.06), in: Capsule())
+        .overlay(Capsule().strokeBorder(color.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+        .contentShape(Capsule())
+        .onTapGesture(perform: onOpen)
     }
 }
