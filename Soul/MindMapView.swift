@@ -20,12 +20,15 @@ struct MindMapView: View {
     @State private var creatingTask: TaskItem?
     @State private var editingTask: TaskItem?
     @State private var confirmReset = false
+    @State private var editingRoutine: Routine?
+    @State private var newRoutine: RoutinePreset?
 
     // Maße der Knoten
     static let colX: [CGFloat] = [24, 260, 520]
     static let areaSize = CGSize(width: 180, height: 56)
     static let projectSize = CGSize(width: 210, height: 46)
     static let taskSize = CGSize(width: 220, height: 32)
+    static let routineSize = CGSize(width: 210, height: 34)
     static let maxTasks = 4
 
     var body: some View {
@@ -71,6 +74,8 @@ struct MindMapView: View {
             TaskEditor(store: store, task: t, projects: store.activeProjects,
                        onSave: { store.update($0) }, onDelete: { store.delete(t) })
         }
+        .sheet(item: $editingRoutine) { r in RoutineEditor(store: store, routine: r) }
+        .sheet(item: $newRoutine) { p in RoutineEditor(store: store, presetArea: p.area, presetProject: p.project) }
         .confirmationDialog("Alle eigenen Positionen verwerfen und automatisch anordnen?", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("Neu anordnen") { store.resetMapLayout() }
         }
@@ -110,6 +115,7 @@ struct MindMapView: View {
             .gesture(dragGesture(n.id) { p in store.patchArea(a.id, ["mapX": p.x, "mapY": p.y]) })
             .contextMenu {
                 Button { newProjectArea = .some(a.id) } label: { Label("Projekt hinzufügen", systemImage: "plus") }
+                Button { newRoutine = RoutinePreset(area: a.id, project: nil) } label: { Label("Routine hinzufügen", systemImage: "arrow.triangle.2.circlepath") }
                 Button { editingArea = a } label: { Label("Bearbeiten", systemImage: "pencil") }
             }
         case .noArea:
@@ -134,6 +140,7 @@ struct MindMapView: View {
             .gesture(dragGesture(n.id) { pt in store.patchProject(p.id, ["mapX": pt.x, "mapY": pt.y]) })
             .contextMenu {
                 Button { var t = TaskItem(id: "", title: ""); t.projectId = p.id; creatingTask = t } label: { Label("Aufgabe hinzufügen", systemImage: "plus") }
+                Button { newRoutine = RoutinePreset(area: p.areaId, project: p.id) } label: { Label("Routine hinzufügen", systemImage: "arrow.triangle.2.circlepath") }
                 Button { editingProject = p } label: { Label("Bearbeiten", systemImage: "pencil") }
                 Menu {
                     ForEach(store.areas) { a in
@@ -156,6 +163,28 @@ struct MindMapView: View {
             .background(Theme.fieldBox, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .contentShape(Rectangle())
             .onTapGesture { editingTask = t }
+        case .routine(let r):
+            // Andere Form als Projekte: Kapsel, gestrichelt, mit ↻ und Streak
+            let color = store.project(r.projectId)?.color ?? store.area(r.areaId)?.color ?? Theme.accent
+            let done = r.isDoneNow(DateText.today())
+            HStack(spacing: 6) {
+                Image(systemName: done ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath")
+                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(color)
+                Text(r.name).font(.small.weight(.medium)).lineLimit(1)
+                Spacer(minLength: 0)
+                let st = r.streak()
+                if st > 0 { Text("🔥\(st)").font(.meta.monospacedDigit()).foregroundStyle(.secondary) }
+            }
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background(color.opacity(0.10), in: Capsule())
+            .overlay(Capsule().strokeBorder(color.opacity(0.7), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])))
+            .contentShape(Capsule())
+            .onTapGesture { editingRoutine = r }
+            .contextMenu {
+                Button { store.toggleRoutine(r) } label: { Label(done ? "Haken entfernen" : "Heute erledigt", systemImage: "checkmark") }
+                Button { editingRoutine = r } label: { Label("Bearbeiten", systemImage: "pencil") }
+            }
         case .more(let count, let p):
             Text("+ \(count) weitere").font(.meta).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -200,22 +229,35 @@ struct MindMapView: View {
         var groups: [(node: MapNode, color: Color, projects: [Project])] =
             store.areas.map { (MapNode(id: "a:" + $0.id, kind: .area($0), size: Self.areaSize), $0.color, store.projects(inArea: $0.id)) }
         let loose = store.projects(inArea: nil)
-        if !loose.isEmpty { groups.append((MapNode(id: "a:none", kind: .noArea, size: Self.areaSize), .secondary, loose)) }
+        if !loose.isEmpty || !store.routines(inArea: nil).isEmpty { groups.append((MapNode(id: "a:none", kind: .noArea, size: Self.areaSize), .secondary, loose)) }
 
         for g in groups {
             let top = y
-            if g.projects.isEmpty { y += Self.areaSize.height }
+            let areaRoutines: [Routine] = {
+                if case .area(let a) = g.node.kind { return store.routines(inArea: a.id) }
+                return store.routines(inArea: nil)
+            }()
+            if g.projects.isEmpty && areaRoutines.isEmpty { y += Self.areaSize.height }
             for p in g.projects {
                 let pid = "p:" + p.id
                 let open = showTasks ? store.tasks.filter { $0.projectId == p.id && !$0.isDone }.sorted { $0.sortKey < $1.sortKey } : []
                 let shown = Array(open.prefix(Self.maxTasks))
-                let rows = shown.count + (open.count > shown.count ? 1 : 0)
+                let projRoutines = store.routines(inProject: p.id)
+                let rows = projRoutines.count + shown.count + (open.count > shown.count ? 1 : 0)
                 let blockH = max(Self.projectSize.height, CGFloat(rows) * (Self.taskSize.height + 6) - 6)
                 auto[pid] = CGPoint(x: Self.colX[1], y: y + (blockH - Self.projectSize.height) / 2)
                 if let x = p.mapX, let yy = p.mapY { stored[pid] = CGPoint(x: x, y: yy) }
                 nodes.append(MapNode(id: pid, kind: .project(p), size: Self.projectSize))
                 links.append(MapLink(from: g.node.id, to: pid, color: g.color, thick: true))
                 var ty = y
+                for r in projRoutines {
+                    let rid = "r:" + r.id
+                    auto[rid] = CGPoint(x: Self.colX[2], y: ty)
+                    parentOf[rid] = pid
+                    nodes.append(MapNode(id: rid, kind: .routine(r), size: Self.taskSize))
+                    links.append(MapLink(from: pid, to: rid, color: p.color, thick: false))
+                    ty += Self.taskSize.height + 6
+                }
                 for t in shown {
                     let tid = "t:" + t.id
                     auto[tid] = CGPoint(x: Self.colX[2], y: ty)
@@ -232,7 +274,15 @@ struct MindMapView: View {
                 }
                 y += blockH + rowGap
             }
-            if !g.projects.isEmpty { y -= rowGap }
+            // Routinen des Bereichs unter seinen Projekten (eigene Form)
+            for r in areaRoutines {
+                let rid = "r:" + r.id
+                auto[rid] = CGPoint(x: Self.colX[1], y: y)
+                nodes.append(MapNode(id: rid, kind: .routine(r), size: Self.routineSize))
+                links.append(MapLink(from: g.node.id, to: rid, color: g.color, thick: false))
+                y += Self.routineSize.height + rowGap
+            }
+            if !g.projects.isEmpty || !areaRoutines.isEmpty { y -= rowGap }
             auto[g.node.id] = CGPoint(x: Self.colX[0], y: (top + y) / 2 - Self.areaSize.height / 2)
             if case .area(let a) = g.node.kind, let x = a.mapX, let yy = a.mapY { stored[g.node.id] = CGPoint(x: x, y: yy) }
             nodes.insert(g.node, at: 0)
@@ -258,7 +308,7 @@ struct MindMapView: View {
 }
 
 struct MapNode: Identifiable {
-    enum Kind { case area(Area), noArea, project(Project), task(TaskItem), more(Int, Project) }
+    enum Kind { case area(Area), noArea, project(Project), task(TaskItem), routine(Routine), more(Int, Project) }
     let id: String
     let kind: Kind
     let size: CGSize
@@ -279,4 +329,11 @@ struct MapLayout {
         if let drag, drag.id == id || parentOf[id] == drag.id { f = f.offsetBy(dx: drag.offset.width, dy: drag.offset.height) }
         return f
     }
+}
+
+/// Neue Routine aus der Mindmap: vorbelegter Bereich bzw. Projekt
+struct RoutinePreset: Identifiable {
+    let area: String?
+    let project: String?
+    var id: String { (area ?? "-") + "|" + (project ?? "-") }
 }

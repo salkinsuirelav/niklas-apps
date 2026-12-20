@@ -27,6 +27,8 @@ final class TaskStore {
     private(set) var projects: [Project] = []
     /// Bereiche (Areas) über den Projekten, z. B. Finance / Health / Social (Areas.swift)
     private(set) var areas: [Area] = []
+    /// Routinen (Routines.swift): wiederkehrend, mit Streak statt „erledigt“
+    private(set) var routines: [Routine] = []
     private(set) var entries: [TimeEntry] = []
 
     private var listener: ListenerRegistration?   // die Live-Verbindung (zum Beenden beim Abmelden)
@@ -88,6 +90,10 @@ final class TaskStore {
     func setAreas(_ new: [Area]) {
         let sorted = new.sorted { ($0.order, $0.createdAt) < ($1.order, $1.createdAt) }
         if sorted != areas { areas = sorted }
+    }
+    func setRoutines(_ new: [Routine]) {
+        let sorted = new.sorted { ($0.order, $0.createdAt) < ($1.order, $1.createdAt) }
+        if sorted != routines { routines = sorted }
     }
     func setEntries(_ new: [TimeEntry]) {
         entries = new
@@ -192,6 +198,7 @@ final class TaskStore {
         setTasks([])
         setProjects([])
         setAreas([])
+        setRoutines([])
         setEntries([])
         blocks = []
         aiBusy = []
@@ -213,6 +220,10 @@ final class TaskStore {
             base.collection("entries").addSnapshotListener { [weak self] snap, _ in
                 let items = snap?.documents.map { TimeEntry(id: $0.documentID, data: $0.data()) }
                 Task { @MainActor in if let items { self?.setEntries(items) } }
+            },
+            base.collection("routines").addSnapshotListener { [weak self] snap, _ in
+                let items = snap?.documents.map { Routine(id: $0.documentID, data: $0.data()) }
+                Task { @MainActor in if let items { self?.setRoutines(items) } }
             },
             base.collection("areas").addSnapshotListener { [weak self] snap, _ in
                 let items = snap?.documents.map { Area(id: $0.documentID, data: $0.data()) }

@@ -60,6 +60,8 @@ struct ProjectsView: View {
     @State private var creatingArea = false
     @State private var editingArea: Area?
     @State private var newInArea: String?? = nil
+    @State private var editingRoutine: Routine?
+    @State private var newRoutineArea: RoutinePreset?
     @AppStorage("projectsMode") private var mode = "list"     // "list" | "map"
     #if os(macOS)
     @Environment(MacRouter.self) private var router: MacRouter?
@@ -129,6 +131,7 @@ struct ProjectsView: View {
                     ForEach(store.areas) { a in
                         VStack(alignment: .leading, spacing: 10) {
                             areaHeader(a)
+                            routinesCard(store.routines.filter { $0.areaId == a.id })
                             let ps = store.projects(inArea: a.id)
                             if ps.isEmpty {
                                 Button { newInArea = .some(a.id) } label: {
@@ -173,8 +176,25 @@ struct ProjectsView: View {
         .sheet(isPresented: $creating) { ProjectEditor(store: store) }
         .sheet(isPresented: $creatingArea) { AreaEditor(store: store) }
         .sheet(item: $editingArea) { a in AreaEditor(store: store, area: a) }
+        .sheet(item: $editingRoutine) { r in RoutineEditor(store: store, routine: r) }
+        .sheet(item: $newRoutineArea) { p in RoutineEditor(store: store, presetArea: p.area) }
         .sheet(isPresented: Binding(get: { newInArea != nil }, set: { if !$0 { newInArea = nil } })) {
             ProjectEditor(store: store, presetArea: newInArea ?? nil)
+        }
+    }
+
+    /// Routinen eines Bereichs (inkl. der an seinen Projekten) – eigene Karte mit ↻, getrennt von den Projekten
+    @ViewBuilder func routinesCard(_ list: [Routine]) -> some View {
+        if !list.isEmpty {
+            let t0 = DateText.today()
+            VStack(spacing: 0) {
+                ForEach(Array(list.enumerated()), id: \.element.id) { i, r in
+                    if i > 0 { Divider() }
+                    RoutineRow(store: store, routine: r, day: t0) { editingRoutine = r }
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 4)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
         }
     }
 
@@ -193,6 +213,11 @@ struct ProjectsView: View {
                     .background(Theme.card, in: Circle())
             }
             .buttonStyle(.plain).help("Projekt in \(a.name) anlegen")
+            Button { newRoutineArea = RoutinePreset(area: a.id, project: nil) } label: {
+                Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 13, weight: .semibold)).frame(width: 30, height: 30)
+                    .background(Theme.card, in: Circle())
+            }
+            .buttonStyle(.plain).help("Routine in \(a.name) anlegen")
             Button { editingArea = a } label: {
                 Image(systemName: "pencil").font(.system(size: 13, weight: .semibold)).frame(width: 30, height: 30)
                     .background(Theme.card, in: Circle())
