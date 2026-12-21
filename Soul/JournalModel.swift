@@ -1,9 +1,13 @@
-// JournalModel.swift – Journal / Morning Check-In: Datenmodell + Speichern
+// JournalModel.swift – Journal: Morgen-Check-In, Abend-Reflexion, Notizen. Datenmodell + Speichern + Markdown
 //
 // Firestore: users/<ID>/journal/<YYYY-MM-DD>   (ein Dokument pro Tag, Dokument-ID = Datum)
-//   { date, mood 0–5, energy 0–5, sleep (Stunden), good, lesson, gratitude [3], focus, focusDone,
-//     wins [Körper, Geist, Seele], answer, done, doneAt, updatedAt }
-// 0 bei mood/energy heißt „noch nicht ausgefüllt“.
+//   Morgen: { date, mood 0–5, energy 0–5, sleep (Stunden), good, lesson, gratitude [3], focus, focusDone,
+//             wins [Körper, Geist, Seele], answer, done, doneAt }
+//   Abend:  { eveningMood 0–5, winsDone [3 Bool], highlight, drained, tomorrow, eveningDone, eveningDoneAt }
+//   Über den Tag: { notes }   (freier Text, Schnellnotizen werden als „- HH:mm Text“ angehängt)
+//   + updatedAt
+// 0 bei mood/energy heißt „noch nicht ausgefüllt“. focusDone gilt für die eine Sache DIESES Tages
+// (abends oder am nächsten Morgen beantwortet).
 
 import Foundation
 import FirebaseAuth
@@ -21,8 +25,18 @@ nonisolated struct JournalEntry: Equatable, Sendable {
     var focusDone: Bool?                  // am nächsten Morgen beantwortet: geschafft?
     var wins = ["", "", ""]               // Körper, Geist, Seele
     var answer = ""                       // Frage des Tages
-    var done = false
+    var done = false                      // Morgen-Check-In abgeschlossen
     var doneAt: Double?
+    // Abend
+    var eveningMood = 0
+    var winsDone = [false, false, false]
+    var highlight = ""                    // Highlight des Tages
+    var drained = ""                      // Was hat Energie gekostet?
+    var tomorrow = ""                     // Morgen wichtig (wird am nächsten Morgen als Vorschlag gezeigt)
+    var eveningDone = false
+    var eveningDoneAt: Double?
+    // Über den Tag
+    var notes = ""
 
     init(date: String) { self.date = date }
 
@@ -40,6 +54,15 @@ nonisolated struct JournalEntry: Equatable, Sendable {
         answer = d["answer"] as? String ?? ""
         done = d["done"] as? Bool ?? false
         doneAt = (d["doneAt"] as? NSNumber)?.doubleValue
+        eveningMood = (d["eveningMood"] as? NSNumber)?.intValue ?? 0
+        let wd = (d["winsDone"] as? [Any]) ?? []
+        winsDone = (0..<3).map { $0 < wd.count ? ((wd[$0] as? NSNumber)?.boolValue ?? false) : false }
+        highlight = d["highlight"] as? String ?? ""
+        drained = d["drained"] as? String ?? ""
+        tomorrow = d["tomorrow"] as? String ?? ""
+        eveningDone = d["eveningDone"] as? Bool ?? false
+        eveningDoneAt = (d["eveningDoneAt"] as? NSNumber)?.doubleValue
+        notes = d["notes"] as? String ?? ""
     }
 
     private static func three(_ v: Any?) -> [String] {
@@ -53,10 +76,13 @@ nonisolated struct JournalEntry: Equatable, Sendable {
             "good": good, "lesson": lesson, "gratitude": gratitude,
             "focus": focus, "focusDone": focusDone ?? NSNull(), "wins": wins, "answer": answer,
             "done": done, "doneAt": doneAt ?? NSNull(),
+            "eveningMood": eveningMood, "winsDone": winsDone, "highlight": highlight, "drained": drained,
+            "tomorrow": tomorrow, "eveningDone": eveningDone, "eveningDoneAt": eveningDoneAt ?? NSNull(),
+            "notes": notes,
         ]
     }
 
-    /// Wie viele der 5 Bausteine sind ausgefüllt? (für den Fortschrittsring)
+    /// Wie viele der 5 Morgen-Bausteine sind ausgefüllt?
     var steps: [Bool] {
         [
             mood > 0 && energy > 0,
@@ -66,7 +92,26 @@ nonisolated struct JournalEntry: Equatable, Sendable {
             !answer.isEmpty,
         ]
     }
-    var isEmpty: Bool { !steps.contains(true) && sleep == 0 }
+    /// Abend-Bausteine
+    var eveningSteps: [Bool] {
+        [
+            eveningMood > 0,
+            focusDone != nil || winsDone.contains(true),
+            !highlight.isEmpty,
+            !tomorrow.isEmpty || !drained.isEmpty,
+        ]
+    }
+    var hasMorning: Bool { steps.contains(true) || sleep > 0 || done }
+    var hasEvening: Bool { eveningSteps.contains(true) || eveningDone }
+    var hasNotes: Bool { !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var isEmpty: Bool { !hasMorning && !hasEvening && !hasNotes }
+    /// Stimmung für Kalender/Verlauf: morgens, sonst abends
+    var anyMood: Int { mood > 0 ? mood : eveningMood }
+    /// Eine Zeile Vorschau für Listen
+    var preview: String {
+        [highlight, focus, good, answer, notes].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }?.replacingOccurrences(of: "\n", with: " ") ?? ""
+    }
 }
 
 /// Stimmung: 1 = mies … 5 = super
@@ -122,6 +167,29 @@ final class JournalStore {
     }
 
     func entry(_ day: String) -> JournalEntry { entries[day] ?? JournalEntry(date: day) }
+
+    /// Schnellnotiz mit Uhrzeit an die Notizen des Tages hängen
+    func addNote(_ text: String, day: String = DateText.today()) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        var e = entry(day)
+        let line = "- \(DateText.timeString(from: Date())) \(t)"
+        let base = e.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        e.notes = base.isEmpty ? line : base + "\n" + line
+        save(e)
+    }
+
+    /// Ganzen Tag löschen (nach Rückfrage in der Oberfläche)
+    func delete(_ day: String) {
+        guard let r = ref() else { return }
+        entries[day] = nil
+        r.document(day).delete()
+    }
+
+    /// Einträge mit Inhalt im Zeitraum (beide Grenzen inklusive), älteste zuerst
+    func inRange(from a: String, to b: String) -> [JournalEntry] {
+        entries.values.filter { !$0.isEmpty && $0.date >= a && $0.date <= b }.sorted { $0.date < $1.date }
+    }
 
     func save(_ e: JournalEntry) {
         guard let r = ref() else { return }
