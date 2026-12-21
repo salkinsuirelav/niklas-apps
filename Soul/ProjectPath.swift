@@ -60,7 +60,7 @@ struct GoalHero: View {
         let habitRate = habits.isEmpty ? nil : habits.reduce(0, +) / Double(habits.count)
         let taskRate = open + done == 0 ? nil : Double(done) / Double(open + done)
 
-        HStack(alignment: .center, spacing: 20) {
+        HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
                 if let area {
                     HStack(spacing: 6) {
@@ -84,12 +84,16 @@ struct GoalHero: View {
             ProgressRing(value: habitRate, label: "Gewohnheiten", color: project.color)
             ProgressRing(value: taskRate, label: "Aufgaben", color: project.color.opacity(0.6))
         }
-        .padding(18)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            LinearGradient(colors: [project.color.opacity(0.14), project.color.opacity(0.04)], startPoint: .topLeading, endPoint: .bottomTrailing),
-            in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
-        )
+        // Karte wie alle anderen (Theme.card), darüber ein leichter Verlauf in Projektfarbe
+        .background {
+            ZStack {
+                Theme.card
+                LinearGradient(colors: [project.color.opacity(0.14), project.color.opacity(0.03)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        }
     }
 }
 
@@ -101,14 +105,14 @@ struct ProgressRing: View {
     var body: some View {
         VStack(spacing: 6) {
             ZStack {
-                Circle().stroke(color.opacity(0.15), lineWidth: 7)
+                Circle().stroke(color.opacity(0.15), lineWidth: 6)
                 Circle().trim(from: 0, to: value ?? 0)
-                    .stroke(color, style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                    .stroke(color, style: StrokeStyle(lineWidth: 6, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                 Text(value.map { "\(Int(($0 * 100).rounded())) %" } ?? "–")
                     .font(.system(size: 13, weight: .semibold).monospacedDigit())
             }
-            .frame(width: 62, height: 62)
+            .frame(width: 56, height: 56)
             Text(label).font(.meta).foregroundStyle(.secondary)
         }
     }
@@ -139,10 +143,16 @@ struct HabitsCard: View {
                 Text("Welche Routine bringt dich diesem Ziel jeden Tag näher? Leg sie hier an, dann siehst du, wie konstant du bist.")
                     .font(.small).foregroundStyle(.secondary)
             }
-            ForEach(list) { r in
-                HabitRow(store: store, routine: r, color: project.color)
-                    .contentShape(Rectangle())
-                    .onTapGesture { editing = r }
+            if !list.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(Array(list.enumerated()), id: \.element.id) { i, r in
+                        if i > 0 { Divider().padding(.leading, 30) }
+                        HabitRow(store: store, routine: r, color: project.color)
+                            .padding(.vertical, 10)
+                            .contentShape(Rectangle())
+                            .onTapGesture { editing = r }
+                    }
+                }
             }
         }
         .padding(16)
@@ -181,45 +191,46 @@ struct HabitRow: View {
                 }
                 .font(.meta).foregroundStyle(.secondary)
             }
-            .frame(minWidth: 120, alignment: .leading)
-            Spacer(minLength: 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
             HabitGrid(routine: routine, color: color)
         }
     }
 }
 
-/// 28 Kästchen, eine Spalte pro Woche (Mo oben), heute rechts unten. Voll = erledigt, hell = fällig, aber offen.
+/// Letzte Tage als Kästchen in EINER Reihe (links alt, rechts heute). Voll = erledigt, hell = fällig, aber offen.
+/// Mac 28 Tage, iPhone 14 Tage (Platz).
 struct HabitGrid: View {
     let routine: Routine
     let color: Color
+    #if os(macOS)
+    static let days = 28
+    #else
+    static let days = 14
+    #endif
 
     var body: some View {
         let today = DateText.today()
-        let ws = TaskStore.weekStart(today)
         HStack(spacing: 3) {
-            ForEach(0..<4, id: \.self) { col in
-                let week = DateText.addDays(ws, -7 * (3 - col))
-                VStack(spacing: 3) {
-                    ForEach(0..<7, id: \.self) { row in
-                        let d = DateText.addDays(week, row)
-                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                            .fill(fill(d, today: today))
-                            .frame(width: 11, height: 11)
-                            .overlay {
-                                if d == today { RoundedRectangle(cornerRadius: 2.5).strokeBorder(Color.primary.opacity(0.5), lineWidth: 1) }
-                            }
+            ForEach(0..<Self.days, id: \.self) { i in
+                let d = DateText.addDays(today, -(Self.days - 1 - i))
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(fill(d, today: today))
+                    .frame(width: 12, height: 12)
+                    .overlay {
+                        if d == today { RoundedRectangle(cornerRadius: 3).strokeBorder(Color.primary.opacity(0.45), lineWidth: 1) }
                     }
-                }
+                    // Wochenanfang (Montag) etwas absetzen, damit man die Wochen erkennt
+                    .padding(.leading, DateText.weekday(d) == 0 && i > 0 ? 4 : 0)
             }
         }
-        .help("Letzte 4 Wochen, Mo oben")
+        .help("Letzte \(Self.days) Tage, rechts = heute")
     }
 
     func fill(_ d: String, today: String) -> Color {
-        if d > today || d < routine.createdDay { return Color.primary.opacity(0.04) }
+        if d > today || d < routine.createdDay { return Color.primary.opacity(0.05) }
         if routine.isDone(on: d) { return color }
         let due = routine.rhythm == "weekly" ? DateText.weekday(d) == routine.weekday && !routine.doneInWeek(of: d) : routine.naturallyOn(d)
-        return due ? color.opacity(0.18) : Color.primary.opacity(0.06)
+        return due ? color.opacity(0.2) : Color.primary.opacity(0.07)
     }
 }
 
@@ -240,12 +251,18 @@ struct WeeklyHoursCard: View {
             return Week(id: w, label: label, hours: ms / 3_600_000, current: i == 0)
         }
         let avg = weeks.dropLast().map(\.hours).reduce(0, +) / 7
+        let empty = weeks.allSatisfy { $0.hours == 0 }
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Zeit pro Woche").font(.cardHeading)
                 Spacer()
-                Text("Ø " + String(format: "%.1f h", avg)).font(.meta.monospacedDigit()).foregroundStyle(.secondary)
+                Text("Ø " + Fmt.hours(avg * 3_600_000)).font(.meta.monospacedDigit()).foregroundStyle(.secondary)
             }
+            if empty {
+                Text("Noch keine Zeit erfasst. Starte den Timer bei einer Aufgabe oder Gewohnheit dieses Projekts.")
+                    .font(.small).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 80, alignment: .leading)
+            } else {
             Chart(weeks) { w in
                 BarMark(x: .value("Woche", w.label), y: .value("Stunden", w.hours))
                     .foregroundStyle(w.current ? project.color : project.color.opacity(0.45))
@@ -256,8 +273,10 @@ struct WeeklyHoursCard: View {
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                 }
             }
-            .chartYAxis { AxisMarks(position: .leading) { _ in AxisGridLine(); AxisValueLabel() } }
+            .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { _ in AxisGridLine(); AxisValueLabel() } }
+            .chartXAxis { AxisMarks { _ in AxisValueLabel().font(.system(size: 10)) } }
             .frame(height: 120)
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)

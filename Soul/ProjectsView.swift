@@ -498,21 +498,15 @@ struct ProjectDetailView: View {
     #if os(macOS)
     func macDetail(_ p: Project, open: [TaskItem], done: [TaskItem], ws: String) -> some View {
         VStack(alignment: .leading, spacing: 20) {
-            HStack(spacing: 12) {
+            HStack(spacing: 20) {
                 statBox("Stunden gesamt", Fmt.hours(store.projectMs(p.id)))
                 statBox("Diese Woche", Fmt.hours(store.projectMs(p.id, from: ws, to: DateText.addDays(ws, 7))))
                 statBox("Aufgaben", "\(open.count)", small: "offen · \(done.count) erledigt")
             }
-            // Weg zum Ziel: Ziel + Ringe, daneben Stunden pro Woche
-            HStack(alignment: .top, spacing: 20) {
-                GoalHero(store: store, project: p, open: open.count, done: done.count)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                WeeklyHoursCard(store: store, project: p)
-                    .frame(width: 360)
-            }
-            .fixedSize(horizontal: false, vertical: true)
+            // Zwei feste Spalten: links Ziel → Gewohnheiten → Aufgaben, rechts Zeit pro Woche → Projekt-Panel
             HStack(alignment: .top, spacing: 20) {
                 VStack(alignment: .leading, spacing: Gap.item) {
+                    GoalHero(store: store, project: p, open: open.count, done: done.count).padding(.bottom, 12)
                     HabitsCard(store: store, project: p).padding(.bottom, 12)
                     HStack(spacing: 8) {
                         Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
@@ -546,8 +540,11 @@ struct ProjectDetailView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .topLeading)
-                ProjectSidePanel(store: store, project: p)
-                    .frame(width: 320)
+                VStack(spacing: 20) {
+                    WeeklyHoursCard(store: store, project: p)
+                    ProjectSidePanel(store: store, project: p)
+                }
+                .frame(width: 320)
             }
         }
         .padding(.horizontal, Gap.page).padding(.bottom, Gap.page)
