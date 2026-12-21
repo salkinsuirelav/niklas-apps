@@ -1,19 +1,20 @@
-// ContentView.swift – Login oder die App mit den vier Tabs: Training · Ernährung · Verlauf · Mehr
+// ContentView.swift – Login oder die App mit fünf Tabs: Übersicht · Training · Ernährung · Coach · Mehr (Verlauf + Einstellungen)
 //
 // UIState hält, was in der PWA im Objekt `ui` steht: aktueller Tab, gewählter Tag, Verlauf-Ansicht …
 // Training und Ernährung teilen sich den Tag (wie ui.date in der PWA).
 
 import SwiftUI
 
-enum AppTab: Hashable { case train, food, history, more }
+enum AppTab: Hashable { case overview, train, food, coach, more }
 
 @MainActor
 @Observable
 final class UIState {
-    var tab: AppTab = .train
+    var tab: AppTab = .overview
     var trainSeg = "train"           // Training | Pläne
     var date = Day.today()
     var histMode = "cal"             // Kalender | Übungen | Trainingstage
+    var moreSeg = "history"          // Mehr: Verlauf | Einstellungen
     var historyPath: [String] = []   // geöffnete Übung (Detail)
     var plansPath: [String] = []     // geöffneter Plan
     var calMonth = String(Day.today().prefix(7))
@@ -27,7 +28,8 @@ final class UIState {
     /// Übungs-Verlauf öffnen (aus dem Training)
     func openDetail(_ exId: String) {
         historyPath = [exId]
-        tab = .history
+        moreSeg = "history"
+        tab = .more
     }
 }
 
@@ -51,17 +53,20 @@ struct ContentView: View {
 
     private var tabs: some View {
         TabView(selection: $ui.tab) {
+            Tab("Übersicht", systemImage: "circle.circle", value: AppTab.overview) {
+                OverviewView()
+            }
             Tab("Training", systemImage: "dumbbell", value: AppTab.train) {
                 TrainingTab()
             }
             Tab("Ernährung", systemImage: "fork.knife", value: AppTab.food) {
                 FoodView()
             }
-            Tab("Verlauf", systemImage: "chart.xyaxis.line", value: AppTab.history) {
-                HistoryView()
+            Tab("Coach", systemImage: "sparkles", value: AppTab.coach) {
+                CoachView()
             }
             Tab("Mehr", systemImage: "ellipsis", value: AppTab.more) {
-                MoreView()
+                MoreTab()
             }
         }
         .onAppear { store.startListening() }

@@ -1,30 +1,52 @@
-// HistoryView.swift – Tab „Verlauf“: Kalender (alle Sportarten), Übungen mit Fortschritt, Trainingstage
+// HistoryView.swift – Mehr → Verlauf: Kalender (alle Sportarten), Übungen mit Fortschritt, Trainingstage
 // (historyView, calendarView, sportDaySheet, exDetailView aus gym/app.js)
 
 import SwiftUI
 import Charts
 
-struct HistoryView: View {
-    @Environment(PulseStore.self) private var store
+/// Tab „Mehr“: oben Verlauf | Einstellungen, ein gemeinsamer NavigationStack (Übungs-Detail, Whoop …)
+struct MoreTab: View {
     @Environment(UIState.self) private var ui
 
     var body: some View {
         @Bindable var ui = ui
         NavigationStack(path: $ui.historyPath) {
-            Page {
-                TopHeader(title: "Verlauf")
-                Seg(options: [("cal", "Kalender"), ("ex", "Übungen"), ("days", "Tage"), ("weight", "Gewicht")], selection: $ui.histMode)
-                Group {
-                    switch ui.histMode {
-                    case "cal": SportCalendar()
-                    case "days": TrainingDays()
-                    case "weight": WeightHistory()
-                    default: ExerciseList()
-                    }
-                }
-                .padding(.top, 4)
+            Group {
+                if ui.moreSeg == "settings" { MoreView() } else { HistoryView() }
             }
             .navigationDestination(for: String.self) { id in ExerciseDetail(exId: id) }
+        }
+    }
+}
+
+/// Verlauf | Einstellungen
+struct MoreSeg: View {
+    @Environment(UIState.self) private var ui
+    var body: some View {
+        @Bindable var ui = ui
+        Seg(options: [("history", "Verlauf"), ("settings", "Einstellungen")], selection: $ui.moreSeg)
+            .padding(.top, 6)
+    }
+}
+
+struct HistoryView: View {
+    @Environment(UIState.self) private var ui
+
+    var body: some View {
+        @Bindable var ui = ui
+        Page {
+            MoreSeg()
+            TopHeader(title: "Verlauf")
+            Seg(options: [("cal", "Kalender"), ("ex", "Übungen"), ("days", "Tage"), ("weight", "Gewicht")], selection: $ui.histMode)
+            Group {
+                switch ui.histMode {
+                case "cal": SportCalendar()
+                case "days": TrainingDays()
+                case "weight": WeightHistory()
+                default: ExerciseList()
+                }
+            }
+            .padding(.top, 4)
         }
     }
 }
