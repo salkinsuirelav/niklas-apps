@@ -97,7 +97,8 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     var state: State = .idle
     var bpm: Int? = nil
     var bpmAt: Date? = nil
-    var battery: Int? = nil
+    /// letzter bekannter Akkustand, bleibt nach dem Trennen gespeichert (Übersicht zeigt ihn immer)
+    var battery: Int? = UserDefaults.standard.object(forKey: "whoop.battery") as? Int
     var firmware: String? = nil
     var model: String? = nil
     var name: String? = nil
@@ -171,7 +172,7 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         disconnect()
         UserDefaults.standard.removeObject(forKey: Self.savedKey)
         peripheral = nil
-        name = nil; firmware = nil; model = nil; battery = nil; generation = nil; bpm = nil
+        name = nil; firmware = nil; model = nil; battery = nil; UserDefaults.standard.removeObject(forKey: "whoop.battery"); generation = nil; bpm = nil
     }
 
     private func startIfReady() {
@@ -358,7 +359,9 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         switch uuid {
         case WhoopProto.hrChar:   // Standard-Puls: Flags-Bit 0 → 16 Bit
             if b.count >= 2 { setBPM(b[0] & 1 == 0 ? Int(b[1]) : (b.count >= 3 ? Int(b[1]) | Int(b[2]) << 8 : 0)) }
-        case WhoopProto.batteryChar: battery = Int(b[0])
+        case WhoopProto.batteryChar:
+            battery = Int(b[0])
+            UserDefaults.standard.set(Int(b[0]), forKey: "whoop.battery")
         case WhoopProto.firmwareChar: firmware = String(decoding: b, as: UTF8.self).trimmingCharacters(in: .controlCharacters)
         case WhoopProto.modelChar: model = String(decoding: b, as: UTF8.self).trimmingCharacters(in: .controlCharacters)
         default:
