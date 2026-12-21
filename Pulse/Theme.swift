@@ -245,7 +245,7 @@ struct UnitField: View {
             TextField(placeholder, text: $text)
                 .keyboardType(decimal ? .decimalPad : .numberPad)
                 .font(.system(size: 17, weight: .medium).monospacedDigit())
-            Text(unit).font(.system(size: 13)).foregroundStyle(Theme.muted)
+            Text(unit).font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1).fixedSize()
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
         .background(Theme.glassFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))

@@ -31,6 +31,7 @@ final class PulseStore {
     var toast: Toast? = nil
     /// zuletzt hinzugefügter Satz / Eintrag – kurz hervorheben (wie flash() in der PWA)
     var flashId: String? = nil
+    var rest: RestState? = nil                                   // laufende Satzpause (Rest.swift)
 
     // MARK: Rohdaten (nur über apply… setzen)
     private(set) var exercisesById: [String: Exercise] = [:]
