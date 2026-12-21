@@ -125,3 +125,16 @@ struct RestBar: View {
         }
     }
 }
+
+/// Ohne diesen Delegate zeigt iOS Mitteilungen NICHT an, solange Pulse im Vordergrund offen ist.
+/// So kommt „Pause vorbei“ auch als Banner mit Ton, wenn du gerade in der App bist.
+final class RestNotifications: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = RestNotifications()
+
+    func install() { UNUserNotificationCenter.current().delegate = self }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .list, .sound]
+    }
+}
