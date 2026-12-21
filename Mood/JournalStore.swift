@@ -197,6 +197,14 @@ final class JournalStore {
             return out
         }
 
+        /// Netto = Brutto (pnlUsd) minus Gebühren. Der ATAS-Indikator liefert `fees` negativ und rechnet
+        /// `netUsd` als pnlUsd − fees, also Brutto PLUS Gebühren. Darum hier selbst aus Brutto rechnen.
+        func net(_ d: Doc) -> Double {
+            let fees = abs(num(d["fees"]) ?? 0)
+            if let gross = num(d["pnlUsd"]) { return gross - fees }
+            return num(d["netUsd"]) ?? 0
+        }
+
         guard fm.fileExists(atPath: folder.path) else { throw CocoaError(.fileNoSuchFile) }
         var trades: [Trade] = []
         for u in files("trades") {
@@ -210,7 +218,7 @@ final class JournalStore {
                 qty: num(d["qty"]) ?? 0, entry: num(d["entry"]) ?? 0, exit: num(d["exit"]) ?? 0,
                 dateNy: d["dateNy"] as? String ?? String(u.lastPathComponent.prefix(10)),
                 timeNy: d["timeNy"] as? String ?? "",
-                points: num(d["points"]) ?? 0, netUsd: num(d["netUsd"]) ?? num(d["pnlUsd"]) ?? 0,
+                points: num(d["points"]) ?? 0, netUsd: net(d),
                 r: num(d["r"]), stop: num(d["stop"]), mae: num(d["mae"]), mfe: num(d["mfe"]),
                 minSinceOpen: num(d["minSinceOpen"]),
                 vwapSide: ctx["vwapSide"] as? String, rangePos: num(ctx["rangePos"]),
