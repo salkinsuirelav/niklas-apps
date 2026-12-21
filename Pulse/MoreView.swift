@@ -1,4 +1,4 @@
-// MoreView.swift – Tab „Mehr“: Sync, Geräte & Versionen, Trainings-Timer-Projekt, Design, Ernährungsziele, Claude-Helfer, Übungen
+// MoreView.swift – Tab „Mehr“: Sync, Whoop, Geräte & Versionen, Trainings-Timer-Projekt, Design, Ernährungsziele, Claude-Helfer, Übungen
 // (settingsView aus gym/app.js)
 
 import SwiftUI
@@ -21,6 +21,18 @@ struct MoreView: View {
                         .font(.system(size: 14)).foregroundStyle(Theme.muted)
                     if let e = store.error { Text(e).font(.system(size: 14)).foregroundStyle(Theme.danger) }
                     Button("Abmelden") { store.logout() }.buttonStyle(.pill)
+                }
+
+                section("Whoop") {
+                    NavigationLink { WhoopView() } label: {
+                        HStack {
+                            Image(systemName: "heart.text.square").foregroundStyle(Theme.accent)
+                            Text("Band & Live-Puls").foregroundStyle(Theme.text)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.muted)
+                        }
+                        .font(.system(size: 15))
+                    }
                 }
 
                 section("Trainings-Timer") {

@@ -237,6 +237,7 @@
         "ENABLE_PREVIEWS": "YES",
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_KEY_CFBundleDisplayName": "Pulse",
+        "INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription": "Pulse verbindet sich per Bluetooth mit deinem Whoop-Band, um Puls und weitere Daten direkt auszulesen.",
         "INFOPLIST_KEY_NSCameraUsageDescription": "Pulse nutzt die Kamera, um Barcodes von Lebensmitteln zu scannen und Fotos für Claude aufzunehmen.",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation": "YES",
         "INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents": "YES",
