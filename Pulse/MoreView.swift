@@ -1,4 +1,4 @@
-// MoreView.swift – Tab „Mehr“: Sync, Whoop, Geräte & Versionen, Trainings-Timer-Projekt, Design, Ernährungsziele, Claude-Helfer, Übungen
+// MoreView.swift – Mehr → Einstellungen: Sync, Whoop, Geräte & Versionen, Trainings-Timer-Projekt, Design, Ernährungsziele, Claude-Helfer, Übungen
 // (settingsView aus gym/app.js)
 
 import SwiftUI
@@ -12,9 +12,9 @@ struct MoreView: View {
     @FocusState private var goalFocus: String?
 
     var body: some View {
-        NavigationStack {
-            Page {
-                TopHeader(title: "Mehr")
+        Page {
+                MoreSeg()
+                TopHeader(title: "Einstellungen")
 
                 section("Sync") {
                     Text((store.online ? "Synchronisiert" : "Offline – wird später hochgeladen") + (store.userEmail.map { " · \($0)" } ?? ""))
@@ -95,7 +95,6 @@ struct MoreView: View {
 
                 Text("Pulse · Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")")
                     .font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity)
-            }
         }
         .onAppear { loadGoals() }
         .onChange(of: store.goals) { loadGoals() }

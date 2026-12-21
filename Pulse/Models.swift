@@ -9,7 +9,7 @@
 //   nut_foods      { id, name, brand, code, kcal, p, c, f (pro 100), serving, unit, src, lastUsed, uses }
 //   nut_log        { id, date, meal, foodId, name, brand, unit, per { kcal, p, c, f }, g, t }
 //   nut_weight     { id = Datum, kg }
-//   jobs           { type 'nutrition', prompt, image, text, status, result, error, meal, date }
+//   jobs           { type 'nutrition' | 'coach', prompt, image, text, status, result, error, meal, date }
 //   tasks / entries / projects: nur das, was der Trainings-Timer braucht
 //
 // Jede Struktur hat init(id:data:) – das übersetzt ein Firestore-Dokument ([String: Any]) in Swift.

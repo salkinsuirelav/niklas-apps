@@ -44,6 +44,7 @@ final class PulseStore {
     private(set) var log: [LogEntry] = []
     private(set) var weights: [Weight] = []
     private(set) var jobs: [Job] = []
+    private(set) var coachJobs: [Job] = []                       // Coach-Chat (Coach.swift), alt → neu
     private(set) var helper: HelperInfo? = nil
     private(set) var tasks: [String: TaskLite] = [:]
     private(set) var entries: [Entry] = []
@@ -88,7 +89,7 @@ final class PulseStore {
         try? Auth.auth().signOut()
         userEmail = nil
         exercisesById = [:]; sets = []; days = [:]; plans = []; activities = []; foods = [:]; log = []
-        weights = []; jobs = []; tasks = [:]; entries = []; projects = []; helper = nil
+        weights = []; jobs = []; coachJobs = []; tasks = [:]; entries = []; projects = []; helper = nil
         rebuildGym(); rebuildNutrition()
     }
 
@@ -130,7 +131,11 @@ final class PulseStore {
         listen("nut_foods") { s, d in s.foods = Dictionary(d.map { ($0.0, Food(id: $0.0, data: $0.1)) }, uniquingKeysWith: { a, _ in a }) }
         listen("nut_log") { s, d in s.log = d.map { LogEntry(id: $0.0, data: $0.1) }; s.rebuildNutrition() }
         listen("nut_weight") { s, d in s.weights = d.map { Weight(id: $0.0, data: $0.1) }.sorted { $0.id < $1.id } }
-        listen("jobs") { s, d in s.jobs = d.map { Job(id: $0.0, data: $0.1) }.filter { $0.type == "nutrition" }.sorted { $0.createdAt < $1.createdAt } }
+        listen("jobs") { s, d in
+            let all = d.map { Job(id: $0.0, data: $0.1) }.sorted { $0.createdAt < $1.createdAt }
+            s.jobs = all.filter { $0.type == "nutrition" }
+            s.coachJobs = all.filter { $0.type == "coach" }
+        }
         listen("meta") { s, d in s.helper = d.first { $0.0 == "helper" }.map { HelperInfo($0.1) } }
         listen("tasks") { s, d in s.tasks = Dictionary(d.map { ($0.0, TaskLite(id: $0.0, data: $0.1)) }, uniquingKeysWith: { a, _ in a }) }
         listen("entries") { s, d in s.entries = d.map { Entry(id: $0.0, data: $0.1) }; PulseWidgetSync.push(s) }

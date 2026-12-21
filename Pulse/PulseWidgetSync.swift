@@ -39,7 +39,8 @@ enum PulseWidgetSync {
         WidgetCenter.shared.reloadTimelines(ofKind: kind)
     }
 
-    private static func level(_ store: PulseStore, _ d: String) -> Int {
+    /// Stufe 0–4 eines Tages (auch für die Übersicht)
+    static func level(_ store: PulseStore, _ d: String) -> Int {
         let acts = store.activitiesOf(d).filter { $0.type != "sex" }
         let gymSets = store.setsOfDay(d).count
         let gym = gymSets > 0 || !store.gymEntries(d).isEmpty
