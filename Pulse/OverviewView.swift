@@ -57,6 +57,8 @@ struct OverviewView: View {
             }
             .navigationDestination(for: String.self) { _ in WhoopView() }
         }
+        // Gekoppeltes Band beim Öffnen verbinden → Akku + Puls sind aktuell
+        .onAppear { if band.hasSavedBand && band.state == .idle { band.connect() } }
     }
 
     // MARK: Kopf
@@ -72,9 +74,12 @@ struct OverviewView: View {
                 NavigationLink(value: "whoop") {
                     HStack(spacing: 6) {
                         Image(systemName: batterySymbol)
+                            .foregroundStyle((band.battery ?? 100) <= 20 ? Theme.ringRed : Theme.text)
                         Text(band.battery.map { "\($0) %" } ?? "Whoop").monospacedDigit()
+                        if band.state == .connected { Circle().fill(Theme.ringGreen).frame(width: 6, height: 6) }
                     }
                     .font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                    .opacity(band.state == .connected ? 1 : 0.7)
                     .padding(.horizontal, 14).frame(height: 40)
                     .background(Theme.glassFill, in: Capsule())
                     .overlay(Capsule().strokeBorder(Theme.glassLine))
@@ -100,7 +105,7 @@ struct OverviewView: View {
 
     private var batterySymbol: String {
         guard let b = band.battery else { return "applewatch" }
-        return b > 75 ? "battery.100" : b > 50 ? "battery.75" : b > 25 ? "battery.50" : "battery.25"
+        return b > 87 ? "battery.100percent" : b > 62 ? "battery.75percent" : b > 37 ? "battery.50percent" : b > 12 ? "battery.25percent" : "battery.0percent"
     }
 
     private var bandStatus: String {
