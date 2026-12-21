@@ -45,9 +45,11 @@ struct Exercise: Identifiable, Equatable {
     var name: String
     var archived: Bool
     var kind: Kind?
+    var rest: Int?          // eigene Satzpause in Sekunden (0 = keine), nil = Empfehlung
     init(id: String, data d: [String: Any]) {
         self.id = id
         name = d["name"] as? String ?? "?"
+        rest = (d["rest"] as? NSNumber)?.intValue
         archived = d["archived"] as? Bool ?? false
         kind = (d["kind"] as? String).flatMap(Kind.init(rawValue:))
     }
@@ -80,10 +82,12 @@ struct GymDay: Equatable {
     var exIds: [String]
     var planId: String?
     var taskId: String?
+    var alt: [String: String]       // getauschte Übung → ursprüngliche Planübung (Alternatives.swift)
     var createdAt: Double
     init(id: String, data d: [String: Any]) {
         self.id = id
         exIds = d["exIds"] as? [String] ?? []
+        alt = d["alt"] as? [String: String] ?? [:]
         planId = d["planId"] as? String
         taskId = d["taskId"] as? String
         createdAt = dbl(d["createdAt"]) ?? 0

@@ -76,6 +76,7 @@ extension PulseStore {
     func targetOf(_ date: String, _ exId: String) -> PlanItem? {
         guard let items = planOfDate(date)?.items else { return nil }
         if let t = items.first(where: { $0.exId == exId }) { return t }
+        if let orig = days[date]?.alt[exId], let t = items.first(where: { $0.exId == orig }) { return t }   // Ersatzübung
         // Gleiche Übung, aber andere ID (z. B. doppelt angelegt): über den Namen finden
         let n = Search.norm(exName(exId))
         return items.first { Search.norm(exName($0.exId)) == n }
@@ -150,7 +151,7 @@ extension PulseStore {
         create("gym_sets", id, set)
         if !(days[date]?.exIds.contains(exId) ?? false) {
             var ids = exIdsOfDay(date)
-            if !ids.contains(exId) { ids.append(exId) }
+            if !ids.contains(exId) { ids.insert(exId, at: 0) }
             saveDay(date, exIds: ids)
         }
         if kind == .weight, hadSets, let w = set["w"] as? Double, let r = set["r"] as? Double, e1rm(w, r) > before {
@@ -168,7 +169,7 @@ extension PulseStore {
 
     func addToDay(_ date: String, _ exId: String) {
         let ids = exIdsOfDay(date)
-        if !ids.contains(exId) { saveDay(date, exIds: ids + [exId]) }
+        if !ids.contains(exId) { saveDay(date, exIds: [exId] + ids) }   // neueste oben
     }
     func moveEx(_ date: String, _ exId: String, _ dir: Int) {
         var ids = exIdsOfDay(date)

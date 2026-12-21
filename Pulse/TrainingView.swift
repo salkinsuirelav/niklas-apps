@@ -66,14 +66,7 @@ struct TrainingView: View {
                 }
                 .buttonStyle(PressScale(scale: 0.97))
 
-                ForEach(ids, id: \.self) { id in
-                    ExerciseCard(exId: id, date: d, onReorder: { showReorder = true }).id(d + id)
-                }
-                if ids.isEmpty {
-                    EmptyHint(symbol: "dumbbell", text: store.plans.isEmpty
-                              ? "Füge Übungen hinzu – oder leg oben unter „Pläne“ eine Vorlage pro Wochentag an."
-                              : "Wähle oben einen Plan oder füge einzelne Übungen hinzu.")
-                }
+                // Oben, damit neue Übungen (stehen ganz oben) ohne Scrollen erreichbar sind
                 HStack(spacing: 10) {
                     Button { showPicker = true } label: { Label("Übung hinzufügen", systemImage: "plus") }
                         .buttonStyle(.pill(primary: true, wide: true))
@@ -81,6 +74,15 @@ struct TrainingView: View {
                         Button { showReorder = true } label: { Label("Sortieren", systemImage: "arrow.up.arrow.down") }
                             .buttonStyle(.pill())
                     }
+                }
+                if ids.isEmpty {
+                    EmptyHint(symbol: "dumbbell", text: store.plans.isEmpty
+                              ? "Füge Übungen hinzu – oder leg oben unter „Pläne“ eine Vorlage pro Wochentag an."
+                              : "Wähle oben einen Plan oder füge einzelne Übungen hinzu.")
+                }
+                let order = doneOrder(d)
+                ForEach(ids, id: \.self) { id in
+                    ExerciseCard(exId: id, date: d, number: order[id], onReorder: { showReorder = true }).id(d + id)
                 }
             }
             .id(d)
@@ -96,6 +98,7 @@ struct TrainingView: View {
                 showPicker = false
             }
         }
+        .safeAreaInset(edge: .bottom) { RestBar().animation(.snappy, value: store.rest) }
         .sheet(isPresented: $showPlans) { PlanChooser(date: d) }
         .sheet(isPresented: $showReorder) {
             ReorderSheet(title: "Reihenfolge", rows: ids.enumerated().map { i, id in
@@ -105,6 +108,13 @@ struct TrainingView: View {
                 store.saveDay(d, exIds: order.map { ids[$0] })
             }
         }
+    }
+
+    /// Reihenfolge, in der die Übungen gemacht wurden (nach dem ersten Satz): exId → 1, 2, 3 …
+    private func doneOrder(_ d: String) -> [String: Int] {
+        var out: [String: Int] = [:]
+        for s in store.setsOfDay(d).sorted(by: { $0.t < $1.t }) where out[s.exId] == nil { out[s.exId] = out.count + 1 }
+        return out
     }
 
     private func go(_ n: Int) {
@@ -190,10 +200,12 @@ struct ExerciseCard: View {
     @Environment(UIState.self) private var ui
     let exId: String
     let date: String
+    var number: Int? = nil              // als wievielte Übung gemacht (nil = noch kein Satz)
     var onReorder: () -> Void = {}
     @State private var values: [String: String] = [:]
     @State private var confirmRemove = false
     @State private var renaming = false
+    @State private var showAlternatives = false
     @State private var newName = ""
     @FocusState private var focus: String?
 
@@ -209,6 +221,10 @@ struct ExerciseCard: View {
 
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
+                if let number {
+                    Text("\(number)").font(.system(size: 13, weight: .heavy).monospacedDigit()).foregroundStyle(.white)
+                        .frame(width: 24, height: 24).background(Theme.accent, in: Circle())
+                }
                 Button { ui.openDetail(exId) } label: {
                     Text(store.exName(exId)).font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.text).multilineTextAlignment(.leading)
                 }
@@ -223,7 +239,8 @@ struct ExerciseCard: View {
                 }
                 menu
             }
-            Text(last.map { "Letztes Mal (\(Day.label($0.date))): \(store.setsLine($0.sets))" } ?? "Erstes Mal – viel Erfolg!")
+            (Text(last.map { "Letztes Mal (\(Day.label($0.date))): \(store.setsLine($0.sets))" } ?? "Erstes Mal – viel Erfolg!")
+             + Text(store.restOf(exId).map { " · Pause \(Num.clock(Double($0) * 1000))" } ?? ""))
                 .font(.system(size: 13)).foregroundStyle(Theme.muted)
                 .padding(.top, 2).padding(.bottom, 8)
 
@@ -242,8 +259,9 @@ struct ExerciseCard: View {
                               unit: f.key == "lvl" ? store.lvlLabel(exId) : f.unit, decimal: f.decimal)
                         .focused($focus, equals: f.key)
                 }
-                Button { add() } label: { Label(cardio ? "Eintrag" : "Satz", systemImage: "plus") }
+                Button { add() } label: { Label(cardio ? "Eintrag" : "Satz", systemImage: "plus").lineLimit(1) }
                     .buttonStyle(.pill(primary: true))
+                    .fixedSize()   // nie abschneiden, die Felder geben Platz ab
             }
         }
         .card(tint: done ? Theme.accent.opacity(0.08) : nil)
@@ -252,6 +270,7 @@ struct ExerciseCard: View {
         .confirmationDialog("\(sets.count) Sätze dieser Übung werden gelöscht. Sicher?", isPresented: $confirmRemove, titleVisibility: .visible) {
             Button("Entfernen", role: .destructive) { store.removeEx(date, exId) }
         }
+        .sheet(isPresented: $showAlternatives) { AlternativesSheet(exId: exId, date: date) }
         .alert("Übung umbenennen", isPresented: $renaming) {
             TextField("Name", text: $newName)
             Button("Speichern") { let n = newName.trimmingCharacters(in: .whitespaces); if !n.isEmpty { store.renameExercise(exId, n) } }
@@ -267,8 +286,10 @@ struct ExerciseCard: View {
                 Button { onReorder() } label: { Label("Reihenfolge ändern", systemImage: "arrow.up.arrow.down") }
                 if i > 0 { Button { store.moveEx(date, exId, -i) } label: { Label("Ganz nach oben", systemImage: "arrow.up.to.line") } }
             }
+            Button { showAlternatives = true } label: { Label("Alternativen anzeigen", systemImage: "arrow.triangle.swap") }
             Button { ui.openDetail(exId) } label: { Label("Verlauf ansehen", systemImage: "chart.xyaxis.line") }
             Button { newName = store.exName(exId); renaming = true } label: { Label("Umbenennen", systemImage: "pencil") }
+            if store.kindOf(exId) != .cardio { restMenu }
             Section("Erfassen als") {
                 ForEach(Kind.allCases, id: \.self) { k in
                     Button { store.setKind(exId, k); values = [:] } label: {
@@ -282,6 +303,29 @@ struct ExerciseCard: View {
         } label: {
             Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
                 .frame(width: 32, height: 32).contentShape(Rectangle())
+        }
+    }
+
+    /// Pause zwischen den Sätzen: Empfehlung oder eigene Zeit
+    private var restMenu: some View {
+        let own = store.exercisesById[exId]?.rest
+        let rec = store.recommendedRestOf(exId)
+        func t(_ s: Int) -> String { Num.clock(Double(s) * 1000) }
+        return Menu {
+            Button { store.setRest(exId, nil) } label: {
+                let l = "Empfohlen" + (rec.map { " (\(t($0)))" } ?? "")
+                if own == nil { Label(l, systemImage: "checkmark") } else { Text(l) }
+            }
+            ForEach(restChoices, id: \.self) { s in
+                Button { store.setRest(exId, s) } label: {
+                    if own == s { Label(t(s), systemImage: "checkmark") } else { Text(t(s)) }
+                }
+            }
+            Button { store.setRest(exId, 0) } label: {
+                if own == 0 { Label("Keine Pause", systemImage: "checkmark") } else { Text("Keine Pause") }
+            }
+        } label: {
+            Label("Pause: " + (store.restOf(exId).map(t) ?? "keine"), systemImage: "timer")
         }
     }
 
@@ -348,6 +392,7 @@ struct ExerciseCard: View {
             return
         }
         focus = nil
+        if date == Day.today() { store.startRest(exId) }
     }
 }
 
