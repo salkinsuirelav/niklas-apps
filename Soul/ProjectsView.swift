@@ -503,8 +503,17 @@ struct ProjectDetailView: View {
                 statBox("Diese Woche", Fmt.hours(store.projectMs(p.id, from: ws, to: DateText.addDays(ws, 7))))
                 statBox("Aufgaben", "\(open.count)", small: "offen · \(done.count) erledigt")
             }
+            // Weg zum Ziel: Ziel + Ringe, daneben Stunden pro Woche
+            HStack(alignment: .top, spacing: 20) {
+                GoalHero(store: store, project: p, open: open.count, done: done.count)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                WeeklyHoursCard(store: store, project: p)
+                    .frame(width: 360)
+            }
+            .fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .top, spacing: 20) {
                 VStack(alignment: .leading, spacing: Gap.item) {
+                    HabitsCard(store: store, project: p).padding(.bottom, 12)
                     HStack(spacing: 8) {
                         Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
                         TextField("Aufgabe für dieses Projekt… Enter", text: $newTitle)
@@ -566,9 +575,17 @@ struct ProjectDetailView: View {
                     stat("Diese Woche", Fmt.hours(store.projectMs(p.id, from: ws, to: DateText.addDays(ws, 7))))
                     stat("Offen", "\(open.count)")
                 }
-                if !p.goal.isEmpty { Label(p.goal, systemImage: "target") }
                 if !p.notes.isEmpty { Text(p.notes).foregroundStyle(.secondary) }
             }
+            // Weg zum Ziel: Ziel + Ringe, Gewohnheiten mit Raster, Stunden pro Woche
+            Section {
+                GoalHero(store: store, project: p, open: open.count, done: done.count)
+                HabitsCard(store: store, project: p)
+                WeeklyHoursCard(store: store, project: p)
+            }
+            .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
             Section("Offen") {
                 TextField("Aufgabe für dieses Projekt…", text: $newTitle)
                     .onSubmit {
