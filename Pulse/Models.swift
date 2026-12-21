@@ -82,10 +82,12 @@ struct GymDay: Equatable {
     var exIds: [String]
     var planId: String?
     var taskId: String?
+    var alt: [String: String]       // getauschte Übung → ursprüngliche Planübung (Alternatives.swift)
     var createdAt: Double
     init(id: String, data d: [String: Any]) {
         self.id = id
         exIds = d["exIds"] as? [String] ?? []
+        alt = d["alt"] as? [String: String] ?? [:]
         planId = d["planId"] as? String
         taskId = d["taskId"] as? String
         createdAt = dbl(d["createdAt"]) ?? 0

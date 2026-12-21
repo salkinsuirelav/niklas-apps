@@ -205,6 +205,7 @@ struct ExerciseCard: View {
     @State private var values: [String: String] = [:]
     @State private var confirmRemove = false
     @State private var renaming = false
+    @State private var showAlternatives = false
     @State private var newName = ""
     @FocusState private var focus: String?
 
@@ -269,6 +270,7 @@ struct ExerciseCard: View {
         .confirmationDialog("\(sets.count) Sätze dieser Übung werden gelöscht. Sicher?", isPresented: $confirmRemove, titleVisibility: .visible) {
             Button("Entfernen", role: .destructive) { store.removeEx(date, exId) }
         }
+        .sheet(isPresented: $showAlternatives) { AlternativesSheet(exId: exId, date: date) }
         .alert("Übung umbenennen", isPresented: $renaming) {
             TextField("Name", text: $newName)
             Button("Speichern") { let n = newName.trimmingCharacters(in: .whitespaces); if !n.isEmpty { store.renameExercise(exId, n) } }
@@ -284,6 +286,7 @@ struct ExerciseCard: View {
                 Button { onReorder() } label: { Label("Reihenfolge ändern", systemImage: "arrow.up.arrow.down") }
                 if i > 0 { Button { store.moveEx(date, exId, -i) } label: { Label("Ganz nach oben", systemImage: "arrow.up.to.line") } }
             }
+            Button { showAlternatives = true } label: { Label("Alternativen anzeigen", systemImage: "arrow.triangle.swap") }
             Button { ui.openDetail(exId) } label: { Label("Verlauf ansehen", systemImage: "chart.xyaxis.line") }
             Button { newName = store.exName(exId); renaming = true } label: { Label("Umbenennen", systemImage: "pencil") }
             if store.kindOf(exId) != .cardio { restMenu }

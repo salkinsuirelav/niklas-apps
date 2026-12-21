@@ -76,6 +76,7 @@ extension PulseStore {
     func targetOf(_ date: String, _ exId: String) -> PlanItem? {
         guard let items = planOfDate(date)?.items else { return nil }
         if let t = items.first(where: { $0.exId == exId }) { return t }
+        if let orig = days[date]?.alt[exId], let t = items.first(where: { $0.exId == orig }) { return t }   // Ersatzübung
         // Gleiche Übung, aber andere ID (z. B. doppelt angelegt): über den Namen finden
         let n = Search.norm(exName(exId))
         return items.first { Search.norm(exName($0.exId)) == n }
