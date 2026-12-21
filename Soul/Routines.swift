@@ -137,14 +137,29 @@ extension TaskStore {
     /// Titel eines Zeiteintrags: Aufgabe oder Routine
     func entryTitle(_ e: TimeEntry) -> String? { task(e.taskId)?.title ?? routine(e.taskId).map { "↻ " + $0.name } }
 
-    /// Timer für eine Routine (Eintrag mit taskId = Routinen-ID, Projekt der Routine)
-    func startRoutineTimer(_ r: Routine) {
-        guard let uid = currentUID, !isLive(r.id) else { return }
+    /// Läuft der Timer für GENAU diesen Termin? (alle Termine einer Routine teilen sich die ID)
+    func isRoutineLive(_ r: Routine, origin: String) -> Bool {
+        runningAll.contains { $0.taskId == r.id && ($0.routineDay ?? DateText.today()) == origin }
+    }
+
+    /// Timer für einen Routine-Termin (Eintrag mit taskId = Routinen-ID, routineDay = Tag, Projekt der Routine)
+    func startRoutineTimer(_ r: Routine, origin: String = DateText.today()) {
+        guard let uid = currentUID, !isRoutineLive(r, origin: origin) else { return }
         let id = Self.newID(), now = Self.nowMs()
         Firestore.firestore().collection("users").document(uid).collection("entries").document(id).setData([
-            "id": id, "taskId": r.id, "routineId": r.id, "projectId": r.projectId ?? NSNull(),
+            "id": id, "taskId": r.id, "routineId": r.id, "routineDay": origin, "projectId": r.projectId ?? NSNull(),
             "start": now, "end": NSNull(), "createdAt": now, "updatedAt": now,
         ])
+    }
+
+    /// Timer eines Routine-Termins stoppen (andere Termine/Timer laufen weiter)
+    func stopRoutineTimer(_ r: Routine, origin: String) {
+        guard let uid = currentUID else { return }
+        let now = Self.nowMs()
+        for e in runningAll where e.taskId == r.id && (e.routineDay ?? DateText.today()) == origin {
+            Firestore.firestore().collection("users").document(uid).collection("entries").document(e.id)
+                .updateData(["end": now, "updatedAt": now])
+        }
     }
 
     /// Einen Termin im Plan auf einen anderen Tag legen (zurück auf den Ursprung = Verschiebung löschen)
@@ -394,7 +409,10 @@ struct PlanRoutineCard: View {
         let done = routine.isOccurrenceDone(origin)
         let canCheck = day <= DateText.today()
         let color = store.area(routine.areaId)?.color ?? Theme.accent
-        let live = store.isLive(routine.id)
+        let live = store.isRoutineLive(routine, origin: origin)
+        let isToday = day == DateText.today()
+        let project = store.project(routine.projectId)
+        let area = store.area(routine.areaId)
         HStack(spacing: 8) {
             Button {
                 if canCheck { store.toggleRoutine(routine, on: origin) }
@@ -411,16 +429,28 @@ struct PlanRoutineCard: View {
                     .strikethrough(done)
                     .foregroundStyle(done ? .secondary : .primary)
                     .lineLimit(1)
-                if origin != day {
-                    Text("verschoben von " + ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"][DateText.weekday(origin)])
-                        .font(.meta).foregroundStyle(.secondary)
+                // Wozu gehört die Routine? Projekt (mit Symbol), sonst Bereich
+                HStack(spacing: 3) {
+                    if let project {
+                        Image(systemName: project.symbol).foregroundStyle(project.color)
+                        Text(project.name).lineLimit(1)
+                    } else if let area {
+                        Circle().fill(area.color).frame(width: 6, height: 6)
+                        Text(area.name).lineLimit(1)
+                    }
+                    if origin != day {
+                        Text((project != nil || area != nil ? "· " : "") + "verschoben von "
+                             + ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"][DateText.weekday(origin)])
+                    }
                 }
+                .font(.meta).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
             let st = routine.streak(DateText.today())
             if st > 1 { Text("🔥\(st)").font(.small.monospacedDigit()).foregroundStyle(.secondary) }
-            if !done {
-                Button { live ? store.stopTimer(routine.id) : store.startRoutineTimer(routine) } label: {
+            // Timer nur am heutigen Tag (oder wenn er schon läuft) – sonst starten alle künftigen Termine mit
+            if !done && (isToday || live) {
+                Button { live ? store.stopRoutineTimer(routine, origin: origin) : store.startRoutineTimer(routine, origin: origin) } label: {
                     Image(systemName: live ? "stop.fill" : "play")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(live ? .white : .secondary)

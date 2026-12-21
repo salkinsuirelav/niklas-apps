@@ -61,6 +61,7 @@ nonisolated struct TimeEntry: Identifiable, Sendable, Equatable {
     let id: String
     var taskId: String?
     var projectId: String?
+    var routineDay: String?    // nur Routinen: Tag des Termins (ursprünglicher Tag), damit nur dieser als laufend gilt
     var start: Double          // Millisekunden
     var end: Double?
 
@@ -68,6 +69,7 @@ nonisolated struct TimeEntry: Identifiable, Sendable, Equatable {
         self.id = id
         taskId = d["taskId"] as? String
         projectId = d["projectId"] as? String
+        routineDay = d["routineDay"] as? String
         start = (d["start"] as? NSNumber)?.doubleValue ?? 0
         end = (d["end"] as? NSNumber)?.doubleValue
     }
