@@ -1,15 +1,15 @@
 name: iOS/Mac-App kompilieren
 
-# Compile-Check für die native App (ios/). Claude hat kein Xcode – dieser Lauf ist der Test.
+# Compile-Check für die nativen Apps (Soul, Pulse, Mood + Widgets). Claude hat kein Xcode – dieser Lauf ist der Test.
 # Das Xcode-27-Projekt (project.xcproj) kann der Runner nicht öffnen, deshalb bauen wir
 # dieselben Swift-Dateien in einem kurzfristig erzeugten Swift-Paket mit denselben Einstellungen.
 
 on:
   push:
     branches: [main]
-    paths: ["ios/**", ".github/workflows/ios-app.yml"]
+    paths: ["Soul/**", "SoulWidget/**", "Pulse/**", "PulseWidget/**", "Mood/**", "Soul.xcodeproj/**", ".github/workflows/ios-app.yml"]
   pull_request:
-    paths: ["ios/**", ".github/workflows/ios-app.yml"]
+    paths: ["Soul/**", "SoulWidget/**", "Pulse/**", "PulseWidget/**", "Mood/**", "Soul.xcodeproj/**", ".github/workflows/ios-app.yml"]
   workflow_dispatch:
 
 jobs:
@@ -27,7 +27,7 @@ jobs:
       - name: Prüfpaket erzeugen
         run: |
           mkdir -p check/Sources/TasksApp
-          cp ios/Soul/*.swift check/Sources/TasksApp/
+          cp Soul/*.swift check/Sources/TasksApp/
           cat > check/Package.swift <<'SWIFT'
           // swift-tools-version: 6.2
           import PackageDescription
@@ -74,7 +74,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p wcheck/Sources/SoulWidget
-          cp ios/SoulWidget/*.swift wcheck/Sources/SoulWidget/
+          cp SoulWidget/*.swift wcheck/Sources/SoulWidget/
           cat > wcheck/Package.swift <<'SWIFT'
           // swift-tools-version: 6.2
           import PackageDescription
@@ -112,7 +112,7 @@ jobs:
       - name: Prüfpaket erzeugen
         run: |
           mkdir -p pcheck/Sources/PulseApp
-          cp ios/Pulse/*.swift pcheck/Sources/PulseApp/
+          cp Pulse/*.swift pcheck/Sources/PulseApp/
           cat > pcheck/Package.swift <<'SWIFT'
           // swift-tools-version: 6.2
           import PackageDescription
@@ -154,7 +154,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p pwcheck/Sources/PulseWidget
-          cp ios/PulseWidget/*.swift pwcheck/Sources/PulseWidget/
+          cp PulseWidget/*.swift pwcheck/Sources/PulseWidget/
           cat > pwcheck/Package.swift <<'SWIFT'
           // swift-tools-version: 6.2
           import PackageDescription
@@ -195,7 +195,7 @@ jobs:
       - name: Prüfpaket erzeugen
         run: |
           mkdir -p mcheck/Sources/MakroApp
-          cp ios/Mood/*.swift mcheck/Sources/MakroApp/
+          cp Mood/*.swift mcheck/Sources/MakroApp/
           cat > mcheck/Package.swift <<'SWIFT'
           // swift-tools-version: 6.2
           import PackageDescription

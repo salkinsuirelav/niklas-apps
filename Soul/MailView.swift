@@ -1,7 +1,7 @@
 // MailView.swift – Gmail-Posteingang: lesen, archivieren, löschen, antworten, neue Mail
 //
 // Einrichten (einmalig, ca. 3 Min): in der Google Cloud Console einen OAuth-Client vom Typ "iOS"
-// mit der Bundle-ID com.niklasvalerius.soul anlegen und die Client-ID hier einfügen (Anleitung: ios/MAIL.md).
+// mit der Bundle-ID com.niklasvalerius.soul anlegen und die Client-ID hier einfügen (Anleitung: MAIL.md im Repo niklas-apps).
 
 import SwiftUI
 import AuthenticationServices
@@ -190,7 +190,7 @@ struct AccountsForm: View {
                 }
                 if let e = mail.error { Text(e).foregroundStyle(.red) }
             } header: { Text("Gmail") } footer: {
-                Text("Einmalig: In der Google Cloud Console einen OAuth-Client vom Typ „iOS“ mit der Bundle-ID com.niklasvalerius.soul anlegen und die Client-ID hier einfügen (Anleitung: ios/MAIL.md).")
+                Text("Einmalig: In der Google Cloud Console einen OAuth-Client vom Typ „iOS“ mit der Bundle-ID com.niklasvalerius.soul anlegen und die Client-ID hier einfügen (Anleitung: MAIL.md im Repo niklas-apps).")
             }
 
             Section {

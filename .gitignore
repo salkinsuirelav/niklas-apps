@@ -3,5 +3,5 @@ xcuserdata/
 build/
 DerivedData/
 .DS_Store
-# Firebase-Konfiguration bleibt nur lokal auf dem Mac (Repo ist öffentlich)
+# Firebase-Konfiguration bleibt nur lokal auf dem Mac (gehört nicht ins Repo)
 GoogleService-Info.plist

@@ -4,10 +4,11 @@
 //   users/<uid>/meta/devices  →  ein Feld pro App + Gerät, z. B. "Soul_<Geräte-ID>": { app, device, os, version, build, builtAt, lastSeen }
 // Die Einstellungen lesen das Dokument und zeigen ALLE Geräte.
 //
-// „Aktuell“ oder nicht: Wir fragen GitHub, wann zuletzt etwas in ios/<App> auf main geändert wurde.
+// „Aktuell“ oder nicht: Wir fragen GitHub, wann zuletzt etwas in <App>/ auf main geändert wurde.
+// Ist das Repo privat, braucht es einmalig einen GitHub-Token (nur Lesen), siehe Einstellungen.
 // Wurde die App auf einem Gerät VOR dieser Änderung gebaut, fehlt dort das Update (→ git pull + ▶).
 //
-// Achtung: Diese Datei gibt es zweimal (ios/Soul/ und ios/Pulse/), weil jedes Target seinen eigenen Ordner hat.
+// Achtung: Diese Datei gibt es zweimal (Soul/ und Pulse/), weil jedes Target seinen eigenen Ordner hat.
 // Änderungen bitte in beiden Kopien machen – sie sind absichtlich identisch.
 
 import SwiftUI
@@ -29,9 +30,11 @@ nonisolated struct DeviceVersion: Identifiable, Hashable, Sendable {
 }
 
 enum DeviceVersions {
-    nonisolated static let repo = "salkinsuirelav/tasks"
-    /// App → Ordner im Repo (Mood heißt intern noch „Makro“)
-    nonisolated static let repoPaths: [String: String] = ["Soul": "ios/Soul", "Pulse": "ios/Pulse", "Mood": "ios/Makro"]
+    nonisolated static let repo = "salkinsuirelav/niklas-apps"
+    /// Fine-grained GitHub-Token mit „Contents: Read-only“ nur für niklas-apps. Liegt nur lokal auf dem Gerät.
+    nonisolated static let tokenKey = "githubToken"
+    /// App → Ordner im Repo
+    nonisolated static let repoPaths: [String: String] = ["Soul": "Soul", "Pulse": "Pulse", "Mood": "Mood"]
 
     // MARK: Dieses Gerät
 
@@ -138,12 +141,14 @@ enum DeviceVersions {
         let message: String
     }
 
-    /// Letzte Änderung an ios/<App> auf main (öffentliche GitHub-API, ohne Anmeldung, 60 Abfragen/Std. reichen locker)
+    /// Letzte Änderung an <App>/ auf main (GitHub-API; mit Token aus den Einstellungen, falls das Repo privat ist)
     nonisolated static func latestChange(app: String) async -> RepoChange? {
         guard let path = repoPaths[app],
               let url = URL(string: "https://api.github.com/repos/\(repo)/commits?sha=main&per_page=1&path=\(path)") else { return nil }
         var req = URLRequest(url: url)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        let token = (UserDefaults.standard.string(forKey: tokenKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !token.isEmpty { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }   // nur nötig, wenn das Repo privat ist
         req.timeoutInterval = 15
         guard let (data, _) = try? await URLSession.shared.data(for: req),
               let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
@@ -187,6 +192,7 @@ struct DeviceVersionsList: View {
     @State private var latest: [String: DeviceVersions.RepoChange] = [:]
     @State private var loading = true
     @State private var error: String?
+    @AppStorage(DeviceVersions.tokenKey) private var githubToken = ""
 
     private var thisDevice: String { DeviceVersions.deviceId }
 
@@ -233,6 +239,18 @@ struct DeviceVersionsList: View {
                                     .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
                             }
                         }
+                    }
+                    .padding(.top, 2)
+                }
+                if latest.isEmpty && !loading {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("GitHub-Token (für „Aktuell / Update fehlt“)").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                        SecureField("github_pat_…", text: $githubToken)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 13))
+                            .onSubmit { Task { await load() } }
+                        Text("Fine-grained Token, nur Repo niklas-apps, Contents: Read-only. Bleibt auf diesem Gerät.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                     .padding(.top, 2)
                 }

@@ -1,11 +1,26 @@
+# niklas-apps
+
+Native Apps (SwiftUI) in **einem** Xcode-Projekt `Soul.xcodeproj`, jede App in ihrem eigenen Ordner:
+
+| Ordner | App |
+|---|---|
+| `Soul/`, `SoulWidget/` | Soul (iPhone + Mac) + Widget |
+| `Pulse/`, `PulseWidget/` | Pulse (Health) + Widget |
+| `Mood/` | Mood (ES/NQ-Makro) |
+
+Bis 21.12.2026 lag alles unter `ios/` im Repo `tasks` (Verlauf ist mitgezogen). Die PWAs bleiben in `tasks`.
+Compile-Check: `.github/workflows/ios-app.yml` (läuft bei jedem PR).
+
+---
+
 # Soul – native App (iPhone + Mac, SwiftUI)
 
 Native Version der Tasks-PWA. Liest dieselben Firebase-Daten (`users/{uid}/tasks`) und plant lokale Erinnerungen auf dem iPhone.
 
 ## Öffnen
-1. Repo auf dem Mac aktuell halten (GitHub Desktop → **Fetch origin** / **Pull**)
-2. `ios/Soul.xcodeproj` in Xcode öffnen
-3. **Einmalig:** `GoogleService-Info.plist` (aus der Firebase-Konsole, iOS-App `com.niklasvalerius.soul`) nach `ios/Soul/` legen. Die Datei ist absichtlich nicht im Repo (`.gitignore`).
+1. Repo auf dem Mac aktuell halten (`~/Documents/GitHub/niklas-apps`, GitHub Desktop → **Fetch origin** / **Pull**)
+2. `Soul.xcodeproj` in Xcode öffnen
+3. **Einmalig:** `GoogleService-Info.plist` (aus der Firebase-Konsole, iOS-App `com.niklasvalerius.soul`) nach `Soul/` legen. Die Datei ist absichtlich nicht im Repo (`.gitignore`).
 4. iPhone wählen → ▶
 
 ## Aufbau
@@ -23,10 +38,10 @@ Alle Dateien im Ordner `Soul/` gehören automatisch zur App (Xcode „synchroniz
 
 # Pulse – native Health-App (iPhone, SwiftUI)
 
-Native Version der Health-PWA (`gym/`). Zweites Target **Pulse** im selben Projekt `ios/Soul.xcodeproj`, Quellordner `ios/Pulse/` (synchronized folder), Bundle `com.niklasvalerius.pulse`.
+Native Version der Health-PWA (`gym/` im Repo `tasks`). Zweites Target **Pulse** im selben Projekt `Soul.xcodeproj`, Quellordner `Pulse/` (synchronized folder), Bundle `com.niklasvalerius.pulse`.
 Liest und schreibt dieselben Firestore-Daten wie die PWA (`users/{uid}/gym_*`, `nut_*`, `jobs`, für den Trainings-Timer `tasks`/`entries`/`projects`).
 
-**Einmalig:** `GoogleService-Info.plist` der Firebase-iOS-App `com.niklasvalerius.pulse` nach `ios/Pulse/` legen (gitignored). In Xcode oben das Scheme **Pulse** wählen → iPhone → ▶.
+**Einmalig:** `GoogleService-Info.plist` der Firebase-iOS-App `com.niklasvalerius.pulse` nach `Pulse/` legen (gitignored). In Xcode oben das Scheme **Pulse** wählen → iPhone → ▶.
 
 | Datei | Aufgabe |
 |---|---|
