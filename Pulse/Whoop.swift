@@ -1,6 +1,6 @@
 // Whoop.swift – Whoop-Band direkt per Bluetooth (ohne Whoop-App, ohne Abo)
 //
-// Etappe 1: koppeln + Live-Puls + Akku + Firmware.
+// Etappe 1: koppeln + Live-Puls + Akku + Firmware. Etappe 2: Verlauf holen (WhoopHistory.swift).
 // Protokoll nach den Community-Projekten NOOP (muftiarfan/noop) und openwhoop (Spezifikation aus b-nnett/goose),
 // hier eigenständig neu geschrieben:
 //   - Whoop 5.0/MG: Service fd4b0001-…, Befehle an fd4b0002 (immer .withResponse), Notifies fd4b0003/4/5/7
@@ -29,6 +29,8 @@ enum WhoopProto {
     static let cmdHello: UInt8 = 145
     static let cmdRealtimeHR: UInt8 = 3
     static let cmdR10R11Realtime: UInt8 = 63
+    static let cmdSendHistory: UInt8 = 22
+    static let cmdHistoryResult: UInt8 = 23
 
     nonisolated static func crc16Modbus(_ b: some Sequence<UInt8>) -> UInt16 {
         var c: UInt16 = 0xFFFF
@@ -103,6 +105,8 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     var sessionMin: Int? = nil
     var sessionMax: Int? = nil
     var log: [String] = []
+    var syncing = false
+    var clockDrift: Int? = nil
 
     var hasSavedBand: Bool { UserDefaults.standard.string(forKey: Self.savedKey) != nil }
 
@@ -113,6 +117,8 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     @ObservationIgnored private var seq: UInt8 = 0
     @ObservationIgnored private var helloSent = false
     @ObservationIgnored private var wantConnect = false
+    @ObservationIgnored private var lastHistAt = Date.distantPast
+    @ObservationIgnored private var historyBlocks = 0
 
     // MARK: Steuerung
 
@@ -133,6 +139,31 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
             central?.cancelPeripheralConnection(p)
         }
         state = .idle
+    }
+
+    /// Etappe 2: gespeicherten Verlauf vom Band holen (siehe WhoopHistory.swift)
+    func syncHistory() {
+        guard let p = peripheral, let c = commandChar, !syncing else { return }
+        syncing = true
+        historyBlocks = 0
+        lastHistAt = .now
+        WhoopHistory.shared.begin()
+        write(c, on: p, cmd: WhoopProto.cmdSendHistory, data: [])
+        note("Verlauf angefordert …")
+        Task { @MainActor [weak self] in
+            while true {
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, self.syncing else { return }
+                if Date.now.timeIntervalSince(self.lastHistAt) > 20 { self.finishSync("Band sendet nichts mehr") }
+            }
+        }
+    }
+
+    private func finishSync(_ reason: String) {
+        guard syncing else { return }
+        syncing = false
+        let summary = WhoopHistory.shared.commit()
+        note("\(reason): \(summary)")
     }
 
     /// Gespeichertes Band vergessen (danach neu suchen)
@@ -249,6 +280,7 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         MainActor.assumeIsolated {
             commandChar = nil
             helloSent = false
+            finishSync("Verbindung weg")
             note("Getrennt" + (msg.map { ": \($0)" } ?? ""))
             if wantConnect {   // Band kurz weg (Reichweite) → einmal neu verbinden, iOS wartet von selbst
                 state = .connecting
@@ -343,6 +375,24 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         switch type {
         case 40 where p.count > 17 && p[1] == 10:   // REALTIME_DATA, k=10 → BPM
             setBPM(Int(p[17]))
+            if clockDrift == nil {   // Band-Uhr (u32 LE an 7) gegen iPhone-Uhr
+                let ts = Int(p[7]) | Int(p[8]) << 8 | Int(p[9]) << 16 | Int(p[10]) << 24
+                clockDrift = ts - Int(Date.now.timeIntervalSince1970)
+                WhoopHistory.shared.clockDrift = clockDrift
+            }
+        case 47:   // HISTORICAL_DATA
+            lastHistAt = .now
+            WhoopHistory.shared.add(p)
+        case 49, 56:   // METADATA / PUFFIN_METADATA: payload[2] = 1 Start, 2 Block-Ende, 3 komplett
+            lastHistAt = .now
+            WhoopHistory.shared.noteMeta(p)
+            let kind = p.count > 2 ? p[2] : 0
+            if kind == 2, let per = peripheral, let c = commandChar {
+                historyBlocks += 1
+                let body: [UInt8] = p.count >= 21 ? Array(p[13..<21]) : [UInt8](repeating: 0, count: 8)
+                write(c, on: per, cmd: WhoopProto.cmdHistoryResult, data: [1] + body)
+            }
+            if kind == 3 { finishSync("Verlauf komplett (\(historyBlocks) Blöcke)") }
         case 36 where p.count > 4:   // COMMAND_RESPONSE: [36, seq, cmd, seq, result]
             if p[4] == 0 || p[4] == 3 { note("Befehl \(p[2]): " + (p[4] == 0 ? "abgelehnt" : "nicht unterstützt")) }
         case 48 where p.count > 3:   // EVENT
@@ -396,12 +446,15 @@ struct WhoopView: View {
             }
             .frame(maxWidth: .infinity)
 
+            WhoopHistoryCard()
+
             VStack(alignment: .leading, spacing: 8) {
                 Text("Band").font(.system(size: 16, weight: .bold))
                 row("Name", band.name)
                 row("Modell", band.model)
                 row("Firmware", band.firmware)
                 row("Akku", band.battery.map { "\($0) %" })
+                row("Uhr-Abweichung", band.clockDrift.map { "\($0) s" })
             }
             .card()
 
