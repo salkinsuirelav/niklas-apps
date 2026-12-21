@@ -1,50 +1,60 @@
-// JournalView.swift – „Journal“: das tägliche Morning Check-In als eigene Seite
+// JournalView.swift – „Journal“: Startseite mit Kalender-Übersicht
 //
-// Ablauf (5 Bausteine, oben als Ring):
-//   1. Wie startest du?  – Stimmung, Energie, Schlaf
-//   2. Rückblick gestern – Zahlen aus Soul (erledigt, Fokuszeit), „Eine Sache“ von gestern geschafft?, was lief gut / was nehme ich mit
-//   3. Dankbar für       – 3 Zeilen
-//   4. Heute             – die eine Sache, 3 Wins (Körper, Geist, Seele), heutige Aufgaben + schnell anlegen
-//   5. Frage des Tages   – wechselt täglich
-// „Check-In abschließen“ markiert den Tag als erledigt und hakt die wiederkehrende Morning-Check-In-Aufgabe ab.
-// Alles speichert automatisch (kurz nach dem Tippen).
+// Aufbau:
+//   Heute-Karte  – Morgen-Check-In und Abend-Reflexion als zwei Knöpfe (der passende zur Tageszeit ist hervorgehoben),
+//                  die eine Sache von heute zum Abhaken und Schnellnotizen „über den Tag“.
+//   Kalender     – Monat, jeder Tag mit Stimmungsfarbe und zwei Punkten (☀︎ Morgen, ☾ Abend). Tippen öffnet den Tag.
+//   Seite        – Serie, Monatszahlen, Stimmung 14 Tage, letzte Einträge.
+//   Export       – Zeitraum als Markdown (JournalExport.swift).
+// Ein geöffneter Tag ist JournalDayView (JournalDayView.swift) mit Morgen / Abend / Notizen.
 //
-// iPhone: eine Spalte. Mac: Formular links, rechts Serie, Stimmungsverlauf und frühere Einträge.
+// iPhone: eine Spalte. Mac: links Heute + Kalender, rechts 300 pt Seitenleiste.
 
 import SwiftUI
 
 struct JournalView: View {
     let store: TaskStore
     @State private var journal = JournalStore()
-    @State private var day = DateText.today()
-    @State private var draft = JournalEntry(date: DateText.today())
-    @State private var dirty = false            // lokal geändert, noch nicht gespeichert
-    @State private var saveTask: Task<Void, Never>?
-    @State private var newTask = ""
+    @State private var openDay: String?
+    @State private var openTab = "morning"
+    @State private var month = String(DateText.today().prefix(8)) + "01"
+    @State private var exportOpen = false
 
     var body: some View {
-        content
-            .onAppear { journal.start(); load() }
-            .onChange(of: day) { flush(); load() }
-            .onChange(of: journal.entries[day]) { if !dirty { load() } }
-            .onChange(of: draft) {
-                guard draft != journal.entry(day) else { return }
-                dirty = true
-                scheduleSave()
+        Group {
+            if let d = openDay {
+                JournalDayView(store: store, journal: journal,
+                               day: Binding(get: { d }, set: { openDay = $0 }),
+                               tab: $openTab,
+                               onClose: { withAnimation(.snappy(duration: 0.25)) { openDay = nil } })
+                    .transition(.opacity)
+            } else {
+                home.transition(.opacity)
             }
-            .onDisappear { flush() }
+        }
+        .onAppear { journal.start() }
+        .sheet(isPresented: $exportOpen) { JournalExportSheet(journal: journal) }
     }
 
-    // MARK: Aufbau
+    func open(_ day: String, tab: String? = nil) {
+        openTab = tab ?? JournalDayView.defaultTab(for: day, entry: journal.entry(day))
+        withAnimation(.snappy(duration: 0.25)) { openDay = day }
+    }
 
-    @ViewBuilder var content: some View {
+    // MARK: Startseite
+
+    @ViewBuilder var home: some View {
         #if os(macOS)
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 header
                 HStack(alignment: .top, spacing: 20) {
-                    form.frame(maxWidth: 680)
-                    JournalSide(journal: journal, day: $day)
+                    VStack(spacing: 14) {
+                        JournalTodayCard(journal: journal, open: open)
+                        JournalCalendar(journal: journal, month: $month, open: { open($0) })
+                    }
+                    .frame(maxWidth: 680)
+                    JournalSide(journal: journal, open: { open($0) })
                         .frame(width: 300)
                 }
             }
@@ -57,8 +67,9 @@ struct JournalView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Gap.section) {
                     header
-                    form
-                    JournalSide(journal: journal, day: $day)
+                    JournalTodayCard(journal: journal, open: open)
+                    JournalCalendar(journal: journal, month: $month, open: { open($0) })
+                    JournalSide(journal: journal, open: { open($0) })
                 }
                 .page()
                 .padding(.bottom, 30)
@@ -71,541 +82,339 @@ struct JournalView: View {
     }
 
     var header: some View {
-        PageHeader(title: "Journal", subtitle: Self.longDate(day)) {
-            HStack(spacing: 6) {
-                navButton("chevron.left") { day = DateText.addDays(day, -1) }
-                if day != DateText.today() {
-                    HeadButton(title: "Heute") { day = DateText.today() }
+        PageHeader(title: "Journal", subtitle: JournalDayView.longDate(DateText.today())) {
+            HeadButton(title: "Export", symbol: "square.and.arrow.up") { exportOpen = true }
+        }
+    }
+}
+
+// MARK: - Heute
+
+struct JournalTodayCard: View {
+    let journal: JournalStore
+    let open: (String, String?) -> Void
+    @State private var note = ""
+
+    var body: some View {
+        let t0 = DateText.today()
+        let e = journal.entry(t0)
+        let evening = Calendar.current.component(.hour, from: Date()) >= 16
+        let noteLines = e.notes.split(separator: "\n").map(String.init).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Heute").font(.sectionTitle)
+                Spacer()
+                let s = journal.streak()
+                if s > 0 {
+                    Text("🔥 \(s) \(s == 1 ? "Tag" : "Tage")").font(.meta).foregroundStyle(.secondary)
                 }
-                navButton("chevron.right") { day = DateText.addDays(day, 1) }
-                    .disabled(day >= DateText.today())
-                    .opacity(day >= DateText.today() ? 0.35 : 1)
             }
+
+            HStack(spacing: 10) {
+                SessionTile(symbol: "sun.max.fill", title: "Morgen-Check-In", color: Color(hex: "#f5a623"),
+                            status: morningStatus(e), done: e.done, highlighted: !evening && !e.done) { open(t0, "morning") }
+                SessionTile(symbol: "moon.stars.fill", title: "Abend-Reflexion", color: Color(hex: "#6e56cf"),
+                            status: eveningStatus(e, evening: evening), done: e.eveningDone, highlighted: evening && !e.eveningDone) { open(t0, "evening") }
+            }
+
+            if !e.focus.isEmpty {
+                Button {
+                    var x = journal.entry(t0)
+                    x.focusDone = x.focusDone == true ? nil : true
+                    journal.save(x)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: e.focusDone == true ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 18))
+                            .foregroundStyle(e.focusDone == true ? Color(hex: "#30a46c") : Color.secondary)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Die eine Sache").font(.meta).foregroundStyle(.secondary)
+                            Text(e.focus).font(.system(size: 14, weight: .medium))
+                                .strikethrough(e.focusDone == true, color: .secondary)
+                                .foregroundStyle(Color.primary)
+                                .multilineTextAlignment(.leading)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(12)
+                    .background(Theme.fieldBox, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            // Schnellnotizen über den Tag
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    CardLabel("Notizen über den Tag")
+                    Spacer()
+                    if !noteLines.isEmpty {
+                        Button("Alle") { open(t0, "notes") }.buttonStyle(.plain).font(.meta).foregroundStyle(Theme.accent)
+                    }
+                }
+                ForEach(Array(noteLines.suffix(4).enumerated()), id: \.offset) { _, line in
+                    Text(line.hasPrefix("- ") ? String(line.dropFirst(2)) : line)
+                        .font(.small).foregroundStyle(.secondary).lineLimit(2)
+                }
+                HStack(spacing: 8) {
+                    Image(systemName: "plus").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent)
+                    TextField("Gedanke festhalten…", text: $note)
+                        .textFieldStyle(.plain).font(.small)
+                        .onSubmit(addNote)
+                    if !note.isEmpty {
+                        Button(action: addNote) {
+                            Image(systemName: "arrow.up.circle.fill").font(.system(size: 20)).foregroundStyle(Theme.accent)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 12).frame(minHeight: 38)
+                .background(Theme.fieldBox, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+    }
+
+    func addNote() {
+        journal.addNote(note)
+        note = ""
+    }
+
+    func morningStatus(_ e: JournalEntry) -> String {
+        if e.done { return "Erledigt" + (JournalMarkdown.time(e.doneAt).map { " · \($0)" } ?? "") }
+        let n = e.steps.filter { $0 }.count
+        return n == 0 ? "5 Minuten für einen klaren Tag" : "\(n) von 5 ausgefüllt"
+    }
+
+    func eveningStatus(_ e: JournalEntry, evening: Bool) -> String {
+        if e.eveningDone { return "Erledigt" + (JournalMarkdown.time(e.eveningDoneAt).map { " · \($0)" } ?? "") }
+        let n = e.eveningSteps.filter { $0 }.count
+        if n > 0 { return "\(n) von 4 ausgefüllt" }
+        return evening ? "Wie war dein Tag?" : "Heute Abend"
+    }
+}
+
+/// Großer Knopf für Morgen bzw. Abend
+struct SessionTile: View {
+    let symbol: String
+    let title: String
+    let color: Color
+    let status: String
+    let done: Bool
+    let highlighted: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Image(systemName: symbol).font(.system(size: 18))
+                        .foregroundStyle(highlighted ? Color.white : color)
+                    Spacer()
+                    Image(systemName: done ? "checkmark.circle.fill" : "chevron.right")
+                        .font(.system(size: done ? 16 : 12, weight: .semibold))
+                        .foregroundStyle(highlighted ? Color.white.opacity(0.85) : done ? Color(hex: "#30a46c") : Color.secondary)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(highlighted ? Color.white : Color.primary)
+                    Text(status).font(.meta)
+                        .foregroundStyle(highlighted ? Color.white.opacity(0.85) : Color.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.85)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(highlighted ? color : color.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .hoverTint(RoundedRectangle(cornerRadius: 14, style: .continuous), color: highlighted ? .white : .primary, 0.08)
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Kalender
+
+struct JournalCalendar: View {
+    let journal: JournalStore
+    @Binding var month: String          // "YYYY-MM-01"
+    let open: (String) -> Void
+
+    static let morningColor = Color(hex: "#f5a623")
+    static let eveningColor = Color(hex: "#6e56cf")
+
+    nonisolated(unsafe) static let monthFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "de_DE")
+        f.setLocalizedDateFormatFromTemplate("LLLL yyyy")
+        return f
+    }()
+
+    #if os(macOS)
+    let cellHeight: CGFloat = 54
+    #else
+    let cellHeight: CGFloat = 46
+    #endif
+
+    var body: some View {
+        let t0 = DateText.today()
+        let lead = DateText.weekday(month)
+        let next = DateText.addMonths(month, 1)
+        let count = DateText.parts(DateText.addDays(next, -1))?.d ?? 30
+        let days = (0..<count).map { DateText.addDays(month, $0) }
+        let cells: [String?] = Array(repeating: nil, count: lead) + days.map { Optional($0) }
+        let inMonth = days.compactMap { journal.entries[$0] }.filter { !$0.isEmpty }
+        let moods = inMonth.map(\.anyMood).filter { $0 > 0 }
+
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Text(DateText.date(from: month).map { Self.monthFormatter.string(from: $0) } ?? month)
+                    .font(.sectionTitle)
+                Spacer()
+                if month != String(t0.prefix(8)) + "01" {
+                    Button("Heute") { withAnimation(.snappy) { month = String(t0.prefix(8)) + "01" } }
+                        .buttonStyle(.plain).font(.small).foregroundStyle(Theme.accent)
+                        .padding(.trailing, 4)
+                }
+                arrow("chevron.left") { month = DateText.addMonths(month, -1) }
+                arrow("chevron.right") { month = DateText.addMonths(month, 1) }
+                    .disabled(next > t0).opacity(next > t0 ? 0.35 : 1)
+            }
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
+                ForEach(["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"], id: \.self) {
+                    Text($0).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                }
+                ForEach(cells.indices, id: \.self) { i in
+                    if let d = cells[i] {
+                        cell(d, today: t0)
+                    } else {
+                        Color.clear.frame(height: cellHeight)
+                    }
+                }
+            }
+
+            HStack(spacing: 14) {
+                legend(Self.morningColor, "\(inMonth.filter(\.done).count) Morgen")
+                legend(Self.eveningColor, "\(inMonth.filter(\.eveningDone).count) Abend")
+                if !moods.isEmpty {
+                    let avg = Int((Double(moods.reduce(0, +)) / Double(moods.count)).rounded())
+                    Text("Ø \(Mood.faces[max(1, min(5, avg)) - 1])").font(.meta).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        .animation(.snappy(duration: 0.2), value: month)
+    }
+
+    func cell(_ d: String, today t0: String) -> some View {
+        let e = journal.entries[d]
+        let m = e?.anyMood ?? 0
+        let future = d > t0
+        let isToday = d == t0
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return Button { open(d) } label: {
+            VStack(spacing: 5) {
+                Text("\(DateText.parts(d)?.d ?? 0)")
+                    .font(.system(size: 13, weight: isToday ? .bold : .medium)).monospacedDigit()
+                    .foregroundStyle(isToday ? Theme.accent : future ? Color.secondary.opacity(0.5) : Color.primary)
+                HStack(spacing: 3) {
+                    dot(Self.morningColor, done: e?.done == true, started: e?.hasMorning == true)
+                    dot(Self.eveningColor, done: e?.eveningDone == true, started: e?.hasEvening == true)
+                    if e?.hasNotes == true {
+                        Circle().fill(Color.secondary.opacity(0.5)).frame(width: 4, height: 4)
+                    }
+                }
+                .frame(height: 6)
+            }
+            .frame(maxWidth: .infinity).frame(height: cellHeight)
+            .background(m > 0 ? Color(hex: Mood.colors[m - 1]).opacity(0.14) : Theme.fieldBox.opacity(future ? 0.4 : 1), in: shape)
+            .overlay(shape.strokeBorder(isToday ? Theme.accent : Color.clear, lineWidth: 1.5))
+            .hoverTint(shape)
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .disabled(future)
+    }
+
+    @ViewBuilder func dot(_ c: Color, done: Bool, started: Bool) -> some View {
+        if done {
+            Circle().fill(c).frame(width: 6, height: 6)
+        } else if started {
+            Circle().strokeBorder(c, lineWidth: 1.2).frame(width: 6, height: 6)
         }
     }
 
-    func navButton(_ symbol: String, action: @escaping () -> Void) -> some View {
+    func legend(_ c: Color, _ text: String) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(c).frame(width: 6, height: 6)
+            Text(text).font(.meta).foregroundStyle(.secondary)
+        }
+    }
+
+    func arrow(_ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 13, weight: .semibold))
-                .frame(width: 32, height: 32)
+            Image(systemName: symbol).font(.system(size: 12, weight: .semibold))
+                .frame(width: 28, height: 28)
                 .background(Theme.field, in: Circle())
                 .hoverTint(Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
     }
-
-    var form: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            JournalHero(entry: draft, streak: journal.streak(), isToday: day == DateText.today())
-            startCard
-            yesterdayCard
-            gratitudeCard
-            todayCard
-            promptCard
-            finishButton
-        }
-    }
-
-    // MARK: 1. Wie startest du?
-
-    var startCard: some View {
-        JournalCard(number: 1, title: "Wie startest du?", symbol: "sunrise") {
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 8) {
-                    CardLabel("Stimmung")
-                    HStack(spacing: 8) {
-                        ForEach(1...5, id: \.self) { v in
-                            MoodButton(value: v, selected: draft.mood == v) {
-                                draft.mood = draft.mood == v ? 0 : v
-                            }
-                        }
-                    }
-                }
-                HStack(alignment: .top, spacing: 24) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        CardLabel("Energie")
-                        HStack(spacing: 4) {
-                            ForEach(1...5, id: \.self) { v in
-                                Button { draft.energy = draft.energy == v ? 0 : v } label: {
-                                    Image(systemName: v <= draft.energy ? "bolt.fill" : "bolt")
-                                        .font(.system(size: 17))
-                                        .foregroundStyle(v <= draft.energy ? Color(hex: "#e2a336") : Color.secondary.opacity(0.5))
-                                        .frame(width: 30, height: 30)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        CardLabel("Schlaf")
-                        HStack(spacing: 6) {
-                            stepButton("minus") { draft.sleep = max(0, draft.sleep - 0.5) }
-                            Text(draft.sleep == 0 ? "–" : Self.hours(draft.sleep))
-                                .font(.system(size: 15, weight: .semibold)).monospacedDigit()
-                                .frame(minWidth: 52)
-                            stepButton("plus") { draft.sleep = min(14, draft.sleep == 0 ? 7 : draft.sleep + 0.5) }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    func stepButton(_ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 11, weight: .bold))
-                .frame(width: 28, height: 28)
-                .background(Theme.field, in: Circle())
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: 2. Rückblick gestern
-
-    var yesterdayCard: some View {
-        let y = DateText.addDays(day, -1)
-        let doneCount = store.tasks.filter { t in
-            guard t.isDone, let at = t.doneAt else { return false }
-            return at >= Clock.ms(of: y) && at < Clock.ms(of: day)
-        }.count
-        let focusMs = store.tracked(from: y, to: day)
-        let prev = journal.entry(y)
-        return JournalCard(number: 2, title: "Rückblick gestern", symbol: "arrow.uturn.backward") {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    StatChip(symbol: "checkmark.circle", value: "\(doneCount)", label: "erledigt")
-                    StatChip(symbol: "timer", value: focusMs > 0 ? Fmt.hours(focusMs) : "0h", label: "Fokus")
-                    if prev.mood > 0 {
-                        StatChip(symbol: nil, value: Mood.faces[prev.mood - 1], label: "Stimmung")
-                    }
-                }
-                if !prev.focus.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        (Text("Deine eine Sache: ").foregroundColor(.secondary) + Text(prev.focus).fontWeight(.medium))
-                            .font(.small)
-                        HStack(spacing: 6) {
-                            choice("Geschafft", "checkmark", on: prev.focusDone == true, color: "#30a46c") { setFocusDone(y, true) }
-                            choice("Nicht ganz", "arrow.turn.down.right", on: prev.focusDone == false, color: "#e2a336") { setFocusDone(y, false) }
-                        }
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.fieldBox, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-                JournalField(label: "Was lief gut?", placeholder: "Kleine Erfolge zählen auch…", text: $draft.good)
-                JournalField(label: "Was nehme ich mit?", placeholder: "Was mache ich heute anders?", text: $draft.lesson)
-            }
-        }
-    }
-
-    func choice(_ title: String, _ symbol: String, on: Bool, color: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: symbol)
-                .font(.system(size: 12.5, weight: .medium))
-                .padding(.horizontal, 10).frame(height: 28)
-                .foregroundStyle(on ? Color.white : Color.primary)
-                .background(on ? Color(hex: color) : Theme.field, in: Capsule())
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-
-    func setFocusDone(_ y: String, _ v: Bool) {
-        var e = journal.entry(y)
-        e.focusDone = e.focusDone == v ? nil : v
-        journal.save(e)
-    }
-
-    // MARK: 3. Dankbar
-
-    var gratitudeCard: some View {
-        JournalCard(number: 3, title: "Dankbar für", symbol: "heart") {
-            VStack(spacing: 8) {
-                ForEach(0..<3, id: \.self) { i in
-                    HStack(spacing: 10) {
-                        Text("\(i + 1)").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-                            .frame(width: 22, height: 22).background(Theme.field, in: Circle())
-                        TextField(["Ein Mensch…", "Ein Moment…", "Etwas Kleines…"][i], text: $draft.gratitude[i], axis: .vertical)
-                            .textFieldStyle(.plain)
-                    }
-                    .padding(.horizontal, 10).padding(.vertical, 9)
-                    .background(Theme.fieldBox, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-            }
-        }
-    }
-
-    // MARK: 4. Heute
-
-    static let winInfo: [(String, String, String, String)] = [
-        ("Körper", "figure.run", "#30a46c", "Sport, Bewegung…"),
-        ("Geist", "brain.head.profile", "#0090ff", "Etwas, das Spaß macht…"),
-        ("Seele", "leaf", "#8e4ec6", "Meditation, Ruhe…"),
-    ]
-
-    var todayCard: some View {
-        JournalCard(number: 4, title: day == DateText.today() ? "Heute" : "Plan für den Tag", symbol: "target") {
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 6) {
-                    CardLabel("Die eine Sache")
-                    TextField("Wenn ich heute nur eins schaffe, dann…", text: $draft.focus, axis: .vertical)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 17, weight: .semibold))
-                        .padding(12)
-                        .background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.accent.opacity(0.25)))
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    CardLabel("3 Wins")
-                    ForEach(0..<3, id: \.self) { i in
-                        let w = Self.winInfo[i]
-                        HStack(spacing: 10) {
-                            Image(systemName: w.1).font(.system(size: 14)).foregroundStyle(Color(hex: w.2))
-                                .frame(width: 28, height: 28)
-                                .background(Color(hex: w.2).opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(w.0).font(.meta).foregroundStyle(.secondary)
-                                TextField(w.3, text: $draft.wins[i]).textFieldStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, 10).padding(.vertical, 7)
-                        .background(Theme.fieldBox, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    }
-                }
-                if day == DateText.today() { todayTasks }
-            }
-        }
-    }
-
-    /// Termine + Heute-Liste aus Soul, abhaken und schnell neue anlegen
-    var todayTasks: some View {
-        let appts = store.appointmentsToday.filter { !$0.isDone }
-        let list = Array(store.todayList.filter { !isCheckInTask($0) }.prefix(6))
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                CardLabel("Auf dem Plan")
-                Spacer()
-                Text("\(appts.count + store.todayList.count) offen").font(.meta).foregroundStyle(.secondary)
-            }
-            ForEach(appts + list) { t in
-                Button { store.toggleDone(t) } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "circle").font(.system(size: 15)).foregroundStyle(.secondary)
-                        Text(t.title).font(.small).lineLimit(1).foregroundStyle(Color.primary)
-                        Spacer(minLength: 4)
-                        if let time = t.time { Text(time).font(.meta).foregroundStyle(.secondary).monospacedDigit() }
-                    }
-                    .padding(.vertical, 5)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-            HStack(spacing: 10) {
-                Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.accent).frame(width: 15)
-                TextField("Aufgabe für heute…", text: $newTask)
-                    .textFieldStyle(.plain).font(.small)
-                    .onSubmit {
-                        store.addToday(title: newTask, projectId: nil, duration: 60)
-                        newTask = ""
-                    }
-            }
-            .padding(.vertical, 5)
-        }
-    }
-
-    // MARK: 5. Frage des Tages
-
-    var promptCard: some View {
-        JournalCard(number: 5, title: "Frage des Tages", symbol: "sparkles") {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(DailyPrompt.of(day))
-                    .font(.system(size: 16, weight: .medium, design: .serif))
-                    .italic()
-                    .fixedSize(horizontal: false, vertical: true)
-                JournalField(label: nil, placeholder: "Einfach drauflos schreiben…", text: $draft.answer, minLines: 3)
-            }
-        }
-    }
-
-    // MARK: Abschließen
-
-    var finishButton: some View {
-        Group {
-            if draft.done {
-                HStack(spacing: 10) {
-                    Image(systemName: "checkmark.seal.fill").font(.system(size: 20)).foregroundStyle(Color(hex: "#30a46c"))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Check-In erledigt").font(.cardHeading)
-                        if let at = draft.doneAt {
-                            Text("um \(DateText.timeString(from: Date(timeIntervalSince1970: at / 1000))) Uhr · Du kannst trotzdem weiter schreiben.").font(.meta).foregroundStyle(.secondary)
-                        }
-                    }
-                    Spacer()
-                    Button("Wieder öffnen") { draft.done = false; draft.doneAt = nil }
-                        .buttonStyle(.plain).font(.small).foregroundStyle(.secondary)
-                }
-                .card()
-            } else {
-                Button(action: finish) {
-                    Label("Check-In abschließen", systemImage: "checkmark")
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(maxWidth: .infinity).frame(height: 46)
-                        .foregroundStyle(.white)
-                        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .hoverTint(RoundedRectangle(cornerRadius: 14, style: .continuous), color: .white, 0.12)
-                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.top, 4)
-    }
-
-    func finish() {
-        withAnimation(.snappy) {
-            draft.done = true
-            draft.doneAt = TaskStore.nowMs()
-        }
-        flush()
-        // Die wiederkehrende Aufgabe „Morning Check-In“ gleich mit abhaken
-        if day == DateText.today(), let t = store.today.first(where: isCheckInTask) { store.toggleDone(t) }
-        if day == DateText.today() { store.markCheckInRoutineDone() }   // Routine „Morning Check-In“ zählt mit
-    }
-
-    func isCheckInTask(_ t: TaskItem) -> Bool {
-        let s = t.title.lowercased()
-        return s.contains("check-in") || s.contains("check in") || s.contains("checkin") || s.contains("morning check")
-    }
-
-    // MARK: Laden + Speichern
-
-    func load() {
-        draft = journal.entry(day)
-        dirty = false
-    }
-
-    func scheduleSave() {
-        saveTask?.cancel()
-        saveTask = Task {
-            try? await Task.sleep(for: .milliseconds(700))
-            if !Task.isCancelled { flush() }
-        }
-    }
-
-    func flush() {
-        saveTask?.cancel()
-        guard dirty || draft.done != journal.entry(draft.date).done else { return }
-        journal.save(draft)
-        dirty = false
-    }
-
-    // MARK: Text
-
-    static let longFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "de_DE")
-        f.setLocalizedDateFormatFromTemplate("EEEE d MMMM")
-        return f
-    }()
-    static func longDate(_ day: String) -> String {
-        guard let d = DateText.date(from: day) else { return day }
-        return longFormatter.string(from: d)
-    }
-    static func hours(_ h: Double) -> String {
-        h.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(h)) h" : String(format: "%.1f h", h).replacingOccurrences(of: ".", with: ",")
-    }
 }
 
-// MARK: - Bausteine
-
-/// Oben: Begrüßung, Serie, Fortschrittsring
-struct JournalHero: View {
-    let entry: JournalEntry
-    let streak: Int
-    let isToday: Bool
-
-    var greeting: String {
-        let h = Calendar.current.component(.hour, from: Date())
-        return h < 11 ? "Guten Morgen" : h < 17 ? "Hallo" : "Guten Abend"
-    }
-
-    var body: some View {
-        let steps = entry.steps
-        let done = steps.filter { $0 }.count
-        HStack(spacing: 16) {
-            ZStack {
-                Circle().stroke(Color.white.opacity(0.25), lineWidth: 6)
-                Circle().trim(from: 0, to: CGFloat(done) / CGFloat(steps.count))
-                    .stroke(Color.white, style: StrokeStyle(lineWidth: 6, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                Text(entry.done ? "✓" : "\(done)/\(steps.count)")
-                    .font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
-            }
-            .frame(width: 58, height: 58)
-            .animation(.snappy, value: done)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(isToday ? greeting : "Check-In vom \(JournalView.longDate(entry.date))")
-                    .font(.system(size: 19, weight: .bold)).foregroundStyle(.white)
-                Text(entry.done ? "Erledigt. Stark." : isToday ? "5 Minuten für einen klaren Tag." : "Nachträglich ansehen oder ergänzen.")
-                    .font(.small).foregroundStyle(.white.opacity(0.85))
-            }
-            Spacer(minLength: 8)
-            if streak > 0 {
-                VStack(spacing: 0) {
-                    Text("🔥").font(.system(size: 22))
-                    Text("\(streak)").font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
-                    Text(streak == 1 ? "Tag" : "Tage").font(.system(size: 10, weight: .medium)).foregroundStyle(.white.opacity(0.8))
-                }
-            }
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            LinearGradient(colors: [Color(hex: "#f9b98a"), Color(hex: "#f7a1c4"), Color(hex: "#8fb8f4")],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: Theme.radius + 2, style: .continuous))
-        .shadow(color: Color(hex: "#f7a1c4").opacity(0.35), radius: 12, y: 6)
-    }
-}
-
-/// Karte mit Nummer + Titel
-struct JournalCard<C: View>: View {
-    let number: Int
-    let title: String
-    let symbol: String
-    @ViewBuilder var content: C
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.accent)
-                    .frame(width: 26, height: 26)
-                    .background(Theme.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                Text(title).font(.cardHeading)
-                Spacer()
-                Text("\(number)/5").font(.meta).foregroundStyle(.tertiary).monospacedDigit()
-            }
-            content
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-        .shadow(color: .black.opacity(0.04), radius: 6, y: 1)
-    }
-}
-
-struct MoodButton: View {
-    let value: Int
-    let selected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        let c = Color(hex: Mood.colors[value - 1])
-        Button(action: action) {
-            VStack(spacing: 3) {
-                Text(Mood.faces[value - 1]).font(.system(size: 24))
-                    .grayscale(selected ? 0 : 0.6).opacity(selected ? 1 : 0.7)
-                Text(Mood.labels[value - 1]).font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(selected ? c : Color.secondary)
-            }
-            .frame(maxWidth: .infinity).frame(height: 58)
-            .background(selected ? c.opacity(0.14) : Theme.fieldBox, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(selected ? c.opacity(0.6) : .clear, lineWidth: 1.5))
-            .scaleEffect(selected ? 1.04 : 1)
-            .animation(.snappy(duration: 0.2), value: selected)
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-struct StatChip: View {
-    let symbol: String?
-    let value: String
-    let label: String
-    var body: some View {
-        HStack(spacing: 6) {
-            if let symbol { Image(systemName: symbol).font(.system(size: 12)).foregroundStyle(.secondary) }
-            Text(value).font(.system(size: 13, weight: .semibold))
-            Text(label).font(.meta).foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 10).frame(height: 30)
-        .background(Theme.field, in: Capsule())
-    }
-}
-
-/// Mehrzeiliges Textfeld mit kleinem Label
-struct JournalField: View {
-    let label: String?
-    let placeholder: String
-    @Binding var text: String
-    var minLines = 1
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let label { CardLabel(label) }
-            TextField(placeholder, text: $text, axis: .vertical)
-                .textFieldStyle(.plain)
-                .lineLimit(minLines...12)
-                .padding(.horizontal, 12).padding(.vertical, 10)
-                .background(Theme.fieldBox, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        }
-    }
-}
-
-// MARK: - Seite rechts (Mac) bzw. unten (iPhone): Serie, Stimmung 14 Tage, frühere Einträge
+// MARK: - Seite rechts (Mac) bzw. unten (iPhone): Zahlen, Stimmung 14 Tage, letzte Einträge
 
 struct JournalSide: View {
     let journal: JournalStore
-    @Binding var day: String
+    let open: (String) -> Void
 
     var body: some View {
         let t0 = DateText.today()
         let days = (0..<14).map { DateText.addDays(t0, $0 - 13) }
+        let monthPrefix = String(t0.prefix(8))
+        let thisMonth = journal.entries.values.filter { $0.date.hasPrefix(monthPrefix) && !$0.isEmpty }.count
         VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                stat("\(journal.streak())", "Serie (Tage)")
+                stat("\(thisMonth)", "Einträge im Monat")
+            }
+
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    PanelLabel("Stimmung · 14 Tage")
-                    Spacer()
-                    Text("\(days.filter { journal.entries[$0]?.done == true }.count)/14 ✓").font(.meta).foregroundStyle(.secondary)
-                }
+                PanelLabel("Stimmung · 14 Tage")
                 HStack(alignment: .bottom, spacing: 4) {
                     ForEach(days, id: \.self) { d in
                         let e = journal.entries[d]
-                        let m = e?.mood ?? 0
-                        Button { day = d } label: {
-                            VStack(spacing: 4) {
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    .fill(m > 0 ? Color(hex: Mood.colors[m - 1]) : Color.secondary.opacity(0.15))
-                                    .frame(height: m > 0 ? CGFloat(14 + m * 11) : 8)
-                                Circle().fill(e?.done == true ? Color(hex: "#30a46c") : Color.clear)
-                                    .overlay(Circle().strokeBorder(d == day ? Color.primary.opacity(0.6) : Color.clear, lineWidth: 1.5))
-                                    .frame(width: 6, height: 6)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .contentShape(Rectangle())
+                        let m = e?.anyMood ?? 0
+                        Button { open(d) } label: {
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(m > 0 ? Color(hex: Mood.colors[m - 1]) : Color.secondary.opacity(0.15))
+                                .frame(height: m > 0 ? CGFloat(14 + m * 11) : 8)
+                                .frame(maxWidth: .infinity)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .frame(height: 80, alignment: .bottom)
-                .animation(.snappy, value: journal.entries.count)
+                .frame(height: 70, alignment: .bottom)
             }
             .padding(16)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
 
-            let past = journal.recent(5, before: day)
+            let past = journal.recent(6)
             if !past.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    PanelLabel("Frühere Einträge")
+                VStack(alignment: .leading, spacing: 6) {
+                    PanelLabel("Letzte Einträge")
                     ForEach(past, id: \.date) { e in
-                        Button { day = e.date } label: { pastRow(e) }
-                            .buttonStyle(.plain)
+                        Button { open(e.date) } label: { row(e) }.buttonStyle(.plain)
                     }
                 }
                 .padding(16)
@@ -614,18 +423,30 @@ struct JournalSide: View {
         }
     }
 
-    func pastRow(_ e: JournalEntry) -> some View {
+    func stat(_ value: String, _ label: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value).font(.bigNumber).monospacedDigit()
+            Text(label).font(.meta).foregroundStyle(.secondary)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+    }
+
+    func row(_ e: JournalEntry) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            Text(e.mood > 0 ? Mood.faces[e.mood - 1] : "·").font(.system(size: 18)).frame(width: 24)
+            Text(e.anyMood > 0 ? Mood.faces[e.anyMood - 1] : "·").font(.system(size: 17)).frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
-                Text(DateText.label(e.date)).font(.system(size: 13, weight: .medium))
-                let line = !e.focus.isEmpty ? e.focus : (e.good.isEmpty ? e.answer : e.good)
-                if !line.isEmpty {
-                    Text(line).font(.meta).foregroundStyle(.secondary).lineLimit(2)
+                HStack(spacing: 5) {
+                    Text(DateText.label(e.date)).font(.system(size: 13, weight: .medium))
+                    if e.done { Circle().fill(JournalCalendar.morningColor).frame(width: 5, height: 5) }
+                    if e.eveningDone { Circle().fill(JournalCalendar.eveningColor).frame(width: 5, height: 5) }
+                }
+                if !e.preview.isEmpty {
+                    Text(e.preview).font(.meta).foregroundStyle(.secondary).lineLimit(2)
                 }
             }
             Spacer(minLength: 0)
-            if e.focusDone == true { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Color(hex: "#30a46c")) }
         }
         .padding(8)
         .hoverTint(RoundedRectangle(cornerRadius: 10, style: .continuous))
