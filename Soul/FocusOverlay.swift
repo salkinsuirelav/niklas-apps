@@ -6,6 +6,7 @@
 //   timerPill()  → TimerPill: läuft ein Timer und der Fokus ist zu, unten rechts
 //                  ● Titel 12:34 ■ – antippen öffnet den Fokus, ■ stoppt.
 // Geöffnet wird der Fokus über store.focusTaskId (aus Heute oder dem Aufgaben-Blatt).
+// Routinen (Timer aus dem Plan → TimerPill) laufen über dieselbe ID, der Termin steht in store.focusRoutineDay.
 
 import SwiftUI
 #if os(iOS)
@@ -55,19 +56,21 @@ struct FocusView: View {
 
     var body: some View {
         let task = store.task(taskId)
-        let live = store.liveEntry(taskId)
+        let routine = task == nil ? store.routine(taskId) : nil
+        let origin = store.focusRoutineDay ?? DateText.today()
+        let live: TimeEntry? = routine == nil ? store.liveEntry(taskId) : routine.flatMap { store.liveRoutineEntry($0, origin: origin) }
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 VStack(spacing: 0) {
                     Spacer()
-                    if let p = store.project(task?.projectId) {
+                    if let p = store.project(task?.projectId ?? routine?.projectId) {
                         ProjectChip(project: p)
                     } else {
                         Text("Fokus").font(.meta.weight(.medium)).foregroundStyle(.secondary)
                             .padding(.horizontal, 8).padding(.vertical, 3)
                             .background(Theme.field, in: Capsule())
                     }
-                    Text(task?.title ?? "")
+                    Text(task?.title ?? routine.map { "↻ " + $0.name } ?? "")
                         .font(.system(size: 26, weight: .medium))
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: 700)
@@ -86,7 +89,14 @@ struct FocusView: View {
                     }
                     HStack(spacing: 12) {
                         Button {
-                            if live != nil { store.stopTimer(taskId) } else if let task { store.startTimer(task) }
+                            if let routine {
+                                if live != nil { store.stopRoutineTimer(routine, origin: origin) }
+                                else { store.startRoutineTimer(routine, origin: origin) }
+                            } else if live != nil {
+                                store.stopTimer(taskId)
+                            } else if let task {
+                                store.startTimer(task)
+                            }
                         } label: {
                             Label(live == nil ? "Fortsetzen" : "Pausieren", systemImage: live == nil ? "play.fill" : "pause.fill")
                                 .font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
@@ -95,7 +105,8 @@ struct FocusView: View {
                         }
                         .buttonStyle(.plain)
                         Button {
-                            if let task, !task.isDone { store.toggleDone(task) }
+                            if let routine { store.finishRoutine(routine, origin: origin) }
+                            else if let task, !task.isDone { store.toggleDone(task) }
                             onClose()
                         } label: {
                             Label("Abschließen", systemImage: "checkmark")
@@ -186,6 +197,10 @@ struct TimerPill: View {
         .background(Color(light: "#18181b", dark: "#fafafa"), in: Capsule())
         .shadow(color: .black.opacity(0.22), radius: 15, y: 10)
         .contentShape(Capsule())
-        .onTapGesture { if let id = entry.taskId { store.focusTaskId = id } }
+        .onTapGesture {
+            guard let id = entry.taskId else { return }
+            store.focusRoutineDay = entry.routineDay
+            store.focusTaskId = id
+        }
     }
 }
