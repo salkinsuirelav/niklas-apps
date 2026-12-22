@@ -27,6 +27,8 @@ final class WhoopHistory {
     private(set) var dayPoints: [HRPoint] = []
     private(set) var restingHR: Int? = nil
     private(set) var rangeText = "–"
+    /// Ergebnis des letzten Syncs, sichtbar in der Karte
+    private(set) var lastResult: String? = nil
 
     struct HRPoint: Identifiable { let date: Date; let bpm: Int; var id: Date { date } }
 
@@ -39,6 +41,11 @@ final class WhoopHistory {
     @ObservationIgnored private var tsMax: Int? = nil
     @ObservationIgnored private var diag: [String] = []
     @ObservationIgnored var clockDrift: Int? = nil
+    static let rtcOffsetKey = "whoop.rtcOffset"
+    @ObservationIgnored private var liveMinute = 0
+    @ObservationIgnored private var liveSum = 0
+    @ObservationIgnored private var liveN = 0
+    @ObservationIgnored private var badTs = 0
 
     nonisolated private struct Saved: Codable { var minutes: [Int: Int]; var lastSync: Date? }
 
@@ -59,7 +66,7 @@ final class WhoopHistory {
     // MARK: Sync
 
     func begin() {
-        acc = [:]; packets = 0; hrSamples = 0; kCounts = [:]; rawByK = [:]; tsMin = nil; tsMax = nil; diag = []
+        acc = [:]; packets = 0; hrSamples = 0; kCounts = [:]; rawByK = [:]; tsMin = nil; tsMax = nil; diag = []; badTs = 0
         progress = 0
     }
 
@@ -72,9 +79,12 @@ final class WhoopHistory {
             rawByK[k, default: 0] += 1
             diag.append("47/k\(k) (\(p.count) B): " + Self.hex(p.prefix(48)))
         }
-        let ts = Int(u32(p, 7))
+        // Band-Uhr kann falsch gehen (lange ohne Whoop-App) → mit der Abweichung aus dem Live-Puls korrigieren
+        // Vor dem Uhr-Stellen aufgezeichnete Pakete (Zeit vor 2020) mit der gemerkten alten Abweichung verschieben
+        let raw = Int(u32(p, 7))
+        let ts = raw < 1_577_836_800 ? raw - UserDefaults.standard.integer(forKey: Self.rtcOffsetKey) : raw - (clockDrift ?? 0)
         let now = Int(Date.now.timeIntervalSince1970)
-        guard ts > 1_600_000_000, ts < now + 86_400 else { if packets % 200 == 0 { progress = packets }; return }
+        guard ts > 1_600_000_000, ts < now + 86_400 else { badTs += 1; if packets % 200 == 0 { progress = packets }; return }
         tsMin = min(tsMin ?? ts, ts)
         tsMax = max(tsMax ?? ts, ts)
         var hr: Int? = nil
@@ -92,6 +102,22 @@ final class WhoopHistory {
         if packets % 200 == 0 { progress = packets }
     }
 
+    /// Live-Puls mitschreiben (Minuten-Mittel), damit der Verlauf auch ohne Band-Speicher wächst
+    func addLive(_ bpm: Int) {
+        let m = Int(Date.now.timeIntervalSince1970) / 60
+        if m != liveMinute { flushLive(); liveMinute = m }
+        liveSum += bpm; liveN += 1
+    }
+
+    func flushLive() {
+        guard liveN > 0, liveMinute > 0 else { return }
+        minutes[liveMinute] = Int((Double(liveSum) / Double(liveN)).rounded())
+        liveSum = 0; liveN = 0
+        save(); rebuild()
+    }
+
+    func noteDiag(_ s: String) { if diag.count < 60 { diag.append(s) } }
+
     func noteMeta(_ p: [UInt8]) {
         if diag.filter({ $0.hasPrefix("meta") }).count < 6 { diag.append("meta \(p.first ?? 0) (\(p.count) B): " + Self.hex(p.prefix(32))) }
     }
@@ -107,7 +133,9 @@ final class WhoopHistory {
         save()
         rebuild()
         let ks = kCounts.sorted { $0.key < $1.key }.map { "k\($0.key)×\($0.value)" }.joined(separator: " ")
-        return "\(packets) Pakete, \(hrSamples) Puls-Werte, \(acc.count) Minuten" + (ks.isEmpty ? "" : " · \(ks)")
+        let r = "\(packets) Pakete, \(hrSamples) Puls-Werte, \(acc.count) Minuten" + (badTs > 0 ? ", \(badTs) mit ungültiger Zeit" : "") + (ks.isEmpty ? "" : " · \(ks)")
+        lastResult = r
+        return r
     }
 
     func clear() {
@@ -151,6 +179,7 @@ final class WhoopHistory {
         l.append("k: " + kCounts.sorted { $0.key < $1.key }.map { "\($0.key)×\($0.value)" }.joined(separator: " "))
         if let a = tsMin, let b = tsMax { l.append("Zeit: \(a) … \(b)") }
         if let d = clockDrift { l.append("Uhr-Abweichung Band: \(d) s") }
+        if badTs > 0 { l.append("Ungültige Zeitstempel: \(badTs)") }
         l.append("Minuten gespeichert: \(minutes.count)")
         return (l + diag).joined(separator: "\n")
     }
@@ -187,7 +216,9 @@ struct WhoopHistoryCard: View {
             }
 
             if hist.dayPoints.isEmpty {
-                Text("Noch kein Verlauf. Band verbinden und „Verlauf holen“ tippen. Beim ersten Mal kann das ein paar Minuten dauern.")
+                Text(hist.lastSync == nil
+                     ? "Noch kein Verlauf. Band verbinden und „Verlauf holen“ tippen. Solange das Band verbunden ist, wird der Live-Puls auch hier mitgeschrieben."
+                     : "Das Band hat keinen verwertbaren Puls geschickt. Unten steht, was ankam – bitte „Diagnose kopieren“ und an Claude schicken. Der Live-Puls wird ab jetzt mitgeschrieben.")
                     .font(.system(size: 14)).foregroundStyle(Theme.muted)
             } else {
                 Chart(hist.dayPoints) { p in
@@ -218,6 +249,11 @@ struct WhoopHistoryCard: View {
                     copied = true
                 }
                 .font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.accent)
+            }
+            if band.syncing {
+                Text("Band sendet … (\(hist.progress) Pakete)").font(.system(size: 12)).foregroundStyle(Theme.muted)
+            } else if let r = hist.lastResult {
+                Text("Letzter Sync: \(r)").font(.system(size: 12)).foregroundStyle(Theme.muted)
             }
             if let d = hist.lastSync {
                 Text("Zuletzt geholt: \(d.formatted(date: .abbreviated, time: .shortened))")

@@ -30,6 +30,8 @@ enum WhoopProto {
     static let cmdRealtimeHR: UInt8 = 3
     static let cmdR10R11Realtime: UInt8 = 63
     static let cmdSendHistory: UInt8 = 22
+    static let cmdGetDataRange: UInt8 = 34
+    static let cmdSetClock: UInt8 = 10
     static let cmdHistoryResult: UInt8 = 23
 
     nonisolated static func crc16Modbus(_ b: some Sequence<UInt8>) -> UInt16 {
@@ -120,6 +122,7 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     @ObservationIgnored private var wantConnect = false
     @ObservationIgnored private var lastHistAt = Date.distantPast
     @ObservationIgnored private var historyBlocks = 0
+    @ObservationIgnored private var seenTypes: Set<UInt8> = []
 
     // MARK: Steuerung
 
@@ -149,6 +152,12 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         historyBlocks = 0
         lastHistAt = .now
         WhoopHistory.shared.begin()
+        seenTypes = []
+        // Live-Stream während des Syncs aus (goose: Sensor-Streams stören den History-Transfer)
+        write(c, on: p, cmd: WhoopProto.cmdR10R11Realtime, data: [0])
+        write(c, on: p, cmd: WhoopProto.cmdRealtimeHR, data: [0])
+        fixClockIfNeeded()
+        write(c, on: p, cmd: WhoopProto.cmdGetDataRange, data: [])   // Vorabfrage, Antwort landet im Protokoll
         write(c, on: p, cmd: WhoopProto.cmdSendHistory, data: [])
         note("Verlauf angefordert …")
         Task { @MainActor [weak self] in
@@ -165,6 +174,23 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         syncing = false
         let summary = WhoopHistory.shared.commit()
         note("\(reason): \(summary)")
+        if let p = peripheral, let c = commandChar, p.state == .connected {   // Live-Puls wieder an
+            write(c, on: p, cmd: WhoopProto.cmdRealtimeHR, data: [1])
+            write(c, on: p, cmd: WhoopProto.cmdR10R11Realtime, data: [1])
+        }
+    }
+
+    /// Band-Uhr stellen, wenn sie falsch geht (z. B. Jahr 2000 nach langer Zeit ohne Whoop-App).
+    /// Die alte Abweichung wird gemerkt, damit schon gespeicherte Daten richtig eingeordnet werden.
+    private func fixClockIfNeeded() {
+        guard let p = peripheral, let c = commandChar, let d = clockDrift, abs(d) > 30 else { return }
+        UserDefaults.standard.set(d, forKey: WhoopHistory.rtcOffsetKey)
+        let now = UInt32(Date.now.timeIntervalSince1970)
+        let b: [UInt8] = [UInt8(now & 0xFF), UInt8((now >> 8) & 0xFF), UInt8((now >> 16) & 0xFF), UInt8(now >> 24), 0, 0, 0, 0]
+        write(c, on: p, cmd: WhoopProto.cmdSetClock, data: b)   // SET_CLOCK: u32 Sekunden + u32 Sub-Sekunden (LE)
+        note("Band-Uhr gestellt (lag \(d) s daneben)")
+        clockDrift = nil   // wird mit dem nächsten Live-Puls neu gemessen
+        WhoopHistory.shared.clockDrift = nil
     }
 
     /// Gespeichertes Band vergessen (danach neu suchen)
@@ -223,6 +249,11 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         write(c, on: p, cmd: WhoopProto.cmdRealtimeHR, data: [1])
         write(c, on: p, cmd: WhoopProto.cmdR10R11Realtime, data: [1])
         note("Live-Puls angefordert")
+        Task { @MainActor [weak self] in   // nach dem ersten Live-Puls kennen wir die Uhr-Abweichung
+            try? await Task.sleep(for: .seconds(3))
+            guard let self, !self.syncing else { return }
+            self.fixClockIfNeeded()
+        }
     }
 
     private func setBPM(_ v: Int) {
@@ -231,6 +262,7 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         bpmAt = .now
         sessionMin = min(sessionMin ?? v, v)
         sessionMax = max(sessionMax ?? v, v)
+        WhoopHistory.shared.addLive(v)
     }
 
     // MARK: CBCentralManagerDelegate (queue: nil → Main-Thread)
@@ -396,13 +428,23 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
                 write(c, on: per, cmd: WhoopProto.cmdHistoryResult, data: [1] + body)
             }
             if kind == 3 { finishSync("Verlauf komplett (\(historyBlocks) Blöcke)") }
-        case 36 where p.count > 4:   // COMMAND_RESPONSE: [36, seq, cmd, seq, result]
-            if p[4] == 0 || p[4] == 3 { note("Befehl \(p[2]): " + (p[4] == 0 ? "abgelehnt" : "nicht unterstützt")) }
+        case 36 where p.count > 4, 38 where p.count > 4:   // (PUFFIN_)COMMAND_RESPONSE: [36, seq, cmd, seq, result]
+            let names: [UInt8: String] = [0: "abgelehnt", 1: "ok", 2: "läuft", 3: "nicht unterstützt"]
+            let cmd = p[2]
+            if p[4] == 0 || p[4] == 3 || [22, 23, 34].contains(cmd) {
+                let line = "Befehl \(cmd): " + (names[p[4]] ?? "Ergebnis \(p[4])")
+                if cmd != 23 || p[4] != 1 { note(line) }
+                WhoopHistory.shared.noteDiag("resp \(type) cmd \(cmd) → \(p[4]): " + p.prefix(24).map { String(format: "%02x", $0) }.joined())
+            }
         case 48 where p.count > 3:   // EVENT
             let id = Int(p[2]) | Int(p[3]) << 8
             if id == 9 { note("Band am Handgelenk") }
             if id == 10 { note("Band abgenommen – kein Puls") }
         default: break
+        }
+        if syncing, !seenTypes.contains(type) {   // jeden Pakettyp einmal fürs Protokoll
+            seenTypes.insert(type)
+            WhoopHistory.shared.noteDiag("typ \(type) k\(p.count > 1 ? p[1] : 0) (\(p.count) B)")
         }
     }
 }
