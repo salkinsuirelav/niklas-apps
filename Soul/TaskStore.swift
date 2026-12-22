@@ -19,6 +19,8 @@ final class TaskStore {
     var plannedCount = 0
     /// Aufgabe im Fokus-Modus (ganzer Bildschirm, liegt über der ganzen App – wie ui.focusTask in der PWA)
     var focusTaskId: String? = nil
+    /// Nur wenn im Fokus eine Routine ist: Tag des Termins (alle Termine einer Routine teilen sich die ID)
+    var focusRoutineDay: String? = nil
     var blocks: [TimeBlock] = []
 
     // Rohdaten aus Firestore. Nur über setTasks/setProjects/setEntries ändern,

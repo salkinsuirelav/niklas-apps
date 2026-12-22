@@ -139,7 +139,17 @@ extension TaskStore {
 
     /// Läuft der Timer für GENAU diesen Termin? (alle Termine einer Routine teilen sich die ID)
     func isRoutineLive(_ r: Routine, origin: String) -> Bool {
-        runningAll.contains { $0.taskId == r.id && ($0.routineDay ?? DateText.today()) == origin }
+        liveRoutineEntry(r, origin: origin) != nil
+    }
+    func liveRoutineEntry(_ r: Routine, origin: String) -> TimeEntry? {
+        let t0 = DateText.today()
+        return runningAll.first { $0.taskId == r.id && ($0.routineDay ?? t0) == origin }
+    }
+
+    /// Termin abschließen (Fokus-Modus): Timer stoppen und abhaken. Ein schon gesetzter Haken bleibt.
+    func finishRoutine(_ r: Routine, origin: String) {
+        stopRoutineTimer(r, origin: origin)
+        if !r.isOccurrenceDone(origin) { toggleRoutine(r, on: origin) }
     }
 
     /// Timer für einen Routine-Termin (Eintrag mit taskId = Routinen-ID, routineDay = Tag, Projekt der Routine)
