@@ -673,7 +673,7 @@ struct TaskCard: View {
             if !task.isEvent { Button { store.toggleDone(task) } label: { Label("Erledigt", systemImage: "checkmark") } }
             if !aiBusy { Button { store.sendToClaude(task) } label: { Label("An Claude geben", systemImage: "sparkles") } }
             if let onFocus { Button(action: onFocus) { Label("Fokus", systemImage: "scope") } }
-            Button(role: .destructive) { store.delete(task) } label: { Label("Löschen", systemImage: "trash") }
+            Button(role: .destructive) { store.requestDelete(task) } label: { Label("Löschen", systemImage: "trash") }
         }
     }
 }

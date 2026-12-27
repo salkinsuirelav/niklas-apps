@@ -37,6 +37,7 @@ struct TaskEditor: View {
     @State private var clock: Date
     @State private var repeatKind: String      // "", daily, weekdays, weekly, monthly, days
     @State private var repeatDays: [Int]
+    @State private var askSeries: TaskItem? = nil      // Rückfrage beim Löschen einer Wiederholung
     @State private var finished = false        // schon gespeichert/gelöscht → beim Schließen nichts mehr tun
     @State private var openPicker: OpenPicker? = nil   // ob der Kalender gerade aufgeklappt ist
     @State private var focusTime = false               // Uhrzeit gerade hinzugefügt → Feld gleich zum Tippen fokussieren
@@ -144,6 +145,15 @@ struct TaskEditor: View {
                         if projects.isEmpty { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
                     }
                     if repeatKind == "days" { field("An diesen Tagen") { weekdayPicker } }
+                    if let until = draft.repeatUntil, !repeatKind.isEmpty {
+                        HStack(spacing: 6) {
+                            Text("Serie endet: \(DateText.label(until))").foregroundStyle(.secondary)
+                            Button("Weiterlaufen lassen") { draft.repeatUntil = nil }
+                                .buttonStyle(.plain).foregroundStyle(Theme.accent)
+                        }
+                        .font(.small)
+                        .padding(.top, -6)
+                    }
                     if hasDate || hasTime {
                         Button("Datum entfernen") { withAnimation(.snappy(duration: 0.2)) { hasDate = false; hasTime = false; openPicker = nil } }
                             .font(.small).foregroundStyle(.secondary).buttonStyle(.plain)
@@ -188,6 +198,15 @@ struct TaskEditor: View {
         .background(Theme.card)
         .focusEffectDisabled()          // Mac: kein blauer Fokus-Rahmen um den ersten Knopf (◯) beim Öffnen
         .onDisappear(perform: autosave)
+        .modifier(SeriesDeleteAlert(task: $askSeries, onFuture: { _ in
+            autosave()                   // der alte Eintrag bleibt → Änderungen daran nicht verlieren
+            finished = true
+            store?.deleteFuture(lastSaved)
+            dismiss()
+        }, onAll: { _ in finished = true; onDelete?(); dismiss() }))
+        // Neue Regel gewählt → ein altes Serienende gilt nicht mehr
+        .onChange(of: repeatKind) { draft.repeatUntil = nil }
+        .onChange(of: repeatDays) { draft.repeatUntil = nil }
         // Ein Termin braucht Tag + Uhrzeit. Wird die Uhrzeit entfernt, ist es wieder eine Aufgabe.
         .onChange(of: draft.kind) { _, new in
             guard new == "event" else { return }
@@ -286,7 +305,9 @@ struct TaskEditor: View {
             }
             Spacer()
             if let onDelete {
-                Button { finished = true; onDelete(); dismiss() } label: {
+                Button {
+                    if store != nil, lastSaved.isOpenSeries { askSeries = lastSaved } else { finished = true; onDelete(); dismiss() }
+                } label: {
                     Label("Löschen", systemImage: "trash").font(.small.weight(.medium)).foregroundStyle(.red)
                         .padding(.horizontal, 12).padding(.vertical, 7)
                         .background(Color.red.opacity(0.12), in: Capsule())
@@ -495,6 +516,7 @@ struct TaskEditor: View {
             t.repeatRule = repeatKind
         }
         if t.date == nil { t.repeatRule = "" }   // Wiederholung braucht ein Datum
+        if t.repeatRule.isEmpty || (t.date ?? "") > (t.repeatUntil ?? "9999") { t.repeatUntil = nil }
         if t.time == nil { t.remind = nil; t.kind = "" }
         return t
     }
