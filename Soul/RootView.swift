@@ -105,6 +105,8 @@ struct RootView: View {
             TaskEditor(store: store, task: t, projects: store.activeProjects,
                        onSave: { store.update($0) }, onDelete: { store.delete(t) })
         }
+        .modifier(SeriesDeleteAlert(task: Binding(get: { store.seriesToDelete }, set: { store.seriesToDelete = $0 }),
+                                    onFuture: { store.deleteFuture($0) }, onAll: { store.delete($0) }))
         // Grundschrift wie die PWA (15 pt) und nicht größer als "Standard", auch wenn
         // am iPhone eine größere Textgröße eingestellt ist – sonst wird alles riesig.
         .font(.body15)

@@ -434,11 +434,11 @@ struct ProjectDetailView: View {
         }
     }
 
-    /// Termine des Projekts ab heute (Serien immer) – vergangene stehen nur noch im Kalender
+    /// Termine des Projekts ab heute (laufende Serien immer) – vergangene stehen nur noch im Kalender
     func upcomingEvents(_ p: Project) -> [TaskItem] {
         let t0 = DateText.today()
         return store.tasks
-            .filter { $0.projectId == p.id && $0.isEvent && !$0.isDone && (($0.date ?? "") >= t0 || !$0.repeatRule.isEmpty) }
+            .filter { $0.projectId == p.id && $0.isEvent && !$0.isDone && (($0.date ?? "") >= t0 || $0.hasFuture) }
             .sorted { $0.sortKey < $1.sortKey }
     }
 
@@ -607,7 +607,8 @@ struct ProjectDetailView: View {
                         .contentShape(Rectangle())
                         .onTapGesture { editing = t }
                         .swipeActions {
-                            Button(role: .destructive) { store.delete(t) } label: { Label("Löschen", systemImage: "trash") }
+                            Button(role: t.isOpenSeries ? nil : .destructive) { store.requestDelete(t) } label: { Label("Löschen", systemImage: "trash") }
+                                .tint(.red)
                             Button { store.move(t.id, to: DateText.today(), manual: false) } label: { Label("Heute", systemImage: "sun.max") }
                                 .tint(Theme.accent)
                         }
@@ -621,7 +622,8 @@ struct ProjectDetailView: View {
                             .contentShape(Rectangle())
                             .onTapGesture { editing = t }
                             .swipeActions {
-                                Button(role: .destructive) { store.delete(t) } label: { Label("Löschen", systemImage: "trash") }
+                                Button(role: t.isOpenSeries ? nil : .destructive) { store.requestDelete(t) } label: { Label("Löschen", systemImage: "trash") }
+                                    .tint(.red)
                             }
                     }
                 }

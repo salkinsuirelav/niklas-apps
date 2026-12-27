@@ -22,6 +22,8 @@ final class TaskStore {
     /// Nur wenn im Fokus eine Routine ist: Tag des Termins (alle Termine einer Routine teilen sich die ID)
     var focusRoutineDay: String? = nil
     var blocks: [TimeBlock] = []
+    /// Wiederholung, für die gerade „Nur zukünftige / Ganze Serie löschen“ gefragt wird (SeriesDelete.swift)
+    var seriesToDelete: TaskItem? = nil
 
     // Rohdaten aus Firestore. Nur über setTasks/setProjects/setEntries ändern,
     // damit die fertigen Listen darunter mitgerechnet werden.
@@ -263,7 +265,7 @@ final class TaskStore {
         let sig = tasks.compactMap { t -> String? in
             guard !t.isDone, let d = t.date, let tm = t.time else { return nil }
             // Termin-Serien: jeden Tag neu planen, damit die nächsten Termine nachrücken
-            let series = t.isEvent && !t.repeatRule.isEmpty ? "\(t.repeatRule)|\(t.skip.joined(separator: ","))|\(DateText.today())" : ""
+            let series = t.isEvent && !t.repeatRule.isEmpty ? "\(t.repeatRule)|\(t.skip.joined(separator: ","))|\(t.repeatUntil ?? "")|\(DateText.today())" : ""
             return "\(t.id)|\(d)|\(tm)|\(t.remind ?? -2)|\(t.title)|\(series)"
         }.sorted().joined(separator: "\n")
         guard force || sig != reminderSignature else { return }
@@ -362,7 +364,8 @@ final class TaskStore {
             "title": t.title, "notes": t.notes, "projectId": t.projectId ?? NSNull(),
             "date": t.date ?? NSNull(), "time": (t.date == nil ? nil : t.time) ?? NSNull(),
             "repeat": t.repeatRule, "priority": t.priority, "status": t.status,
-            "duration": t.duration, "remind": t.remind ?? NSNull(), "kind": t.kind, "updatedAt": now,
+            "duration": t.duration, "remind": t.remind ?? NSNull(), "kind": t.kind,
+            "repeatUntil": t.repeatUntil ?? NSNull(), "updatedAt": now,
         ]
         let becameDone = t.isDone && old?.isDone == false
         if becameDone { data["doneAt"] = now }
@@ -424,8 +427,10 @@ final class TaskStore {
     func delete(_ t: TaskItem) {
         guard let uid = Auth.auth().currentUser?.uid else { return }
         Self.tasksRef(uid).document(t.id).delete()
-        // Anhänge der Aufgabe auch aus iCloud entfernen
-        for a in t.attachments { Task { await AttachmentStore.deleteFile(a) } }
+        // Anhänge der Aufgabe auch aus iCloud entfernen – außer ein anderer Eintrag nutzt dieselbe Datei
+        // (bei Wiederholungen teilen sich die erledigten Einträge die Anhänge mit dem offenen)
+        let shared = Set(tasks.filter { $0.id != t.id }.flatMap(\.attachments).map(\.id))
+        for a in t.attachments where !shared.contains(a.id) { Task { await AttachmentStore.deleteFile(a) } }
     }
 
     // MARK: Netzwerk-Helfer (laufen im Hintergrund)
@@ -450,6 +455,7 @@ final class TaskStore {
         let rule = d["repeat"] as? String ?? ""
         let date = d["date"] as? String
         guard let next = RepeatRule.next(after: date, rule: rule) else { return }
+        if let until = d["repeatUntil"] as? String, next > until { return }   // Serie ist beendet
         let id = newID(), now = nowMs()
         d["id"] = id
         d["status"] = "todo"

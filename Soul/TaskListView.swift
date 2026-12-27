@@ -25,7 +25,9 @@ struct SimpleTaskList: View {
                         }
                     }
                     .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) { store.delete(task) } label: { Label("Löschen", systemImage: "trash") }
+                        // Serien fragen erst nach → ohne destructive, sonst verschwindet die Zeile schon vor der Antwort
+                        Button(role: task.isOpenSeries ? nil : .destructive) { store.requestDelete(task) } label: { Label("Löschen", systemImage: "trash") }
+                            .tint(.red)
                     }
             }
         }

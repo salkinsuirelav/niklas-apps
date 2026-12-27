@@ -20,6 +20,7 @@ nonisolated struct TaskItem: Identifiable, Sendable, Equatable {
     var duration: Int = 60     // geschätzte Dauer in Minuten
     var doneAt: Double?        // wann erledigt (Millisekunden)
     var skip: [String] = []    // einzeln verschobene Termine einer Wiederholung
+    var repeatUntil: String?   // letzter möglicher Tag der Serie (nil = läuft endlos)
     var occOrder: [String: Double] = [:]   // Plan: Position einzelner künftiger Termine dieser Serie, pro Tag
     var createdAt: Double = 0  // Millisekunden seit 1970 (wie Date.now() in JavaScript)
     var attachments: [Attachment] = []   // Dateien/Fotos in iCloud (Attachments.swift)
@@ -33,6 +34,7 @@ nonisolated struct TaskItem: Identifiable, Sendable, Equatable {
     /// Fällt eine offene Wiederholung an diesem Tag an? Nur Tage NACH ihrem Datum.
     func repeats(on day: String) -> Bool {
         guard !repeatRule.isEmpty, let start = date, !isDone, day > start, !skip.contains(day) else { return false }
+        if let repeatUntil, day > repeatUntil { return false }
         if let days = RepeatRule.days(repeatRule) { return days.contains(DateText.weekday(day)) }
         switch repeatRule {
         case "daily": return true
@@ -73,6 +75,7 @@ nonisolated struct TaskItem: Identifiable, Sendable, Equatable {
         duration = (d["duration"] as? NSNumber)?.intValue ?? 60
         doneAt = (d["doneAt"] as? NSNumber)?.doubleValue
         skip = d["skip"] as? [String] ?? []
+        repeatUntil = d["repeatUntil"] as? String
         occOrder = (d["occOrder"] as? [String: Any])?.compactMapValues { ($0 as? NSNumber)?.doubleValue } ?? [:]
         createdAt = (d["createdAt"] as? NSNumber)?.doubleValue ?? 0
         kind = d["kind"] as? String ?? ""
