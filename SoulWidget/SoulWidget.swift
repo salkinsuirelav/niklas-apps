@@ -17,6 +17,7 @@ nonisolated struct WidgetTask: Codable, Hashable, Sendable {
     let time: String?
     let overdue: Bool
     let repeating: Bool
+    var event: Bool? = nil      // Termin: ohne Kreis (optional, damit alte Daten im Briefkasten lesbar bleiben)
 }
 
 nonisolated struct WidgetSnapshot: Codable, Sendable {
@@ -115,7 +116,7 @@ struct SoulWidgetView: View {
             Text(Look.weekday(entry.date)).foregroundStyle(Look.red).widgetAccentable()
             Text("\(entry.date.formatted(.dateTime.day())). \(Look.month(entry.date))").foregroundStyle(.primary)
             Spacer(minLength: 0)
-            if let n = entry.tasks?.count, n > 0 {
+            if let n = entry.tasks?.filter({ $0.event != true }).count, n > 0 {
                 Text("\(n)").font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
             }
         }
@@ -158,9 +159,14 @@ struct SoulWidgetView: View {
     private func row(_ t: WidgetTask) -> some View {
         Link(destination: URL(string: "soul://task/\(t.id)")!) {
             HStack(spacing: 8) {
-                Circle()
-                    .strokeBorder(t.overdue ? Look.red : Color.secondary.opacity(0.7), lineWidth: 1.5)
-                    .frame(width: 16, height: 16)
+                if t.event == true {
+                    Image(systemName: "calendar").font(.system(size: 13)).foregroundStyle(.secondary)
+                        .frame(width: 16, height: 16)
+                } else {
+                    Circle()
+                        .strokeBorder(t.overdue ? Look.red : Color.secondary.opacity(0.7), lineWidth: 1.5)
+                        .frame(width: 16, height: 16)
+                }
                 Text(t.title)
                     .font(.system(size: 14, weight: .medium))
                     .lineLimit(1)

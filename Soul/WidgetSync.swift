@@ -20,6 +20,7 @@ nonisolated struct WidgetTask: Codable, Sendable, Equatable {
     let time: String?
     let overdue: Bool
     let repeating: Bool
+    var event: Bool? = nil      // Termin: ohne Kreis (optional, damit alte Daten im Briefkasten lesbar bleiben)
 }
 
 /// Inhalt des Briefkastens: pro Tag ("YYYY-MM-DD") die offenen Aufgaben in Plan-Reihenfolge
@@ -45,15 +46,15 @@ enum WidgetSync {
         let mode = PlanSort.from(UserDefaults.standard.string(forKey: "sortMode") ?? "")
 
         func row(_ t: TaskItem, overdue: Bool) -> WidgetTask {
-            WidgetTask(id: t.id, title: t.title, time: t.time, overdue: overdue, repeating: !t.repeatRule.isEmpty)
+            WidgetTask(id: t.id, title: t.title, time: t.time, overdue: overdue, repeating: !t.repeatRule.isEmpty, event: t.isEvent)
         }
         // Heute: Überfälliges zuerst (wie die Überfällig-Spalte links im Plan), dann die Heute-Spalte
         let overdue = store.overdue.map { row($0, overdue: true) }
-        let todayTasks = store.planEntries(t0, mode).filter { !$0.preview }.map(\.task)
+        let todayTasks = store.planEntries(t0, mode).filter { !$0.preview || $0.task.isEvent }.map(\.task)
         let today = overdue + todayTasks.map { row($0, overdue: false) }
 
         // Morgen (falls die App über Mitternacht nicht geöffnet wird): was heute offen bleibt, ist dann überfällig
-        let carried = overdue + todayTasks.map { row($0, overdue: true) }
+        let carried = overdue + todayTasks.filter { !$0.isEvent }.map { row($0, overdue: true) }
         let carriedIds = Set(carried.map(\.id))
         let tomorrow = carried + store.planEntries(t1, mode)
             .filter { !carriedIds.contains($0.task.id) }

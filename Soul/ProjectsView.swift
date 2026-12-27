@@ -310,7 +310,7 @@ struct ProjectCard: View {
 
     var body: some View {
         let ts = store.tasks.filter { $0.projectId == project.id }
-        let open = ts.filter { !$0.isDone }.count
+        let open = ts.filter { !$0.isDone && !$0.isEvent }.count
         let weeks = (0..<8).map { i -> Double in
             let a = DateText.addDays(weekStart, (i - 7) * 7)
             return store.projectMs(project.id, from: a, to: DateText.addDays(a, 7)) / 3_600_000
@@ -434,9 +434,17 @@ struct ProjectDetailView: View {
         }
     }
 
+    /// Termine des Projekts ab heute (Serien immer) – vergangene stehen nur noch im Kalender
+    func upcomingEvents(_ p: Project) -> [TaskItem] {
+        let t0 = DateText.today()
+        return store.tasks
+            .filter { $0.projectId == p.id && $0.isEvent && !$0.isDone && (($0.date ?? "") >= t0 || !$0.repeatRule.isEmpty) }
+            .sorted { $0.sortKey < $1.sortKey }
+    }
+
     func content(_ p: Project) -> some View {
         let ts = store.tasks.filter { $0.projectId == p.id }
-        let open = ts.filter { !$0.isDone }.sorted { ($0.date ?? "9999", Prio.rank($0.priority)) < ($1.date ?? "9999", Prio.rank($1.priority)) }
+        let open = ts.filter { !$0.isDone && !$0.isEvent }.sorted { ($0.date ?? "9999", Prio.rank($0.priority)) < ($1.date ?? "9999", Prio.rank($1.priority)) }
         let done = ts.filter(\.isDone).sorted { ($0.doneAt ?? 0) > ($1.doneAt ?? 0) }
         let ws = TaskStore.weekStart(DateText.today())
         #if os(macOS)
@@ -532,6 +540,11 @@ struct ProjectDetailView: View {
                     ForEach(open) { t in
                         TaskCard(store: store, task: t, onOpen: { editing = t }, onFocus: { store.focusTaskId = t.id })
                     }
+                    let events = upcomingEvents(p)
+                    if !events.isEmpty {
+                        GroupTitle("Termine  \(events.count)").padding(.top, 14)
+                        ForEach(events) { t in TaskCard(store: store, task: t, onOpen: { editing = t }) }
+                    }
                     if !done.isEmpty {
                         GroupTitle("Erledigt  \(done.count)").padding(.top, 14)
                         ForEach(done.prefix(30)) { t in
@@ -598,6 +611,19 @@ struct ProjectDetailView: View {
                             Button { store.move(t.id, to: DateText.today(), manual: false) } label: { Label("Heute", systemImage: "sun.max") }
                                 .tint(Theme.accent)
                         }
+                }
+            }
+            let events = upcomingEvents(p)
+            if !events.isEmpty {
+                Section("Termine") {
+                    ForEach(events) { t in
+                        TaskRow(task: t) {}
+                            .contentShape(Rectangle())
+                            .onTapGesture { editing = t }
+                            .swipeActions {
+                                Button(role: .destructive) { store.delete(t) } label: { Label("Löschen", systemImage: "trash") }
+                            }
+                    }
                 }
             }
             if !done.isEmpty {

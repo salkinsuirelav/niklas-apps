@@ -364,9 +364,13 @@ struct PlanCard: View {
                 if !task.isDone && !preview { PlayButton(store: store, task: task).padding(.top, -6).padding(.trailing, -6) }
             }
             HStack(spacing: 6) {
-                // Jede Karte hat den Haken (auch künftige Termine einer Serie)
-                CheckButton(done: task.isDone, size: 18) {
-                    if preview, let occ { store.completeOccurrence(task.id, occ: occ) } else { store.toggleDone(task) }
+                // Jede Aufgabe hat den Haken (auch künftige einer Serie), Termine nur ein Kalender-Symbol
+                if task.isEvent {
+                    EventMark(size: 18)
+                } else {
+                    CheckButton(done: task.isDone, size: 18) {
+                        if preview, let occ { store.completeOccurrence(task.id, occ: occ) } else { store.toggleDone(task) }
+                    }
                 }
                 if let p {
                     HStack(spacing: 3) {

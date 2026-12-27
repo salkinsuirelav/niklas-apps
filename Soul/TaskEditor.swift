@@ -19,6 +19,7 @@ enum TaskOptions {
     struct Lead: Hashable { let min: Int; let label: String }
     // „Wartet“ und Prioritäten gibt es nicht mehr (Niklas, 06.12.). Alte „waiting“-Aufgaben zählen als offen.
     static let statuses = [Opt(id: "todo", label: "Offen"), Opt(id: "doing", label: "In Arbeit"), Opt(id: "done", label: "Erledigt")]
+    static let kinds = [Opt(id: "", label: "Aufgabe"), Opt(id: "event", label: "Termin")]
     static let leads = [Lead(min: 0, label: "Zur Startzeit"), Lead(min: 5, label: "5 Min vorher"), Lead(min: 10, label: "10 Min vorher"),
                         Lead(min: 15, label: "15 Min vorher"), Lead(min: 30, label: "30 Min vorher"), Lead(min: 60, label: "1 Std vorher")]
     static let repeats = [Opt(id: "", label: "Nie"), Opt(id: "daily", label: "Täglich"), Opt(id: "weekdays", label: "Werktags (Mo–Fr)"),
@@ -69,6 +70,7 @@ struct TaskEditor: View {
     }
 
     var isNew: Bool { draft.id.isEmpty }
+    var isEvent: Bool { draft.kind == "event" }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -83,7 +85,9 @@ struct TaskEditor: View {
                         .submitLabel(.done)
                         .focused($typing, equals: .title)
 
-                    field("Status") { pills(TaskOptions.statuses, selection: $draft.status) }
+                    // Termin = steht nur im Kalender, ohne Haken und ohne Status
+                    field("Art") { pills(TaskOptions.kinds, selection: $draft.kind) }
+                    if !isEvent { field("Status") { pills(TaskOptions.statuses, selection: $draft.status) } }
                     // Aufgeräumt wie das PWA-Blatt: immer zwei Felder pro Zeile
                     // Mit Uhrzeit:  Datum | Erinnerung,  darunter  Von | Bis
                     // Ohne Uhrzeit: Datum | Uhrzeit
@@ -184,6 +188,14 @@ struct TaskEditor: View {
         .background(Theme.card)
         .focusEffectDisabled()          // Mac: kein blauer Fokus-Rahmen um den ersten Knopf (◯) beim Öffnen
         .onDisappear(perform: autosave)
+        // Ein Termin braucht Tag + Uhrzeit. Wird die Uhrzeit entfernt, ist es wieder eine Aufgabe.
+        .onChange(of: draft.kind) { _, new in
+            guard new == "event" else { return }
+            hasDate = true
+            hasTime = true
+            if draft.isDone { draft.status = "todo" }
+        }
+        .onChange(of: hasTime) { _, new in if !new { draft.kind = "" } }
         // Claude (oder ein anderes Gerät) hat die Notizen geändert, während das Blatt offen ist:
         // übernehmen, solange hier nichts an den Notizen getippt wurde – sonst würde das Speichern sie überschreiben.
         .onChange(of: store?.task(draft.id)?.notes) { _, new in
@@ -208,7 +220,7 @@ struct TaskEditor: View {
                 Button("Abbrechen") { finished = true; dismiss() }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
                 Spacer()
-                Text("Neue Aufgabe").font(.cardHeading)
+                Text(isEvent ? "Neuer Termin" : "Neue Aufgabe").font(.cardHeading)
                 Spacer()
                 Button { save() } label: {
                     Text("Anlegen").font(.small.weight(.semibold)).foregroundStyle(.white)
@@ -218,8 +230,13 @@ struct TaskEditor: View {
                 .buttonStyle(.plain)
                 .disabled(titleEmpty)
             } else {
-                CheckButton(done: draft.isDone) { withAnimation { draft.status = draft.isDone ? "todo" : "done" } }
-                Text(draft.isDone ? "Erledigt" : "Aufgabe").font(.small).foregroundStyle(.secondary)
+                if isEvent {
+                    EventMark()
+                    Text("Termin").font(.small).foregroundStyle(.secondary)
+                } else {
+                    CheckButton(done: draft.isDone) { withAnimation { draft.status = draft.isDone ? "todo" : "done" } }
+                    Text(draft.isDone ? "Erledigt" : "Aufgabe").font(.small).foregroundStyle(.secondary)
+                }
                 Spacer()
                 #if os(iOS)
                 if typing != nil {
@@ -478,7 +495,7 @@ struct TaskEditor: View {
             t.repeatRule = repeatKind
         }
         if t.date == nil { t.repeatRule = "" }   // Wiederholung braucht ein Datum
-        if t.time == nil { t.remind = nil }
+        if t.time == nil { t.remind = nil; t.kind = "" }
         return t
     }
 

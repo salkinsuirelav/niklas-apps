@@ -106,6 +106,7 @@ struct FocusView: View {
                         .buttonStyle(.plain)
                         Button {
                             if let routine { store.finishRoutine(routine, origin: origin) }
+                            else if let task, task.isEvent { store.stopTimer(task.id) }   // Termin: nur Timer beenden, nichts abhaken
                             else if let task, !task.isDone { store.toggleDone(task) }
                             onClose()
                         } label: {

@@ -49,6 +49,7 @@ final class TaskStore {
     // kommen – nicht bei jedem Neuzeichnen. Früher waren das "computed properties": jede Karte hat
     // dann z. B. alle Zeiteinträge durchsucht, und das bei jedem Tippen.
 
+    /// Offene Aufgaben (Termine sind nichts zum Abarbeiten und stehen hier nicht)
     private(set) var open: [TaskItem] = []
     /// Heute + überfällig (wie "Heute" in der PWA)
     private(set) var today: [TaskItem] = []
@@ -125,8 +126,8 @@ final class TaskStore {
         let openList = tasks.filter { !$0.isDone }.sorted {
             ($0.date ?? "9999-99-99", $0.time ?? "99:99", $0.createdAt) < ($1.date ?? "9999-99-99", $1.time ?? "99:99", $1.createdAt)
         }
-        assign(\.open, openList)
-        assign(\.today, openList.filter { ($0.date ?? "9999") <= t0 })
+        assign(\.open, openList.filter { !$0.isEvent })
+        assign(\.today, openList.filter { !$0.isEvent && ($0.date ?? "9999") <= t0 })
         assign(\.upcoming, openList.filter { ($0.date ?? "0000") > t0 && $0.date != nil })
         assign(\.inbox, openList.filter { $0.date == nil })
         assign(\.repeating, openList.filter { !$0.repeatRule.isEmpty })
@@ -140,7 +141,9 @@ final class TaskStore {
         assign(\.todayList, list)
         assign(\.todayProjectTasks, list.filter { project($0.projectId) != nil })
         assign(\.todayOtherTasks, list.filter { project($0.projectId) == nil })
-        assign(\.appointmentsToday, (byDate[t0] ?? []).filter { $0.time != nil }.sorted { ($0.time ?? "") < ($1.time ?? "") })
+        // Dazu Termin-Serien, die heute stattfinden (ihr Datum bleibt beim ersten Termin stehen)
+        let seriesToday = repeating.filter { $0.isEvent && $0.repeats(on: t0) }
+        assign(\.appointmentsToday, ((byDate[t0] ?? []).filter { $0.time != nil } + seriesToday).sorted { ($0.time ?? "") < ($1.time ?? "") })
         let a = Clock.ms(of: t0)
         assign(\.doneToday, tasks.filter { $0.isDone && ($0.doneAt ?? 0) >= a }.sorted { ($0.doneAt ?? 0) > ($1.doneAt ?? 0) })
         WidgetSync.push(self)   // Home-Bildschirm-Widget mit den neuen Listen versorgen
@@ -259,7 +262,9 @@ final class TaskStore {
         guard let uid = Auth.auth().currentUser?.uid else { return }
         let sig = tasks.compactMap { t -> String? in
             guard !t.isDone, let d = t.date, let tm = t.time else { return nil }
-            return "\(t.id)|\(d)|\(tm)|\(t.remind ?? -2)|\(t.title)"
+            // Termin-Serien: jeden Tag neu planen, damit die nächsten Termine nachrücken
+            let series = t.isEvent && !t.repeatRule.isEmpty ? "\(t.repeatRule)|\(t.skip.joined(separator: ","))|\(DateText.today())" : ""
+            return "\(t.id)|\(d)|\(tm)|\(t.remind ?? -2)|\(t.title)|\(series)"
         }.sorted().joined(separator: "\n")
         guard force || sig != reminderSignature else { return }
         reminderSignature = sig
@@ -296,7 +301,7 @@ final class TaskStore {
             "id": id, "title": title, "notes": t.notes, "projectId": t.projectId ?? NSNull(),
             "date": t.date ?? NSNull(), "time": (t.date == nil ? nil : t.time) ?? NSNull(),
             "duration": t.duration, "priority": t.priority, "status": t.status, "repeat": t.repeatRule,
-            "remind": t.remind ?? NSNull(), "doneAt": t.isDone ? now : NSNull(), "ai": false,
+            "remind": t.remind ?? NSNull(), "doneAt": t.isDone ? now : NSNull(), "ai": false, "kind": t.kind,
             "createdAt": now, "updatedAt": now,
         ]) { [weak self] err in
             if let err { Task { @MainActor in self?.error = err.localizedDescription } }
@@ -357,7 +362,7 @@ final class TaskStore {
             "title": t.title, "notes": t.notes, "projectId": t.projectId ?? NSNull(),
             "date": t.date ?? NSNull(), "time": (t.date == nil ? nil : t.time) ?? NSNull(),
             "repeat": t.repeatRule, "priority": t.priority, "status": t.status,
-            "duration": t.duration, "remind": t.remind ?? NSNull(), "updatedAt": now,
+            "duration": t.duration, "remind": t.remind ?? NSNull(), "kind": t.kind, "updatedAt": now,
         ]
         let becameDone = t.isDone && old?.isDone == false
         if becameDone { data["doneAt"] = now }
