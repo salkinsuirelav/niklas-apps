@@ -172,14 +172,15 @@ final class GoogleCalendarSync {
     nonisolated static func desired(_ tasks: [TaskItem]) -> [Event] {
         let today = DateText.today()
         let from = DateText.addDays(today, -windowBack), to = DateText.addDays(today, windowAhead)
-        return tasks.compactMap { t in
-            guard let d = t.date, let tm = t.time, d >= from, d <= to,
+        // Termin-Serien: jeden Termin im Fenster einzeln eintragen (der erste behält die ID der Aufgabe)
+        return tasks.flatMap { t in t.occurrences(from: from, to: to).map { (t, $0) } }.compactMap { (t: TaskItem, d: String) -> Event? in
+            guard let tm = t.time,
                   let start = DateText.date(from: d).flatMap({ day in DateText.time(from: tm).map { combine(day, $0) } }) else { return nil }
             let end = start.addingTimeInterval(Double(max(15, t.duration)) * 60)
             var desc = t.isDone ? "✓ erledigt" : ""
             let notes = t.notes.trimmingCharacters(in: .whitespacesAndNewlines)
             if !notes.isEmpty { desc += (desc.isEmpty ? "" : "\n\n") + notes }
-            return Event(id: eventId(t.id), summary: (t.isDone ? "✓ " : "") + t.title, description: desc,
+            return Event(id: eventId(d == t.date ? t.id : "\(t.id)|\(d)"), summary: (t.isDone ? "✓ " : "") + t.title, description: desc,
                          start: local(start), end: local(end))
         }
         .sorted { $0.id < $1.id }

@@ -62,15 +62,7 @@ nonisolated struct PlanEntry: Identifiable, Sendable {
 extension TaskStore {
     /// Fällt eine offene Wiederholung an diesem Tag an? Nur Tage NACH ihrem Datum.
     func repeatsOn(_ t: TaskItem, _ day: String) -> Bool {
-        guard !t.repeatRule.isEmpty, let start = t.date, !t.isDone, day > start, !t.skip.contains(day) else { return false }
-        if let days = RepeatRule.days(t.repeatRule) { return days.contains(DateText.weekday(day)) }
-        switch t.repeatRule {
-        case "daily": return true
-        case "weekdays": return DateText.weekday(day) < 5
-        case "weekly": return DateText.weekday(day) == DateText.weekday(start)
-        case "monthly": return day.suffix(2) == start.suffix(2)
-        default: return false
-        }
+        t.repeats(on: day)
     }
 
     /// Reihenfolge in einer Spalte. Prio/Zeit: Wiederholungen zuerst. Eigene: frei sortiert (order).
@@ -91,9 +83,11 @@ extension TaskStore {
     func planOpen(_ day: String, _ mode: PlanSort) -> [TaskItem] {
         planOrder((tasksByDate[day] ?? []).filter { !$0.isDone }, mode)
     }
-    /// Vorschau: Wiederholungen, die an diesem (künftigen) Tag anfallen
+    /// Vorschau: Wiederholungen, die an diesem (künftigen) Tag anfallen.
+    /// Termine rücken nicht durch Abhaken vor, ihre Serie gilt deshalb auch für heute und frühere Tage.
     func planRepeats(_ day: String) -> [TaskItem] {
-        day > DateText.today() ? repeating.filter { $0.date != day && repeatsOn($0, day) } : []
+        let future = day > DateText.today()
+        return repeating.filter { (future || $0.isEvent) && $0.date != day && repeatsOn($0, day) }
     }
     func planDone(_ day: String) -> [TaskItem] { (tasksByDate[day] ?? []).filter(\.isDone) }
     var overdue: [TaskItem] {
@@ -149,7 +143,7 @@ extension TaskStore {
         ref.document(nid).setData([
             "id": nid, "title": t.title, "notes": t.notes, "projectId": t.projectId ?? NSNull(),
             "date": day, "time": t.time ?? NSNull(), "duration": t.duration, "priority": t.priority,
-            "status": done ? "done" : "todo", "repeat": "", "seriesId": t.id, "remind": t.remind ?? NSNull(),
+            "status": done ? "done" : "todo", "repeat": "", "seriesId": t.id, "kind": t.kind, "remind": t.remind ?? NSNull(),
             "doneAt": done ? now : NSNull(), "ai": false, "createdAt": now, "updatedAt": now,
         ])
         if occ == t.date, let next = RepeatRule.next(after: t.date, rule: t.repeatRule) {

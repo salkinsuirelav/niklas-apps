@@ -19,8 +19,10 @@ struct SimpleTaskList: View {
                     .contentShape(Rectangle())
                     .onTapGesture { editing = task }
                     .swipeActions(edge: .leading) {
-                        Button { store.toggleDone(task) } label: { Label("Erledigt", systemImage: "checkmark") }
-                            .tint(.green)
+                        if !task.isEvent {
+                            Button { store.toggleDone(task) } label: { Label("Erledigt", systemImage: "checkmark") }
+                                .tint(.green)
+                        }
                     }
                     .swipeActions(edge: .trailing) {
                         Button(role: .destructive) { store.delete(task) } label: { Label("Löschen", systemImage: "trash") }
@@ -50,12 +52,16 @@ struct TaskRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Button(action: onToggle) {
-                Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 20, weight: .light))
-                    .foregroundStyle(task.isDone ? .green : .secondary)
+            if task.isEvent {
+                EventMark()
+            } else {
+                Button(action: onToggle) {
+                    Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 20, weight: .light))
+                        .foregroundStyle(task.isDone ? .green : .secondary)
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(task.title)
