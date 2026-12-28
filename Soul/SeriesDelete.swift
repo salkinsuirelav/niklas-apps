@@ -3,6 +3,7 @@
 // Aufgaben: Erledigte Einträge sind eigene Dokumente und bleiben immer. Offen ist nur der aktuelle Eintrag.
 // Termine:  Die ganze Serie ist EIN Dokument (Datum = erster Termin). „Nur zukünftige“ setzt deshalb
 //           ein Enddatum (repeatUntil), statt das Dokument zu löschen.
+// „Nur diesen“: der Tag kommt in `skip`; ist es der erste Tag, rückt die Serie auf den nächsten vor.
 
 import SwiftUI
 import FirebaseFirestore
@@ -22,6 +23,23 @@ extension TaskStore {
         if t.isOpenSeries { seriesToDelete = t } else { delete(t) }
     }
 
+    /// Nur den einen angetippten Eintrag löschen, die Serie läuft weiter
+    func deleteOccurrence(_ t: TaskItem) {
+        guard let uid = currentUID else { return }
+        guard let start = t.date else { delete(t); return }
+        let ref = Self.tasksRef(uid).document(t.id), now = Self.nowMs()
+        if let day = t.occ, day != start {
+            ref.updateData(["skip": (t.skip.filter { $0 != day } + [day]).filter { $0 > start }, "updatedAt": now])
+            return
+        }
+        // Erster Tag: nächsten Termin suchen (monatlich am 31. kann bis zu 2 Monate dauern, 400 Tage reichen immer)
+        if let next = (1...400).lazy.map({ DateText.addDays(start, $0) }).first(where: { t.repeats(on: $0) }) {
+            ref.updateData(["date": next, "skip": t.skip.filter { $0 > next }, "updatedAt": now])
+        } else {
+            delete(t)   // es war der letzte
+        }
+    }
+
     /// Nur löschen, was nach heute kommt. Alles bis einschließlich heute bleibt.
     func deleteFuture(_ t: TaskItem) {
         guard let uid = currentUID else { return }
@@ -38,14 +56,16 @@ extension TaskStore {
     }
 }
 
-/// Rückfrage „Nur zukünftige / Ganze Serie“
+/// Rückfrage „Nur diesen / Nur zukünftige / Ganze Serie“
 struct SeriesDeleteAlert: ViewModifier {
     @Binding var task: TaskItem?
+    let onThis: (TaskItem) -> Void
     let onFuture: (TaskItem) -> Void
     let onAll: (TaskItem) -> Void
 
     func body(content: Content) -> some View {
         content.alert("Wiederholung löschen?", isPresented: Binding(get: { task != nil }, set: { if !$0 { task = nil } }), presenting: task) { t in
+            Button("Nur diesen löschen (\((t.occ ?? t.date).map(DateText.label) ?? ""))") { onThis(t) }
             if t.hasStarted && t.hasFuture {
                 Button("Nur zukünftige löschen") { onFuture(t) }
                 Button(t.isEvent ? "Ganze Serie löschen" : "Auch offenen Eintrag löschen", role: .destructive) { onAll(t) }

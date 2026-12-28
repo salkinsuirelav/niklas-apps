@@ -191,7 +191,7 @@ struct DayColumn: View {
                 Group {
                     switch e {
                     case .task(let e):
-                        PlanCard(store: store, task: e.task, preview: e.preview, occ: e.occ) { onOpen(e.task) }
+                        PlanCard(store: store, task: e.task, preview: e.preview, occ: e.occ) { onOpen(e.task.at(e.occ)) }
                     case .routine(let r, let origin):
                         PlanRoutineCard(store: store, routine: r, day: day, origin: origin) { editingRoutine = r }
                     }
@@ -405,7 +405,7 @@ struct PlanCard: View {
         .contextMenu {
             if preview {
                 Button(action: onOpen) { Label("Bearbeiten", systemImage: "pencil") }
-                Button(role: .destructive) { store.requestDelete(task) } label: { Label("Löschen", systemImage: "trash") }
+                Button(role: .destructive) { store.requestDelete(task.at(occ)) } label: { Label("Löschen", systemImage: "trash") }
             } else {
                 Button { store.move(task.id, to: DateText.today(), manual: false) } label: { Label("Heute", systemImage: "sun.max") }
                 if !task.isDone && !store.aiBusy.contains(task.id) {

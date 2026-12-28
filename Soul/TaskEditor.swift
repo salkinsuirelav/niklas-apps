@@ -198,7 +198,16 @@ struct TaskEditor: View {
         .background(Theme.card)
         .focusEffectDisabled()          // Mac: kein blauer Fokus-Rahmen um den ersten Knopf (◯) beim Öffnen
         .onDisappear(perform: autosave)
-        .modifier(SeriesDeleteAlert(task: $askSeries, onFuture: { _ in
+        .modifier(SeriesDeleteAlert(task: $askSeries, onThis: { _ in
+            // Die Serie bleibt → Änderungen daran speichern, aber nicht abhaken (das würde den nächsten Eintrag anlegen)
+            var t = build()
+            t.status = lastSaved.status
+            if titleEmpty { t = lastSaved }
+            if t != lastSaved { onSave(t) }
+            finished = true
+            store?.deleteOccurrence(t)
+            dismiss()
+        }, onFuture: { _ in
             autosave()                   // der alte Eintrag bleibt → Änderungen daran nicht verlieren
             finished = true
             store?.deleteFuture(lastSaved)
