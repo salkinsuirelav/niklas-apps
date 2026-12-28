@@ -27,6 +27,10 @@ nonisolated struct TaskItem: Identifiable, Sendable, Equatable {
 
     var kind: String = ""      // "" = Aufgabe, "event" = Termin (steht nur im Kalender, wird nicht abgehakt)
 
+    /// Nur in der App, nicht gespeichert: angetippter Tag einer Serie, wenn es nicht der erste ist (für „Nur diesen löschen“)
+    var occ: String? = nil
+    func at(_ day: String?) -> TaskItem { var t = self; t.occ = day == date ? nil : day; return t }
+
     var isDone: Bool { status == "done" }
     /// Termin statt Aufgabe: kein Haken, nie überfällig. Ohne Tag oder Uhrzeit zählt der Eintrag wieder als Aufgabe.
     var isEvent: Bool { kind == "event" && date != nil && time != nil }

@@ -394,7 +394,7 @@ struct CalendarDayColumn: View {
                             .offset(x: CGFloat(it.lane) * laneW + 2, y: y(it.s))
                             .onTapGesture {
                                 switch it.kind {
-                                case .task(let t, _): onOpen(t)
+                                case .task(let t, _): onOpen(t.at(day))
                                 case .entry(let e, _): editingEntry = e
                                 case .block(let b): onBlock(b)
                                 }

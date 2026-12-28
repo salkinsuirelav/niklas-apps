@@ -454,7 +454,10 @@ final class TaskStore {
               var d = snap.data() else { return }
         let rule = d["repeat"] as? String ?? ""
         let date = d["date"] as? String
-        guard let next = RepeatRule.next(after: date, rule: rule) else { return }
+        guard var next = RepeatRule.next(after: date, rule: rule) else { return }
+        // Einzeln gelöschte oder verschobene Termine überspringen
+        let skipped = Set(d["skip"] as? [String] ?? [])
+        while skipped.contains(next), let after = RepeatRule.next(after: next, rule: rule) { next = after }
         if let until = d["repeatUntil"] as? String, next > until { return }   // Serie ist beendet
         let id = newID(), now = nowMs()
         d["id"] = id

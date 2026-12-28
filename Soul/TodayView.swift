@@ -288,7 +288,7 @@ struct TodayView: View {
                 }
                 .padding(.vertical, 8)
                 .contentShape(Rectangle())
-                .onTapGesture { editing = t }
+                .onTapGesture { editing = t.at(DateText.today()) }
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 4)
