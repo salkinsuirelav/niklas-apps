@@ -240,7 +240,7 @@ struct MindMapView: View {
             if g.projects.isEmpty && areaRoutines.isEmpty { y += Self.areaSize.height }
             for p in g.projects {
                 let pid = "p:" + p.id
-                let open = showTasks ? store.tasks.filter { $0.projectId == p.id && !$0.isDone }.sorted { $0.sortKey < $1.sortKey } : []
+                let open = showTasks ? store.tasks.filter { $0.projectId == p.id && !$0.isDone && !$0.isEvent }.sorted { $0.sortKey < $1.sortKey } : []
                 let shown = Array(open.prefix(Self.maxTasks))
                 let projRoutines = store.routines(inProject: p.id)
                 let rows = projRoutines.count + shown.count + (open.count > shown.count ? 1 : 0)

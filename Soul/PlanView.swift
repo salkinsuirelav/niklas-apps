@@ -1,6 +1,7 @@
 // PlanView.swift – "Woche planen": eine Spalte pro Tag (wie viewPlan() in views.js)
 //
 // Bedienung:
+//   • Jeder Tag hat drei Abschnitte: Termine (kompakt, nach Uhrzeit), Routinen (kompakt, einklappbar), Aufgaben (Karten)
 //   • Karte gedrückt halten und auf einen anderen Tag ziehen → verschiebt die Aufgabe
 //   • Bei "Eigene" auf eine Karte ziehen → landet genau davor (eigene Reihenfolge)
 //   • "+ Aufgabe" unter jedem Tag → neue Aufgabe für diesen Tag
@@ -163,9 +164,12 @@ struct DayColumn: View {
     @State private var targeted = false
     @State private var dropBefore: String?     // über welcher Karte gerade der Einfüge-Balken steht
     @State private var editingRoutine: Routine?
+    /// Gilt für alle Tage gemeinsam, damit die Spalten gleich aufgebaut bleiben
+    @AppStorage("planRoutinesCollapsed") private var routinesCollapsed = false
 
     var body: some View {
         let isToday = day == DateText.today()
+        let s = PlanSections(store.planItems(day, sort, hideRepeat: hideRepeat))
         VStack(alignment: .leading, spacing: 8) {
             // Kopf: "Heute 5" (geschätzte Dauer / Tagesauslastung gibt es nicht mehr)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -175,6 +179,32 @@ struct DayColumn: View {
             }
             .padding(.bottom, 2)
 
+            if !s.events.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    PlanSectionLabel("Termine").padding(.bottom, 2)
+                    // Immer nach Uhrzeit, deshalb kein Einsortieren per Ziehen
+                    ForEach(s.events) { e in
+                        PlanEventRow(store: store, task: e.task, day: day, occ: e.occ) { onOpen(e.task.at(e.occ)) }
+                    }
+                }
+                .padding(.bottom, 6)
+            }
+
+            if !s.routines.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    routineHeader(s.routines).padding(.bottom, 2)
+                    if !routinesCollapsed {
+                        ForEach(s.routines) { x in
+                            PlanRoutineRow(store: store, routine: x.routine, day: day, origin: x.origin) { editingRoutine = x.routine }
+                                .modifier(DropBefore(id: x.id, current: $dropBefore, lineOffset: -4, onDrop: { drop($0, before: x.id) }))
+                        }
+                    }
+                }
+                .padding(.bottom, 6)
+            }
+
+            // Ohne Termine und Routinen ist die Spalte eindeutig, dann braucht es keine Überschrift
+            if !s.events.isEmpty || !s.routines.isEmpty { PlanSectionLabel("Aufgaben") }
             TextField("+ Aufgabe", text: $newTitle)
                 .textFieldStyle(.plain)
                 .font(.small)
@@ -185,29 +215,9 @@ struct DayColumn: View {
                     store.addOn(day: day, title: newTitle)
                     newTitle = ""
                 }
-
-            // Eine gemeinsame Liste: Aufgaben, künftige Termine von Wiederholungen und Routinen, frei sortierbar
-            ForEach(items) { e in
-                Group {
-                    switch e {
-                    case .task(let e):
-                        PlanCard(store: store, task: e.task, preview: e.preview, occ: e.occ) { onOpen(e.task) }
-                    case .routine(let r, let origin):
-                        PlanRoutineCard(store: store, routine: r, day: day, origin: origin) { editingRoutine = r }
-                    }
-                }
-                    // Einfüge-Balken wie .drop-line in der PWA: zeigt, wo die Aufgabe landet
-                    .overlay(alignment: .top) {
-                        if dropBefore == e.id { DropLine().offset(y: -6) }
-                    }
-                    // Auf eine Karte fallen lassen = davor einsortieren (schaltet auf "Eigene")
-                    .dropDestination(for: String.self) { ids, _ in
-                        dropBefore = nil
-                        guard let raw = ids.first, raw != e.id else { return false }
-                        return drop(raw, before: e.id)
-                    } isTargeted: { on in
-                        if on { dropBefore = e.id } else if dropBefore == e.id { dropBefore = nil }
-                    }
+            ForEach(s.tasks) { e in
+                PlanCard(store: store, task: e.task, preview: e.preview, occ: e.occ) { onOpen(e.task.at(e.occ)) }
+                    .modifier(DropBefore(id: e.id, current: $dropBefore, lineOffset: -6, onDrop: { drop($0, before: e.id) }))
             }
             // Über der freien Fläche: Balken am Ende der offenen Aufgaben
             if targeted && dropBefore == nil { DropLine() }
@@ -241,13 +251,33 @@ struct DayColumn: View {
         }
     }
 
-    /// Aufgaben + Routinen (täglich jeden Tag, werktags Mo–Fr, wöchentlich am Wochentag, plus hierher verschobene)
-    var items: [PlanItem] { store.planItems(day, sort, hideRepeat: hideRepeat) }
+    /// "Routinen 1/4" – antippen klappt den Abschnitt an allen Tagen ein oder aus
+    func routineHeader(_ list: [PlanSections.RoutineEntry]) -> some View {
+        Button { withAnimation(.snappy(duration: 0.2)) { routinesCollapsed.toggle() } } label: {
+            HStack(spacing: 5) {
+                PlanSectionLabel("Routinen")
+                Text("\(list.filter { $0.routine.isOccurrenceDone($0.origin) }.count)/\(list.count)")
+                    .font(.meta.monospacedDigit()).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(routinesCollapsed ? -90 : 0))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(routinesCollapsed ? "Routinen ausklappen" : "Routinen einklappen")
+        .help(routinesCollapsed ? "Routinen ausklappen" : "Routinen einklappen")
+    }
 
     /// Karte (Aufgabe "id" oder Termin "occ|id|tag") in diese Spalte fallen lassen, vor `before` (nil = ans Ende)
-    func drop(_ raw: String, before: String?) -> Bool {
+    func drop(_ raw: String, before target: String?) -> Bool {
         var moving = raw
         let parts = raw.split(separator: "|").map(String.init)
+        let isRoutine = parts.count == 3 && parts[0] == "rt"
+        let isEvent = !isRoutine && store.task(parts.count == 3 ? parts[1] : raw)?.isEvent == true
+        // Einsortieren nur innerhalb desselben Abschnitts. Sonst (z. B. Termin auf eine Aufgabe) nur den Tag wechseln.
+        let before = target.flatMap { !isEvent && $0.hasPrefix("rt|") == isRoutine ? $0 : nil }
         if parts.count == 3, parts[0] == "rt" {
             // Routine-Termin: auf diesen Tag legen (Haken/Streak bleiben am ursprünglichen Tag)
             guard let r = store.routine(parts[1]) else { return false }
@@ -261,6 +291,7 @@ struct DayColumn: View {
         } else if store.task(raw)?.date != day {
             store.move(raw, to: day, manual: false)
         }
+        if isEvent { return true }     // Termine stehen immer nach Uhrzeit
         // Vor eine Karte gelegt → eigene Reihenfolge; ans Ende nur, wenn schon "Eigene" aktiv ist
         if before != nil || sort == .manual {
             store.reorderPlan(day, moving: moving, before: before, mode: sort)
@@ -364,9 +395,13 @@ struct PlanCard: View {
                 if !task.isDone && !preview { PlayButton(store: store, task: task).padding(.top, -6).padding(.trailing, -6) }
             }
             HStack(spacing: 6) {
-                // Jede Karte hat den Haken (auch künftige Termine einer Serie)
-                CheckButton(done: task.isDone, size: 18) {
-                    if preview, let occ { store.completeOccurrence(task.id, occ: occ) } else { store.toggleDone(task) }
+                // Jede Aufgabe hat den Haken (auch künftige einer Serie), Termine nur ein Kalender-Symbol
+                if task.isEvent {
+                    EventMark(size: 18)
+                } else {
+                    CheckButton(done: task.isDone, size: 18) {
+                        if preview, let occ { store.completeOccurrence(task.id, occ: occ) } else { store.toggleDone(task) }
+                    }
                 }
                 if let p {
                     HStack(spacing: 3) {
@@ -399,20 +434,168 @@ struct PlanCard: View {
         // Ziehen geht an jedem Tag. Ein Termin einer Serie wird dabei einzeln verschoben ("occ|id|tag").
         .modifier(DraggableIf(enabled: !task.isDone, id: preview ? "occ|\(task.id)|\(occ ?? "")" : task.id))
         .contextMenu {
-            if preview {
-                Button(action: onOpen) { Label("Bearbeiten", systemImage: "pencil") }
-                Button(role: .destructive) { store.delete(task) } label: { Label("Serie löschen", systemImage: "trash") }
-            } else {
-                Button { store.move(task.id, to: DateText.today(), manual: false) } label: { Label("Heute", systemImage: "sun.max") }
-                if !task.isDone && !store.aiBusy.contains(task.id) {
-                    Button { store.sendToClaude(task) } label: { Label("An Claude geben", systemImage: "sparkles") }
-                }
-                Button { store.move(task.id, to: DateText.addDays(DateText.today(), 1), manual: false) } label: { Label("Morgen", systemImage: "arrow.right") }
-                Button { store.move(task.id, to: DateText.addDays(task.date ?? DateText.today(), 7), manual: false) } label: { Label("Eine Woche später", systemImage: "calendar.badge.plus") }
-                Button { store.move(task.id, to: nil, manual: false) } label: { Label("In Eingang", systemImage: "tray") }
-                Button(role: .destructive) { store.delete(task) } label: { Label("Löschen", systemImage: "trash") }
+            PlanTaskMenu(store: store, task: task, occ: preview ? occ ?? "" : nil, onOpen: onOpen)
+        }
+    }
+}
+
+/// Kontextmenü für Aufgaben und Termine im Plan. occ = Tag eines künftigen Serientermins (Vorschau)
+struct PlanTaskMenu: View {
+    let store: TaskStore
+    let task: TaskItem
+    let occ: String?
+    let onOpen: () -> Void
+
+    var body: some View {
+        if occ != nil {
+            Button(action: onOpen) { Label("Bearbeiten", systemImage: "pencil") }
+            Button(role: .destructive) { store.requestDelete(task.at(occ)) } label: { Label("Löschen", systemImage: "trash") }
+        } else {
+            Button { store.move(task.id, to: DateText.today(), manual: false) } label: { Label("Heute", systemImage: "sun.max") }
+            if !task.isDone && !store.aiBusy.contains(task.id) {
+                Button { store.sendToClaude(task) } label: { Label("An Claude geben", systemImage: "sparkles") }
+            }
+            Button { store.move(task.id, to: DateText.addDays(DateText.today(), 1), manual: false) } label: { Label("Morgen", systemImage: "arrow.right") }
+            Button { store.move(task.id, to: DateText.addDays(task.date ?? DateText.today(), 7), manual: false) } label: { Label("Eine Woche später", systemImage: "calendar.badge.plus") }
+            Button { store.move(task.id, to: nil, manual: false) } label: { Label("In Eingang", systemImage: "tray") }
+            Button(role: .destructive) { store.requestDelete(task) } label: { Label("Löschen", systemImage: "trash") }
+        }
+    }
+}
+
+// MARK: - Abschnitte einer Tages-Spalte
+
+/// Teilt die gemeinsame Liste eines Tages in Termine, Routinen und Aufgaben auf (Reihenfolge bleibt erhalten)
+struct PlanSections {
+    struct RoutineEntry: Identifiable {
+        let routine: Routine
+        let origin: String
+        var id: String { PlanItem.routine(routine, origin: origin).id }
+    }
+    var events: [PlanEntry] = []
+    var routines: [RoutineEntry] = []
+    var tasks: [PlanEntry] = []
+
+    init(_ items: [PlanItem]) {
+        for item in items {
+            switch item {
+            case .routine(let r, let origin): routines.append(RoutineEntry(routine: r, origin: origin))
+            case .task(let e): if e.task.isEvent { events.append(e) } else { tasks.append(e) }
             }
         }
+        events.sort { Prio.byTime($0.task, $1.task) }
+    }
+}
+
+/// Kleine graue Überschrift eines Abschnitts
+struct PlanSectionLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text).font(.meta.weight(.medium)).foregroundStyle(.secondary)
+    }
+}
+
+/// Zeilenhöhe von Terminen und Routinen: am Mac dicht, am iPhone gut zu treffen
+enum PlanRow {
+    #if os(macOS)
+    static let height: CGFloat = 26
+    #else
+    static let height: CGFloat = 34
+    #endif
+}
+
+/// Termin als eine Zeile: Uhrzeit, Projektfarbe, Titel. Kein Haken.
+struct PlanEventRow: View {
+    let store: TaskStore
+    let task: TaskItem
+    let day: String
+    let occ: String?             // Tag eines Serientermins (Vorschau), sonst nil
+    let onOpen: () -> Void
+
+    var body: some View {
+        let p = store.project(task.projectId)
+        let live = occ == nil && store.isLive(task.id)
+        HStack(spacing: 8) {
+            Text(task.time ?? "")
+                .font(.meta.monospacedDigit()).foregroundStyle(.secondary)
+                .frame(width: 36, alignment: .leading)
+            RoundedRectangle(cornerRadius: 1.5).fill(p?.color ?? Color.secondary.opacity(0.4)).frame(width: 3, height: 14)
+            Text(task.title).font(.small).lineLimit(1)
+            Spacer(minLength: 0)
+            // Timer wie bei Routinen nur heute (oder wenn er läuft), an anderen Tagen übers Kontextmenü
+            if live || (occ == nil && day == DateText.today()) {
+                PlanTimerButton(live: live, color: p?.color ?? Theme.accent) {
+                    if live { store.stopTimer(task.id) } else { store.startTimer(task) }
+                }
+            }
+        }
+        .planRow()
+        .help([task.title, p?.name].compactMap { $0 }.joined(separator: " · "))
+        .onTapGesture(perform: onOpen)
+        .draggable(occ.map { "occ|\(task.id)|\($0)" } ?? task.id)
+        .contextMenu {
+            if occ == nil {
+                Button { if live { store.stopTimer(task.id) } else { store.startTimer(task) } } label: {
+                    Label(live ? "Timer stoppen" : "Timer starten", systemImage: live ? "stop.fill" : "play")
+                }
+            }
+            PlanTaskMenu(store: store, task: task, occ: occ, onOpen: onOpen)
+        }
+    }
+}
+
+/// Kleiner ▶ / ■ für die kompakten Zeilen
+struct PlanTimerButton: View {
+    let live: Bool
+    let color: Color
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: live ? "stop.fill" : "play")
+                .font(.system(size: live ? 9 : 11, weight: .medium))
+                .foregroundStyle(live ? .white : .secondary)
+                .frame(width: 20, height: 20)
+                .background(live ? color : .clear, in: Circle())
+                .frame(width: 22, height: PlanRow.height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(live ? "Timer stoppen" : "Timer starten")
+    }
+}
+
+extension View {
+    /// Kompakte Zeile: feste Höhe, Inhalt bündig mit den Überschriften, Hover-Fläche ragt links und rechts etwas heraus
+    func planRow() -> some View {
+        self
+            .frame(maxWidth: .infinity, minHeight: PlanRow.height, maxHeight: PlanRow.height, alignment: .leading)
+            .padding(.horizontal, 6)
+            .hoverTint(RoundedRectangle(cornerRadius: 8, style: .continuous), 0.05)
+            .contentShape(Rectangle())
+            .padding(.horizontal, -6)
+    }
+}
+
+/// Auf eine Zeile oder Karte fallen lassen = davor einsortieren. Balken zeigt, wo der Eintrag landet (.drop-line der PWA).
+struct DropBefore: ViewModifier {
+    let id: String
+    @Binding var current: String?
+    let lineOffset: CGFloat
+    let onDrop: (String) -> Bool
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .top) {
+                if current == id { DropLine().offset(y: lineOffset) }
+            }
+            .dropDestination(for: String.self) { ids, _ in
+                current = nil
+                guard let raw = ids.first, raw != id else { return false }
+                return onDrop(raw)
+            } isTargeted: { on in
+                if on { current = id } else if current == id { current = nil }
+            }
     }
 }
 

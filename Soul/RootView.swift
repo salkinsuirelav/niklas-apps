@@ -96,7 +96,7 @@ struct RootView: View {
         .onOpenURL { open($0) }
         // Kaltstart über das Widget: Aufgaben sind evtl. noch nicht geladen → öffnen, sobald sie da sind
         .onChange(of: store.tasks.count) {
-            if let id = pendingTaskId, let t = store.task(id) { pendingTaskId = nil; linkEdit = t }
+            if let id = pendingTaskId, let t = store.task(id) { pendingTaskId = nil; linkEdit = forToday(t) }
         }
         .sheet(item: $linkNew) { t in
             TaskEditor(store: store, task: t, projects: store.activeProjects) { store.add($0) }
@@ -105,6 +105,8 @@ struct RootView: View {
             TaskEditor(store: store, task: t, projects: store.activeProjects,
                        onSave: { store.update($0) }, onDelete: { store.delete(t) })
         }
+        .modifier(SeriesDeleteAlert(task: Binding(get: { store.seriesToDelete }, set: { store.seriesToDelete = $0 }),
+                                    onThis: { store.deleteOccurrence($0) }, onFuture: { store.deleteFuture($0) }, onAll: { store.delete($0) }))
         // Grundschrift wie die PWA (15 pt) und nicht größer als "Standard", auch wenn
         // am iPhone eine größere Textgröße eingestellt ist – sonst wird alles riesig.
         .font(.body15)
@@ -113,6 +115,9 @@ struct RootView: View {
         .focusLayer(store)
         #endif
     }
+
+    /// Das Widget zeigt heute → bei einer Serie ist der heutige Termin gemeint
+    func forToday(_ t: TaskItem) -> TaskItem { t.repeats(on: DateText.today()) && t.isEvent ? t.at(DateText.today()) : t }
 
     /// soul://new → neue Aufgabe für heute, soul://task/<id> → diese Aufgabe öffnen
     func open(_ url: URL) {
@@ -124,7 +129,7 @@ struct RootView: View {
         case "task":
             let id = url.lastPathComponent
             linkNew = nil
-            if let t = store.task(id) { linkEdit = t } else { pendingTaskId = id }
+            if let t = store.task(id) { linkEdit = forToday(t) } else { pendingTaskId = id }
         default: break
         }
     }

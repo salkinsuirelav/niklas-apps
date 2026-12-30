@@ -212,7 +212,12 @@ struct CalendarGrid: View {
                         ForEach(days, id: \.self) { d in
                             CalendarDayColumn(store: store, day: d, startMin: dayStart * 60, endMin: dayEnd * 60,
                                               onOpen: onOpen, onBlock: onBlock,
-                                              onCreate: { onCreate(TaskItem(id: "", title: "", date: d, time: $0)) })
+                                              onCreate: {
+                                                  // Im Kalender angelegt = Termin (kein Haken), im Blatt auf „Aufgabe“ umstellbar
+                                                  var t = TaskItem(id: "", title: "", date: d, time: $0)
+                                                  t.kind = "event"
+                                                  onCreate(t)
+                                              })
                                 .overlay(alignment: .leading) { Divider() }
                         }
                     }
@@ -389,7 +394,7 @@ struct CalendarDayColumn: View {
                             .offset(x: CGFloat(it.lane) * laneW + 2, y: y(it.s))
                             .onTapGesture {
                                 switch it.kind {
-                                case .task(let t, _): onOpen(t)
+                                case .task(let t, _): onOpen(t.at(day))
                                 case .entry(let e, _): editingEntry = e
                                 case .block(let b): onBlock(b)
                                 }
@@ -520,7 +525,7 @@ struct CalEventView: View {
         switch item.kind {
         case .task(let t, let rep):
             let p = store.project(t.projectId)
-            return ((rep ? "↻ " : "") + t.title, arrow + range, p?.color ?? Theme.accent, rep ? .preview : (t.isDone ? .done : .appt))
+            return ((rep ? "↻ " : "") + t.title, arrow + range, p?.color ?? Theme.accent, rep && !t.isEvent ? .preview : (t.isDone ? .done : .appt))
         case .block(let b):
             return ("🔒 " + (b.label.isEmpty ? "Gesperrt" : b.label), arrow + "\(b.start)–\(b.end)", .secondary, .block)
         case .entry(let en, let t):

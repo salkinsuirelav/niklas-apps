@@ -25,7 +25,7 @@ nonisolated enum Reminders {
 
         let now = Date()
         let upcoming = tasks
-            .compactMap { task in plan(for: task, defaultLead: defaultLead) }
+            .flatMap { task in plans(for: task, defaultLead: defaultLead) }
             .filter { $0.fireAt > now }                 // Vergangenes ignorieren
             .sorted { $0.fireAt < $1.fireAt }           // die nächsten zuerst
             .prefix(60)
@@ -40,7 +40,7 @@ nonisolated enum Reminders {
             // Kalender-Trigger: "an genau diesem Tag um genau diese Uhrzeit"
             let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: item.fireAt)
             let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
-            let request = UNNotificationRequest(identifier: item.task.id, content: content, trigger: trigger)
+            let request = UNNotificationRequest(identifier: item.id, content: content, trigger: trigger)
             try? await center.add(request)
         }
         return upcoming.count
@@ -48,14 +48,25 @@ nonisolated enum Reminders {
 
     // Ein geplanter Zeitpunkt für einen Task
     nonisolated struct Planned {
+        let id: String
         let task: TaskItem
         let fireAt: Date
         let lead: Int
     }
 
-    /// Rechnet aus, wann für diesen Task erinnert wird – oder nil, wenn gar nicht.
-    static func plan(for task: TaskItem, defaultLead: Int?) -> Planned? {
-        guard !task.isDone, let date = task.date, let time = task.time else { return nil }
+    /// Termin-Serien rücken nicht durch Abhaken vor → die nächsten 14 Tage einzeln planen. Sonst genau ein Zeitpunkt.
+    static func plans(for task: TaskItem, defaultLead: Int?) -> [Planned] {
+        guard task.isEvent, !task.repeatRule.isEmpty else {
+            return plan(for: task, on: task.date, defaultLead: defaultLead).map { [$0] } ?? []
+        }
+        let today = DateText.today()
+        return task.occurrences(from: today, to: DateText.addDays(today, 14))
+            .compactMap { plan(for: task, on: $0, defaultLead: defaultLead) }
+    }
+
+    /// Rechnet aus, wann für diesen Task an diesem Tag erinnert wird – oder nil, wenn gar nicht.
+    static func plan(for task: TaskItem, on date: String?, defaultLead: Int?) -> Planned? {
+        guard !task.isDone, let date, let time = task.time else { return nil }
 
         // Vorlauf bestimmen: eigene Einstellung am Task, sonst Standard aus der Web-App
         let lead: Int
@@ -75,6 +86,6 @@ nonisolated enum Reminders {
         fmt.dateFormat = "yyyy-MM-dd HH:mm"
         guard let start = fmt.date(from: "\(date) \(time)") else { return nil }
 
-        return Planned(task: task, fireAt: start.addingTimeInterval(TimeInterval(-lead * 60)), lead: lead)
+        return Planned(id: date == task.date ? task.id : "\(task.id)|\(date)", task: task, fireAt: start.addingTimeInterval(TimeInterval(-lead * 60)), lead: lead)
     }
 }

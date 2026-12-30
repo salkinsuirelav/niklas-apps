@@ -19,6 +19,7 @@ enum TaskOptions {
     struct Lead: Hashable { let min: Int; let label: String }
     // „Wartet“ und Prioritäten gibt es nicht mehr (Niklas, 06.12.). Alte „waiting“-Aufgaben zählen als offen.
     static let statuses = [Opt(id: "todo", label: "Offen"), Opt(id: "doing", label: "In Arbeit"), Opt(id: "done", label: "Erledigt")]
+    static let kinds = [Opt(id: "", label: "Aufgabe"), Opt(id: "event", label: "Termin")]
     static let leads = [Lead(min: 0, label: "Zur Startzeit"), Lead(min: 5, label: "5 Min vorher"), Lead(min: 10, label: "10 Min vorher"),
                         Lead(min: 15, label: "15 Min vorher"), Lead(min: 30, label: "30 Min vorher"), Lead(min: 60, label: "1 Std vorher")]
     static let repeats = [Opt(id: "", label: "Nie"), Opt(id: "daily", label: "Täglich"), Opt(id: "weekdays", label: "Werktags (Mo–Fr)"),
@@ -36,6 +37,7 @@ struct TaskEditor: View {
     @State private var clock: Date
     @State private var repeatKind: String      // "", daily, weekdays, weekly, monthly, days
     @State private var repeatDays: [Int]
+    @State private var askSeries: TaskItem? = nil      // Rückfrage beim Löschen einer Wiederholung
     @State private var finished = false        // schon gespeichert/gelöscht → beim Schließen nichts mehr tun
     @State private var openPicker: OpenPicker? = nil   // ob der Kalender gerade aufgeklappt ist
     @State private var focusTime = false               // Uhrzeit gerade hinzugefügt → Feld gleich zum Tippen fokussieren
@@ -69,6 +71,7 @@ struct TaskEditor: View {
     }
 
     var isNew: Bool { draft.id.isEmpty }
+    var isEvent: Bool { draft.kind == "event" }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -83,7 +86,9 @@ struct TaskEditor: View {
                         .submitLabel(.done)
                         .focused($typing, equals: .title)
 
-                    field("Status") { pills(TaskOptions.statuses, selection: $draft.status) }
+                    // Termin = steht nur im Kalender, ohne Haken und ohne Status
+                    field("Art") { pills(TaskOptions.kinds, selection: $draft.kind) }
+                    if !isEvent { field("Status") { pills(TaskOptions.statuses, selection: $draft.status) } }
                     // Aufgeräumt wie das PWA-Blatt: immer zwei Felder pro Zeile
                     // Mit Uhrzeit:  Datum | Erinnerung,  darunter  Von | Bis
                     // Ohne Uhrzeit: Datum | Uhrzeit
@@ -140,6 +145,15 @@ struct TaskEditor: View {
                         if projects.isEmpty { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
                     }
                     if repeatKind == "days" { field("An diesen Tagen") { weekdayPicker } }
+                    if let until = draft.repeatUntil, !repeatKind.isEmpty {
+                        HStack(spacing: 6) {
+                            Text("Serie endet: \(DateText.label(until))").foregroundStyle(.secondary)
+                            Button("Weiterlaufen lassen") { draft.repeatUntil = nil }
+                                .buttonStyle(.plain).foregroundStyle(Theme.accent)
+                        }
+                        .font(.small)
+                        .padding(.top, -6)
+                    }
                     if hasDate || hasTime {
                         Button("Datum entfernen") { withAnimation(.snappy(duration: 0.2)) { hasDate = false; hasTime = false; openPicker = nil } }
                             .font(.small).foregroundStyle(.secondary).buttonStyle(.plain)
@@ -184,6 +198,32 @@ struct TaskEditor: View {
         .background(Theme.card)
         .focusEffectDisabled()          // Mac: kein blauer Fokus-Rahmen um den ersten Knopf (◯) beim Öffnen
         .onDisappear(perform: autosave)
+        .modifier(SeriesDeleteAlert(task: $askSeries, onThis: { _ in
+            // Die Serie bleibt → Änderungen daran speichern, aber nicht abhaken (das würde den nächsten Eintrag anlegen)
+            var t = build()
+            t.status = lastSaved.status
+            if titleEmpty { t = lastSaved }
+            if t != lastSaved { onSave(t) }
+            finished = true
+            store?.deleteOccurrence(t)
+            dismiss()
+        }, onFuture: { _ in
+            autosave()                   // der alte Eintrag bleibt → Änderungen daran nicht verlieren
+            finished = true
+            store?.deleteFuture(lastSaved)
+            dismiss()
+        }, onAll: { _ in finished = true; onDelete?(); dismiss() }))
+        // Neue Regel gewählt → ein altes Serienende gilt nicht mehr
+        .onChange(of: repeatKind) { draft.repeatUntil = nil }
+        .onChange(of: repeatDays) { draft.repeatUntil = nil }
+        // Ein Termin braucht Tag + Uhrzeit. Wird die Uhrzeit entfernt, ist es wieder eine Aufgabe.
+        .onChange(of: draft.kind) { _, new in
+            guard new == "event" else { return }
+            hasDate = true
+            hasTime = true
+            if draft.isDone { draft.status = "todo" }
+        }
+        .onChange(of: hasTime) { _, new in if !new { draft.kind = "" } }
         // Claude (oder ein anderes Gerät) hat die Notizen geändert, während das Blatt offen ist:
         // übernehmen, solange hier nichts an den Notizen getippt wurde – sonst würde das Speichern sie überschreiben.
         .onChange(of: store?.task(draft.id)?.notes) { _, new in
@@ -208,7 +248,7 @@ struct TaskEditor: View {
                 Button("Abbrechen") { finished = true; dismiss() }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
                 Spacer()
-                Text("Neue Aufgabe").font(.cardHeading)
+                Text(isEvent ? "Neuer Termin" : "Neue Aufgabe").font(.cardHeading)
                 Spacer()
                 Button { save() } label: {
                     Text("Anlegen").font(.small.weight(.semibold)).foregroundStyle(.white)
@@ -218,8 +258,13 @@ struct TaskEditor: View {
                 .buttonStyle(.plain)
                 .disabled(titleEmpty)
             } else {
-                CheckButton(done: draft.isDone) { withAnimation { draft.status = draft.isDone ? "todo" : "done" } }
-                Text(draft.isDone ? "Erledigt" : "Aufgabe").font(.small).foregroundStyle(.secondary)
+                if isEvent {
+                    EventMark()
+                    Text("Termin").font(.small).foregroundStyle(.secondary)
+                } else {
+                    CheckButton(done: draft.isDone) { withAnimation { draft.status = draft.isDone ? "todo" : "done" } }
+                    Text(draft.isDone ? "Erledigt" : "Aufgabe").font(.small).foregroundStyle(.secondary)
+                }
                 Spacer()
                 #if os(iOS)
                 if typing != nil {
@@ -269,7 +314,9 @@ struct TaskEditor: View {
             }
             Spacer()
             if let onDelete {
-                Button { finished = true; onDelete(); dismiss() } label: {
+                Button {
+                    if store != nil, lastSaved.isOpenSeries { askSeries = lastSaved } else { finished = true; onDelete(); dismiss() }
+                } label: {
                     Label("Löschen", systemImage: "trash").font(.small.weight(.medium)).foregroundStyle(.red)
                         .padding(.horizontal, 12).padding(.vertical, 7)
                         .background(Color.red.opacity(0.12), in: Capsule())
@@ -478,7 +525,8 @@ struct TaskEditor: View {
             t.repeatRule = repeatKind
         }
         if t.date == nil { t.repeatRule = "" }   // Wiederholung braucht ein Datum
-        if t.time == nil { t.remind = nil }
+        if t.repeatRule.isEmpty || (t.date ?? "") > (t.repeatUntil ?? "9999") { t.repeatUntil = nil }
+        if t.time == nil { t.remind = nil; t.kind = "" }
         return t
     }
 

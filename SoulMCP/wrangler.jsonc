@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "soul-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // Schützt den Abruf der Client-Metadaten von Claude (Voraussetzung für die Anmeldung ohne offene Registrierung)
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "workers_dev": true,
+  "preview_urls": false,
+  // Ohne ID: wrangler legt den Speicher beim ersten Deploy selbst an
+  "kv_namespaces": [{ "binding": "OAUTH_KV" }],
+  "vars": {
+    "FIREBASE_PROJECT": "tasks-8ea15",
+    // Bestimmt, welcher Tag „heute“ ist
+    "TIMEZONE": "Asia/Seoul"
+  }
+  // FIREBASE_API_KEY kommt als Secret dazu: npx wrangler secret put FIREBASE_API_KEY
+}

@@ -414,12 +414,13 @@ struct JournalDayView: View {
             HStack {
                 CardLabel("Auf dem Plan")
                 Spacer()
-                Text("\(appts.count + store.todayList.count) offen").font(.meta).foregroundStyle(.secondary)
+                Text("\(appts.filter { !$0.isEvent }.count + store.todayList.count) offen").font(.meta).foregroundStyle(.secondary)
             }
             ForEach(appts + list) { t in
-                Button { store.toggleDone(t) } label: {
+                // Termine stehen nur da, Aufgaben lassen sich durch Antippen abhaken
+                Button { if !t.isEvent { store.toggleDone(t) } } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: "circle").font(.system(size: 15)).foregroundStyle(.secondary)
+                        Image(systemName: t.isEvent ? "calendar" : "circle").font(.system(size: 15)).foregroundStyle(.secondary)
                         Text(t.title).font(.small).lineLimit(1).foregroundStyle(Color.primary)
                         Spacer(minLength: 4)
                         if let time = t.time { Text(time).font(.meta).foregroundStyle(.secondary).monospacedDigit() }

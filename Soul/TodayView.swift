@@ -232,8 +232,10 @@ struct TodayView: View {
         // Nach links wischen = erledigt, nach rechts wischen = an Claude geben (ganz durchwischen reicht)
         TaskCard(store: store, task: t, onOpen: { editing = t }, onFocus: { store.focusTaskId = t.id })
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                Button { store.toggleDone(t) } label: { Label("Erledigt", systemImage: "checkmark") }
-                    .tint(.green)
+                if !t.isEvent {
+                    Button { store.toggleDone(t) } label: { Label("Erledigt", systemImage: "checkmark") }
+                        .tint(.green)
+                }
             }
             .swipeActions(edge: .leading, allowsFullSwipe: true) {
                 if !store.aiBusy.contains(t.id) {
@@ -286,7 +288,7 @@ struct TodayView: View {
                 }
                 .padding(.vertical, 8)
                 .contentShape(Rectangle())
-                .onTapGesture { editing = t }
+                .onTapGesture { editing = t.at(DateText.today()) }
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 4)
@@ -430,6 +432,18 @@ struct CountBadge: View {
         Text("\(count)").font(.meta.monospacedDigit()).foregroundStyle(.secondary)
             .padding(.horizontal, 7).padding(.vertical, 2)
             .background(Theme.field, in: Capsule())
+    }
+}
+
+/// Steht bei Terminen dort, wo Aufgaben den Haken haben (gleiche Breite, damit die Kanten bündig bleiben)
+struct EventMark: View {
+    var size: CGFloat = 22
+    var body: some View {
+        Image(systemName: "calendar")
+            .font(.system(size: size * 0.75))
+            .foregroundStyle(.secondary)
+            .frame(width: size, height: size)
+            .accessibilityLabel("Termin")
     }
 }
 
@@ -609,14 +623,14 @@ struct TaskCard: View {
         HStack(alignment: .center, spacing: 10) {
             RoundedRectangle(cornerRadius: 1.5).fill(p?.color ?? Color.secondary.opacity(0.35)).frame(width: 3)
             #if os(macOS)
-            CheckButton(done: task.isDone) { store.toggleDone(task) }
+            if task.isEvent { EventMark() } else { CheckButton(done: task.isDone) { store.toggleDone(task) } }
             #endif
             // iPhone: kein Kreis mehr – nach links wischen = erledigt, nach rechts = an Claude
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(task.title).font(.taskTitle).lineLimit(3)
                 HStack(spacing: 5) {
-                    TaskChips(store: store, task: task, showWhen: false)
+                    TaskChips(store: store, task: task, showWhen: task.isEvent)
                     if isLive, let onFocus {
                         Button("Fokus", action: onFocus).font(.meta.weight(.medium)).foregroundStyle(Theme.accent)
                             .padding(.horizontal, 7).padding(.vertical, 2)
@@ -656,10 +670,10 @@ struct TaskCard: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpen)
         .contextMenu {
-            Button { store.toggleDone(task) } label: { Label("Erledigt", systemImage: "checkmark") }
+            if !task.isEvent { Button { store.toggleDone(task) } label: { Label("Erledigt", systemImage: "checkmark") } }
             if !aiBusy { Button { store.sendToClaude(task) } label: { Label("An Claude geben", systemImage: "sparkles") } }
             if let onFocus { Button(action: onFocus) { Label("Fokus", systemImage: "scope") } }
-            Button(role: .destructive) { store.delete(task) } label: { Label("Löschen", systemImage: "trash") }
+            Button(role: .destructive) { store.requestDelete(task) } label: { Label("Löschen", systemImage: "trash") }
         }
     }
 }

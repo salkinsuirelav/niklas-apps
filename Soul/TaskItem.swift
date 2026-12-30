@@ -20,11 +20,48 @@ nonisolated struct TaskItem: Identifiable, Sendable, Equatable {
     var duration: Int = 60     // geschätzte Dauer in Minuten
     var doneAt: Double?        // wann erledigt (Millisekunden)
     var skip: [String] = []    // einzeln verschobene Termine einer Wiederholung
+    var repeatUntil: String?   // letzter möglicher Tag der Serie (nil = läuft endlos)
     var occOrder: [String: Double] = [:]   // Plan: Position einzelner künftiger Termine dieser Serie, pro Tag
     var createdAt: Double = 0  // Millisekunden seit 1970 (wie Date.now() in JavaScript)
     var attachments: [Attachment] = []   // Dateien/Fotos in iCloud (Attachments.swift)
 
+    var kind: String = ""      // "" = Aufgabe, "event" = Termin (steht nur im Kalender, wird nicht abgehakt)
+
+    /// Nur in der App, nicht gespeichert: angetippter Tag einer Serie, wenn es nicht der erste ist (für „Nur diesen löschen“)
+    var occ: String? = nil
+    func at(_ day: String?) -> TaskItem { var t = self; t.occ = day == date ? nil : day; return t }
+
     var isDone: Bool { status == "done" }
+    /// Termin statt Aufgabe: kein Haken, nie überfällig. Ohne Tag oder Uhrzeit zählt der Eintrag wieder als Aufgabe.
+    var isEvent: Bool { kind == "event" && date != nil && time != nil }
+
+    /// Fällt eine offene Wiederholung an diesem Tag an? Nur Tage NACH ihrem Datum.
+    func repeats(on day: String) -> Bool {
+        guard !repeatRule.isEmpty, let start = date, !isDone, day > start, !skip.contains(day) else { return false }
+        if let repeatUntil, day > repeatUntil { return false }
+        if let days = RepeatRule.days(repeatRule) { return days.contains(DateText.weekday(day)) }
+        switch repeatRule {
+        case "daily": return true
+        case "weekdays": return DateText.weekday(day) < 5
+        case "weekly": return DateText.weekday(day) == DateText.weekday(start)
+        case "monthly": return day.suffix(2) == start.suffix(2)
+        default: return false
+        }
+    }
+
+    /// Alle Tage von `from` bis `to` (inklusive), an denen dieser Eintrag stattfindet.
+    /// Nur Termine laufen als Serie von selbst weiter – Aufgaben rücken erst beim Abhaken vor.
+    func occurrences(from: String, to: String) -> [String] {
+        guard let date else { return [] }
+        var out = date >= from && date <= to ? [date] : []
+        guard isEvent, !repeatRule.isEmpty else { return out }
+        var d = max(DateText.addDays(date, 1), from)
+        while d <= to {
+            if repeats(on: d) { out.append(d) }
+            d = DateText.addDays(d, 1)
+        }
+        return out
+    }
 
     /// Aus einem Firestore-Dokument (Wörterbuch) einen TaskItem machen
     init(id: String, data d: [String: Any]) {
@@ -42,8 +79,10 @@ nonisolated struct TaskItem: Identifiable, Sendable, Equatable {
         duration = (d["duration"] as? NSNumber)?.intValue ?? 60
         doneAt = (d["doneAt"] as? NSNumber)?.doubleValue
         skip = d["skip"] as? [String] ?? []
+        repeatUntil = d["repeatUntil"] as? String
         occOrder = (d["occOrder"] as? [String: Any])?.compactMapValues { ($0 as? NSNumber)?.doubleValue } ?? [:]
         createdAt = (d["createdAt"] as? NSNumber)?.doubleValue ?? 0
+        kind = d["kind"] as? String ?? ""
         attachments = (d["attachments"] as? [[String: Any]])?.compactMap(Attachment.init) ?? []
     }
 
@@ -64,7 +103,7 @@ nonisolated struct TaskItem: Identifiable, Sendable, Equatable {
     }
 
     var isOverdue: Bool {
-        guard let date, !isDone else { return false }
+        guard let date, !isDone, !isEvent else { return false }
         return date < DateText.today()
     }
 

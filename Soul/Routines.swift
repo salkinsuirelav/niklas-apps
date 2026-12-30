@@ -139,7 +139,17 @@ extension TaskStore {
 
     /// Läuft der Timer für GENAU diesen Termin? (alle Termine einer Routine teilen sich die ID)
     func isRoutineLive(_ r: Routine, origin: String) -> Bool {
-        runningAll.contains { $0.taskId == r.id && ($0.routineDay ?? DateText.today()) == origin }
+        liveRoutineEntry(r, origin: origin) != nil
+    }
+    func liveRoutineEntry(_ r: Routine, origin: String) -> TimeEntry? {
+        let t0 = DateText.today()
+        return runningAll.first { $0.taskId == r.id && ($0.routineDay ?? t0) == origin }
+    }
+
+    /// Termin abschließen (Fokus-Modus): Timer stoppen und abhaken. Ein schon gesetzter Haken bleibt.
+    func finishRoutine(_ r: Routine, origin: String) {
+        stopRoutineTimer(r, origin: origin)
+        if !r.isOccurrenceDone(origin) { toggleRoutine(r, on: origin) }
     }
 
     /// Timer für einen Routine-Termin (Eintrag mit taskId = Routinen-ID, routineDay = Tag, Projekt der Routine)
@@ -397,8 +407,8 @@ struct RoutineEditor: View {
 }
 
 
-/// Routine in einer Plan-Spalte: gestrichelte Kapsel mit ↻, Haken, Timer und Streak. Ziehbar wie Aufgaben.
-struct PlanRoutineCard: View {
+/// Routine in einer Plan-Spalte: eine Zeile mit Haken in Bereichsfarbe, Name, Streak und Timer. Ziehbar wie Aufgaben.
+struct PlanRoutineRow: View {
     let store: TaskStore
     let routine: Routine
     let day: String          // Spalte, in der die Karte steht
@@ -408,65 +418,45 @@ struct PlanRoutineCard: View {
     var body: some View {
         let done = routine.isOccurrenceDone(origin)
         let canCheck = day <= DateText.today()
-        let color = store.area(routine.areaId)?.color ?? Theme.accent
         let live = store.isRoutineLive(routine, origin: origin)
         let isToday = day == DateText.today()
         let project = store.project(routine.projectId)
         let area = store.area(routine.areaId)
+        let color = area?.color ?? project?.color ?? Theme.accent
         HStack(spacing: 8) {
             Button {
                 if canCheck { store.toggleRoutine(routine, on: origin) }
             } label: {
                 Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(done ? color : .secondary)
+                    .font(.system(size: 15))
+                    .foregroundStyle(color)
                     .opacity(canCheck ? 1 : 0.4)
+                    .frame(width: 16, height: PlanRow.height)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            Text("↻").font(.small).foregroundStyle(color)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(routine.name)
-                    .font(.small)
-                    .strikethrough(done)
-                    .foregroundStyle(done ? .secondary : .primary)
-                    .lineLimit(1)
-                // Wozu gehört die Routine? Projekt (mit Symbol), sonst Bereich
-                HStack(spacing: 3) {
-                    if let project {
-                        Image(systemName: project.symbol).foregroundStyle(project.color)
-                        Text(project.name).lineLimit(1)
-                    } else if let area {
-                        Circle().fill(area.color).frame(width: 6, height: 6)
-                        Text(area.name).lineLimit(1)
-                    }
-                    if origin != day {
-                        Text((project != nil || area != nil ? "· " : "") + "verschoben von "
-                             + ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"][DateText.weekday(origin)])
-                    }
-                }
-                .font(.meta).foregroundStyle(.secondary)
-            }
+            Text(routine.name)
+                .font(.small)
+                .strikethrough(done)
+                .foregroundStyle(done ? .secondary : .primary)
+                .lineLimit(1)
             Spacer(minLength: 0)
+            if origin != day {
+                Text("von " + ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"][DateText.weekday(origin)])
+                    .font(.meta).foregroundStyle(.secondary).fixedSize()
+            }
             let st = routine.streak(DateText.today())
-            if st > 1 { Text("🔥\(st)").font(.small.monospacedDigit()).foregroundStyle(.secondary) }
+            if st > 1 { Text("🔥\(st)").font(.meta.monospacedDigit()).foregroundStyle(.secondary).fixedSize() }
             // Timer nur am heutigen Tag (oder wenn er schon läuft) – sonst starten alle künftigen Termine mit
             if !done && (isToday || live) {
-                Button { live ? store.stopRoutineTimer(routine, origin: origin) : store.startRoutineTimer(routine, origin: origin) } label: {
-                    Image(systemName: live ? "stop.fill" : "play")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(live ? .white : .secondary)
-                        .frame(width: 22, height: 22)
-                        .background(live ? color : .clear, in: Circle())
-                        .contentShape(Circle())
+                PlanTimerButton(live: live, color: color) {
+                    if live { store.stopRoutineTimer(routine, origin: origin) } else { store.startRoutineTimer(routine, origin: origin) }
                 }
-                .buttonStyle(.plain)
-                .help(live ? "Timer stoppen" : "Timer starten")
             }
         }
-        .padding(.leading, 10).padding(.trailing, 6).padding(.vertical, 6)
-        .background(color.opacity(0.06), in: Capsule())
-        .overlay(Capsule().strokeBorder(color.opacity(live ? 0.9 : 0.45), style: StrokeStyle(lineWidth: live ? 1.5 : 1, dash: [4, 3])))
-        .opacity(done ? 0.7 : 1)
-        .contentShape(Capsule())
+        .planRow()
+        // Wozu die Routine gehört, steht als Farbe am Haken und beim Drüberfahren als Text
+        .help([routine.name, project?.name ?? area?.name].compactMap { $0 }.joined(separator: " · "))
         .onTapGesture(perform: onOpen)
         .draggable("rt|\(routine.id)|\(origin)")
         .contextMenu {
