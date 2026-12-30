@@ -67,23 +67,27 @@ enum WhoopProto {
     /// Sammelt Notify-Bytes und gibt vollständige Payloads zurück (Header-CRC geprüft, bei Fehler Neusuche ab nächstem 0xAA).
     nonisolated struct Deframer {
         private var buf: [UInt8] = []
+        /// Für die Diagnose: verworfene Bytes und erkannte Frames
+        private(set) var dropped = 0
+        private(set) var frames = 0
 
         mutating func push(_ d: Data) -> [[UInt8]] {
             buf += d
             var out: [[UInt8]] = []
             while true {
-                guard let start = buf.firstIndex(of: 0xAA) else { buf.removeAll(); break }
-                if start > 0 { buf.removeFirst(start) }
+                guard let start = buf.firstIndex(of: 0xAA) else { dropped += buf.count; buf.removeAll(); break }
+                if start > 0 { dropped += start; buf.removeFirst(start) }
                 guard buf.count >= 8 else { break }
                 let crc = UInt16(buf[6]) | UInt16(buf[7]) << 8
-                guard crc16Modbus(buf[0..<6]) == crc else { buf.removeFirst(); continue }
+                guard crc16Modbus(buf[0..<6]) == crc else { dropped += 1; buf.removeFirst(); continue }
                 let len = Int(buf[2]) | Int(buf[3]) << 8
-                guard len >= 4, len < 4096 else { buf.removeFirst(); continue }
+                guard len >= 4, len < 65_536 else { dropped += 1; buf.removeFirst(); continue }
                 guard buf.count >= 8 + len else { break }
                 out.append(Array(buf[8..<(8 + len - 4)]))
+                frames += 1
                 buf.removeFirst(8 + len)
             }
-            if buf.count > 16_384 { buf.removeAll() }
+            if buf.count > 140_000 { dropped += buf.count; buf.removeAll() }
             return out
         }
     }
@@ -117,6 +121,9 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     @ObservationIgnored private var peripheral: CBPeripheral?
     @ObservationIgnored private var commandChar: CBCharacteristic?
     @ObservationIgnored private var deframers: [CBUUID: WhoopProto.Deframer] = [:]
+    @ObservationIgnored private var framedChars: Set<CBUUID> = []
+    @ObservationIgnored private var charNotes: [CBUUID: (n: Int, bytes: Int)] = [:]
+    @ObservationIgnored private var clockSetThisConnection = false
     @ObservationIgnored private var seq: UInt8 = 0
     @ObservationIgnored private var helloSent = false
     @ObservationIgnored private var wantConnect = false
@@ -172,6 +179,10 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     private func finishSync(_ reason: String) {
         guard syncing else { return }
         syncing = false
+        for (u, cn) in charNotes.sorted(by: { $0.key.uuidString < $1.key.uuidString }) {
+            let d = deframers[u]
+            WhoopHistory.shared.noteDiag("kanal \(u.uuidString.prefix(8).lowercased()): \(cn.n) Meldungen, \(cn.bytes) B, \(d?.frames ?? 0) Frames, \(d?.dropped ?? 0) B verworfen")
+        }
         let summary = WhoopHistory.shared.commit()
         note("\(reason): \(summary)")
         if let p = peripheral, let c = commandChar, p.state == .connected {   // Live-Puls wieder an
@@ -183,12 +194,16 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     /// Band-Uhr stellen, wenn sie falsch geht (z. B. Jahr 2000 nach langer Zeit ohne Whoop-App).
     /// Die alte Abweichung wird gemerkt, damit schon gespeicherte Daten richtig eingeordnet werden.
     private func fixClockIfNeeded() {
-        guard let p = peripheral, let c = commandChar, let d = clockDrift, abs(d) > 30 else { return }
-        UserDefaults.standard.set(d, forKey: WhoopHistory.rtcOffsetKey)
+        guard let p = peripheral, let c = commandChar, !clockSetThisConnection else { return }
+        // Abweichung bekannt und klein → nichts tun. Unbekannt (kein k10-Paket) → trotzdem stellen, iPhone-Zeit stimmt.
+        if let d = clockDrift, abs(d) <= 30 { return }
+        clockSetThisConnection = true
+        let d = clockDrift ?? 0
+        if clockDrift != nil { UserDefaults.standard.set(d, forKey: WhoopHistory.rtcOffsetKey) }
         let now = UInt32(Date.now.timeIntervalSince1970)
         let b: [UInt8] = [UInt8(now & 0xFF), UInt8((now >> 8) & 0xFF), UInt8((now >> 16) & 0xFF), UInt8(now >> 24), 0, 0, 0, 0]
         write(c, on: p, cmd: WhoopProto.cmdSetClock, data: b)   // SET_CLOCK: u32 Sekunden + u32 Sub-Sekunden (LE)
-        note("Band-Uhr gestellt (lag \(d) s daneben)")
+        note(clockDrift == nil ? "Band-Uhr gestellt" : "Band-Uhr gestellt (lag \(d) s daneben)")
         clockDrift = nil   // wird mit dem nächsten Live-Puls neu gemessen
         WhoopHistory.shared.clockDrift = nil
     }
@@ -223,6 +238,9 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         helloSent = false
         commandChar = nil
         deframers = [:]
+        framedChars = []
+        charNotes = [:]
+        clockSetThisConnection = false
         central?.connect(p, options: nil)
     }
 
@@ -249,8 +267,8 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         write(c, on: p, cmd: WhoopProto.cmdRealtimeHR, data: [1])
         write(c, on: p, cmd: WhoopProto.cmdR10R11Realtime, data: [1])
         note("Live-Puls angefordert")
-        Task { @MainActor [weak self] in   // nach dem ersten Live-Puls kennen wir die Uhr-Abweichung
-            try? await Task.sleep(for: .seconds(3))
+        Task { @MainActor [weak self] in   // kurz warten (Live-Paket liefert evtl. die Abweichung), dann Uhr stellen
+            try? await Task.sleep(for: .seconds(2))
             guard let self, !self.syncing else { return }
             self.fixClockIfNeeded()
         }
@@ -352,7 +370,16 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
                 case WhoopProto.firmwareChar, WhoopProto.modelChar:
                     peripheral.readValue(for: c)
                 default:
-                    if WhoopProto.notify5.contains(c.uuid) { peripheral.setNotifyValue(true, for: c) }
+                    // alle meldenden Kanäle des Whoop-Dienstes abonnieren, nicht nur die bekannten
+                    if service.uuid == WhoopProto.service5 || WhoopProto.notify5.contains(c.uuid),
+                       c.properties.contains(.notify) || c.properties.contains(.indicate) {
+                        framedChars.insert(c.uuid)
+                        peripheral.setNotifyValue(true, for: c)
+                    }
+                }
+                if c.uuid == WhoopProto.command5, c.properties.contains(.notify) || c.properties.contains(.indicate) {
+                    framedChars.insert(c.uuid)
+                    peripheral.setNotifyValue(true, for: c)
                 }
             }
             if commandChar != nil, state != .connected {
@@ -397,7 +424,9 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         case WhoopProto.firmwareChar: firmware = String(decoding: b, as: UTF8.self).trimmingCharacters(in: .controlCharacters)
         case WhoopProto.modelChar: model = String(decoding: b, as: UTF8.self).trimmingCharacters(in: .controlCharacters)
         default:
-            guard WhoopProto.notify5.contains(uuid) else { return }
+            guard framedChars.contains(uuid) || WhoopProto.notify5.contains(uuid) else { return }
+            let cn = charNotes[uuid] ?? (0, 0)
+            charNotes[uuid] = (cn.n + 1, cn.bytes + v.count)
             var d = deframers[uuid] ?? WhoopProto.Deframer()
             let payloads = d.push(v)
             deframers[uuid] = d
@@ -431,7 +460,7 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         case 36 where p.count > 4, 38 where p.count > 4:   // (PUFFIN_)COMMAND_RESPONSE: [36, seq, cmd, seq, result]
             let names: [UInt8: String] = [0: "abgelehnt", 1: "ok", 2: "läuft", 3: "nicht unterstützt"]
             let cmd = p[2]
-            if p[4] == 0 || p[4] == 3 || [22, 23, 34].contains(cmd) {
+            if p[4] == 0 || p[4] == 3 || [10, 11, 22, 23, 34].contains(cmd) {
                 let line = "Befehl \(cmd): " + (names[p[4]] ?? "Ergebnis \(p[4])")
                 if cmd != 23 || p[4] != 1 { note(line) }
                 WhoopHistory.shared.noteDiag("resp \(type) cmd \(cmd) → \(p[4]): " + p.prefix(24).map { String(format: "%02x", $0) }.joined())

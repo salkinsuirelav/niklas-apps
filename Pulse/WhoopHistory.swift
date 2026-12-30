@@ -119,7 +119,12 @@ final class WhoopHistory {
     func noteDiag(_ s: String) { if diag.count < 60 { diag.append(s) } }
 
     func noteMeta(_ p: [UInt8]) {
-        if diag.filter({ $0.hasPrefix("meta") }).count < 6 { diag.append("meta \(p.first ?? 0) (\(p.count) B): " + Self.hex(p.prefix(32))) }
+        let n = diag.filter({ $0.hasPrefix("meta") }).count
+        if n == 0, p.count >= 7 {   // Band-Zeit aus METADATA (u32 LE an 3) – zeigt, ob die Uhr stimmt
+            let t = Date(timeIntervalSince1970: TimeInterval(u32(p, 3)))
+            diag.append("Band-Zeit: " + t.formatted(date: .numeric, time: .standard))
+        }
+        if n < 6 { diag.append("meta \(p.first ?? 0) (\(p.count) B): " + Self.hex(p.prefix(32))) }
     }
 
     /// Ergebnis übernehmen und speichern. Gibt eine Kurz-Zusammenfassung zurück.
