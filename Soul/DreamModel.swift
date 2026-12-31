@@ -157,7 +157,30 @@ nonisolated enum Collage {
 
     /// Kacheln der Reihe nach in den ersten freien Platz setzen, danach Löcher schließen:
     /// zuerst wächst die letzte Kachel (das „+“), dann die Nachbarn. So sind alle Kanten bündig.
+    /// Bleibt trotzdem ein Loch (selten), wird eine Kachel daneben etwas kleiner – so geht es immer auf.
     static func pack(_ spans: [CollageSpan], columns n: Int) -> (cells: [CollageCell], rows: Int) {
+        let one = CollageSpan(w: 1, h: 1)
+        var sp = spans
+        while true {
+            let first = place(sp, columns: n)
+            if first.around.isEmpty { return (first.cells, first.rows) }
+            var candidates = first.around.sorted(by: >).filter { sp[$0] != one }
+            if candidates.isEmpty { candidates = sp.indices.reversed().filter { sp[$0] != one } }
+            guard let next = candidates.first else { return (first.cells, first.rows) }
+            for i in candidates {
+                for smaller in [CollageSpan(w: sp[i].w, h: 1), CollageSpan(w: 1, h: sp[i].h), one] where smaller != sp[i] {
+                    var test = sp
+                    test[i] = smaller
+                    let result = place(test, columns: n)
+                    if result.around.isEmpty { return (result.cells, result.rows) }
+                }
+            }
+            sp[next] = one
+        }
+    }
+
+    /// Ein Durchgang. `around` = Kacheln neben dem ersten übrigen Loch (leer = alles bündig)
+    private static func place(_ spans: [CollageSpan], columns n: Int) -> (cells: [CollageCell], rows: Int, around: [Int]) {
         var grid: [[Int]] = []
         var cells: [CollageCell] = []
         func isFree(_ x: Int, _ y: Int, _ w: Int, _ h: Int) -> Bool {
@@ -195,7 +218,16 @@ nonisolated enum Collage {
                 cells[i] = c
             }
         }
-        return (cells, rows)
+        for y in 0..<rows {
+            for x in 0..<n where grid[y][x] == -1 {
+                var around = Set<Int>()
+                for (xx, yy) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] where xx >= 0 && xx < n && yy >= 0 && yy < rows {
+                    if grid[yy][xx] >= 0 { around.insert(grid[yy][xx]) }
+                }
+                return (cells, rows, Array(around))
+            }
+        }
+        return (cells, rows, [])
     }
 }
 

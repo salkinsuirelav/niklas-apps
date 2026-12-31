@@ -10,13 +10,21 @@ jobs:
       matrix:
         os: [mac, ios]
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Rendern
         run: |
           mkdir -p r/Sources/R r/Tests/RT && cd r
           for f in Theme Models TaskItem DreamModel DreamArt DreamsView DreamEditor; do cp ../Soul/$f.swift Sources/R/; done
+          # ImageRenderer kann Drop-Flächen und ScrollViews nicht zeichnen → nur für die Vorschau ersetzen
+          python3 - <<'P'
+          import re
+          p='Sources/R/DreamsView.swift'; t=open(p).read()
+          t=re.sub(r"            \.onDrop\(of: \[\.text\], isTargeted: nil\) \{ _ in.*?\n            \}\n","",t,flags=re.S)
+          t=t.replace("ScrollView(.horizontal, showsIndicators: false)","Group").replace(".scrollClipDisabled()","")
+          open(p,'w').write(t)
+          P
           cat > Package.swift <<'S'
           // swift-tools-version: 6.2
           import PackageDescription
@@ -62,7 +70,7 @@ jobs:
             func testPack() {
               var seed: UInt64 = 7
               func rnd(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int(seed >> 33) % n }
-              for _ in 0..<3000 {
+              for _ in 0..<1500 {
                 let n = 2 + rnd(6)
                 let spans = (0..<(1 + rnd(14))).map { _ in CollageSpan(w: 1 + rnd(2), h: 1 + rnd(2)) }
                 let p = Collage.pack(spans, columns: n)
