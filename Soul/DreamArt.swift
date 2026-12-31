@@ -9,7 +9,7 @@ struct HorizonHero: View {
     let total: Int
     let year: Int
     @Environment(\.colorScheme) private var scheme
-    @State private var shown: Double?
+    @State private var shown = 0.0       // startet am Wasser und steigt beim Öffnen auf den aktuellen Stand
 
     #if os(macOS)
     static let height: CGFloat = 210
@@ -20,7 +20,7 @@ struct HorizonHero: View {
     var body: some View {
         let goal = total == 0 ? 0 : Double(done) / Double(total)
         let ink = scheme == .dark ? Color.white : Color(hex: "#1c2b45")
-        HorizonScene(progress: shown ?? goal, dark: scheme == .dark)
+        HorizonScene(progress: shown, dark: scheme == .dark)
             .overlay(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(String(year)).font(.system(size: 44, weight: .bold)).kerning(-1)
@@ -33,7 +33,6 @@ struct HorizonHero: View {
             .frame(height: Self.height)
             .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
             .onAppear {
-                shown = 0
                 withAnimation(.easeOut(duration: 1.4)) { shown = goal }
             }
             .onChange(of: goal) { _, g in withAnimation(.easeInOut(duration: 1.6)) { shown = g } }
