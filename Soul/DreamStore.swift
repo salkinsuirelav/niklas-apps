@@ -78,7 +78,28 @@ final class DreamStore {
         return true
     }
 
-    /// Mehrere Fotos auf einmal aufs Vision Board
+    /// Bilddateien aus dem Finder / aus „Dateien“, der Reihe nach. Mehr als `limit` auf einmal werden nicht genommen.
+    func addFiles(_ urls: [URL], limit: Int) async {
+        let images = urls.filter { url in
+            UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) ?? false
+        }
+        var problem: String?
+        if images.count < urls.count { problem = "Nur Bilder kommen aufs Board, andere Dateien habe ich ausgelassen." }
+        if images.count > limit { problem = "Es gehen \(limit) Bilder auf einmal. Die ersten \(limit) sind drin, wähl den Rest danach." }
+        for url in images.prefix(limit) {
+            let data = await Task.detached { () -> Data? in
+                let ok = url.startAccessingSecurityScopedResource()
+                defer { if ok { url.stopAccessingSecurityScopedResource() } }
+                return try? Data(contentsOf: url)
+            }.value
+            guard let data else { problem = "„\(url.lastPathComponent)“ konnte nicht gelesen werden."; continue }
+            await addPhoto(data)
+            if let error { problem = error }
+        }
+        if let problem { error = problem }
+    }
+
+    /// Ein Foto aufs Vision Board
     func addPhoto(_ image: Data) async {
         var d = Dream(kind: "photo")
         d.size = Dream.size(forAspect: DreamPhotos.aspect(image) ?? 1)
@@ -88,9 +109,6 @@ final class DreamStore {
     func setDone(_ d: Dream, _ done: Bool) {
         ref()?.document(d.id).updateData(["done": done, "doneAt": done ? TaskStore.nowMs() : NSNull(), "updatedAt": TaskStore.nowMs()], completion: report)
     }
-    func setSize(_ d: Dream, _ size: String) {
-        ref()?.document(d.id).updateData(["size": size, "updatedAt": TaskStore.nowMs()], completion: report)
-    }
     func removeFromBoard(_ d: Dream) {
         ref()?.document(d.id).updateData(["onBoard": false, "updatedAt": TaskStore.nowMs()], completion: report)
     }
@@ -99,21 +117,30 @@ final class DreamStore {
         if let p = d.photo { Task { await AttachmentStore.deleteFile(p) } }
     }
 
-    // MARK: Umsortieren (erst nur lokal beim Ziehen, gespeichert wird beim Loslassen)
+    // MARK: Eigene Anordnung
 
-    func move(_ id: String, to target: String) {
-        guard id != target, let from = dreams.firstIndex(where: { $0.id == id }),
-              let to = dreams.firstIndex(where: { $0.id == target }) else { return }
-        let d = dreams.remove(at: from)
-        dreams.insert(d, at: to)
-    }
-    func saveOrder() {
+    /// Plätze aller Kacheln für ein Raster sichern (nur was sich geändert hat)
+    func saveGrid(_ cells: [String: CollageCell], key: String) {
         guard let r = ref() else { return }
         let batch = Firestore.firestore().batch()
         var changed = false
-        for i in dreams.indices where dreams[i].order != Double(i) {
-            dreams[i].order = Double(i)
-            batch.updateData(["order": i, "updatedAt": TaskStore.nowMs()], forDocument: r.document(dreams[i].id))
+        for i in dreams.indices {
+            guard let c = cells[dreams[i].id], dreams[i].grid[key] != c else { continue }
+            dreams[i].grid[key] = c               // sofort lokal, damit beim Loslassen nichts springt
+            batch.updateData(["grid.\(key)": c.dict, "updatedAt": TaskStore.nowMs()], forDocument: r.document(dreams[i].id))
+            changed = true
+        }
+        if changed { batch.commit(completion: report) }
+    }
+
+    /// Eigene Anordnung verwerfen → wieder automatische Collage
+    func resetGrid(key: String) {
+        guard let r = ref() else { return }
+        let batch = Firestore.firestore().batch()
+        var changed = false
+        for i in dreams.indices where dreams[i].grid[key] != nil {
+            dreams[i].grid[key] = nil
+            batch.updateData(["grid.\(key)": FieldValue.delete(), "updatedAt": TaskStore.nowMs()], forDocument: r.document(dreams[i].id))
             changed = true
         }
         if changed { batch.commit(completion: report) }

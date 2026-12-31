@@ -134,14 +134,6 @@ struct DreamEditor: View {
                 if dream.isWish {
                     Section { Toggle("Auch aufs Vision Board", isOn: $dream.onBoard) }
                 }
-                if dream.isOnBoard {
-                    Section("Größe auf dem Board") {
-                        Picker("Größe", selection: $dream.size) {
-                            ForEach(Dream.sizes, id: \.0) { s in Text(s.1).tag(s.0) }
-                        }
-                        .pickerStyle(.segmented).labelsHidden()
-                    }
-                }
                 if let failed { Section { Text(failed).font(.small).foregroundStyle(.red) } }
                 if !isNew {
                     Section {
