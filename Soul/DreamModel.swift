@@ -2,7 +2,7 @@
 //
 // Firestore: users/<ID>/dreams/<id>
 //   { kind "wish"|"photo"|"quote", title, note, category, emoji, target "2027"|"", size "s"|"w"|"t"|"l", color,
-//     onBoard, photo {id,name,type,size,createdAt}, done, doneAt, order, createdAt, updatedAt }
+//     onBoard, grid { wide {x,y,w,h}, phone {x,y,w,h} } (eigene Anordnung), photo {id,name,type,size,createdAt}, done, doneAt, order, createdAt, updatedAt }
 //   wish  = Eintrag der Bucket List (mit onBoard zusätzlich auf dem Vision Board)
 //   photo = Bild auf dem Vision Board, quote = Satz auf dem Vision Board
 // Die Bilddatei liegt wie bei den Anhängen in iCloud (Attachments.swift), hier steht nur der Verweis.
@@ -19,6 +19,7 @@ nonisolated struct Dream: Identifiable, Sendable, Equatable {
     var emoji: String = ""
     var target: String = ""
     var size: String = "s"
+    var grid: [String: CollageCell] = [:]     // Platz auf dem Board je Raster ("wide" Mac/iPad, "phone" iPhone)
     var colorIndex: Int = 0
     var onBoard: Bool = false
     var photo: Attachment? = nil
@@ -38,6 +39,7 @@ nonisolated struct Dream: Identifiable, Sendable, Equatable {
         emoji = d["emoji"] as? String ?? ""
         target = d["target"] as? String ?? ""
         size = d["size"] as? String ?? "s"
+        for (key, value) in d["grid"] as? [String: [String: Any]] ?? [:] { grid[key] = CollageCell(value) }
         colorIndex = (d["color"] as? NSNumber)?.intValue ?? 0
         onBoard = d["onBoard"] as? Bool ?? false
         photo = (d["photo"] as? [String: Any]).flatMap { Attachment($0) }
@@ -52,7 +54,7 @@ nonisolated struct Dream: Identifiable, Sendable, Equatable {
     var isOnBoard: Bool { !isWish || onBoard }
     var cat: DreamCategory { DreamCategory(rawValue: category) ?? .travel }
 
-    /// Größe auf dem Vision Board in Rasterfeldern
+    /// Startgröße auf dem Vision Board (bis Niklas selbst anordnet)
     var span: CollageSpan {
         switch size {
         case "w": CollageSpan(w: 2, h: 1)
@@ -61,10 +63,6 @@ nonisolated struct Dream: Identifiable, Sendable, Equatable {
         default: CollageSpan(w: 1, h: 1)
         }
     }
-    static let sizes: [(String, String, String)] = [
-        ("s", "Klein", "square"), ("w", "Breit", "rectangle"), ("t", "Hoch", "rectangle.portrait"), ("l", "Groß", "square.grid.2x2"),
-    ]
-
     /// Passende Größe zum Seitenverhältnis eines Fotos
     static func size(forAspect a: CGFloat) -> String { a > 1.25 ? "w" : (a < 0.85 ? "t" : "s") }
 
@@ -150,11 +148,19 @@ nonisolated enum DreamIdeas {
 // MARK: - Collage-Raster (bündig, ohne Lücken)
 
 nonisolated struct CollageSpan: Equatable, Sendable { var w: Int; var h: Int }
-nonisolated struct CollageCell: Equatable, Sendable { var x: Int; var y: Int; var w: Int; var h: Int }
+nonisolated struct CollageCell: Equatable, Sendable {
+    var x: Int, y: Int, w: Int, h: Int
+    var dict: [String: Any] { ["x": x, "y": y, "w": w, "h": h] }
+
+    init(x: Int, y: Int, w: Int, h: Int) { self.x = x; self.y = y; self.w = w; self.h = h }
+    init?(_ d: [String: Any]) {
+        guard let x = (d["x"] as? NSNumber)?.intValue, let y = (d["y"] as? NSNumber)?.intValue,
+              let w = (d["w"] as? NSNumber)?.intValue, let h = (d["h"] as? NSNumber)?.intValue else { return nil }
+        self.init(x: x, y: y, w: w, h: h)
+    }
+}
 
 nonisolated enum Collage {
-    static func columns(width: CGFloat) -> Int { width < 520 ? 2 : max(3, Int(width / 210)) }
-
     /// Kacheln der Reihe nach in den ersten freien Platz setzen, danach Löcher schließen:
     /// zuerst wächst die letzte Kachel (das „+“), dann die Nachbarn. So sind alle Kanten bündig.
     /// Bleibt trotzdem ein Loch (selten), wird eine Kachel daneben etwas kleiner – so geht es immer auf.
@@ -231,29 +237,113 @@ nonisolated enum Collage {
     }
 }
 
-/// SwiftUI-Anordnung für das Vision Board. Die Spaltenzahl folgt aus der Breite (iPhone 2, Mac mehr).
-nonisolated struct CollageLayout: Layout {
-    var spans: [CollageSpan]
-    var spacing: CGFloat = 8          // = Gap.item
-    var ratio: CGFloat = 0.86          // Höhe eines Felds im Verhältnis zur Breite
+// MARK: - Eigene Anordnung (Modus „Anordnen“)
 
-    func metrics(_ width: CGFloat) -> (cells: [CollageCell], cell: CGSize, height: CGFloat) {
-        let n = Collage.columns(width: width)
-        let p = Collage.pack(spans, columns: n)
+/// Das Board hat ein feines Raster: 8 Spalten am Mac/iPad, 4 am iPhone. Jedes Raster merkt sich seine eigene Anordnung.
+nonisolated enum BoardGrid {
+    static let maxHeight = 8
+    static func columns(_ key: String) -> Int { key == "wide" ? 8 : 4 }
+
+    /// Fertige Plätze für alle Kacheln. Noch nie angeordnet → lückenlose Collage.
+    /// Sonst gelten die gespeicherten Plätze, neue Bilder kommen in die erste freie Lücke.
+    static func cells(_ items: [Dream], key: String) -> [String: CollageCell] {
+        let n = columns(key)
+        var out: [String: CollageCell] = [:]
+        guard items.contains(where: { $0.grid[key] != nil }) else {
+            let packed = Collage.pack(items.map(\.span), columns: n / 2).cells
+            for (d, c) in zip(items, packed) { out[d.id] = CollageCell(x: c.x * 2, y: c.y * 2, w: c.w * 2, h: c.h * 2) }
+            return out
+        }
+        for d in items { if let c = d.grid[key] { out[d.id] = clamp(c, n) } }
+        out = settle(out, first: nil)
+        for d in items where out[d.id] == nil {
+            var c = CollageCell(x: 0, y: 0, w: d.span.w * 2, h: d.span.h * 2)
+            while hits(c, out.values) {
+                c.x += 1
+                if c.x + c.w > n { c.x = 0; c.y += 1 }
+            }
+            out[d.id] = c
+        }
+        return settle(out, first: nil)
+    }
+
+    /// Kachel `id` an einen neuen Platz (oder auf eine neue Größe) setzen. Gleich große tauschen, andere weichen nach unten aus.
+    static func put(_ id: String, at target: CollageCell, in base: [String: CollageCell], columns n: Int) -> [String: CollageCell] {
+        guard let old = base[id] else { return base }
+        let t = clamp(target, n)
+        var next = base
+        next[id] = t
+        let under = base.filter { $0.key != id && overlap($0.value, t) }
+        if under.count == 1, let other = under.first, other.value.w == t.w, other.value.h == t.h, old.w == t.w, old.h == t.h {
+            next[other.key] = old
+            next[id] = other.value
+        }
+        return settle(next, first: id)
+    }
+
+    /// Überschneidungen auflösen (nach unten schieben), dann alles nach oben aufrücken. `first` behält seinen Platz.
+    static func settle(_ cells: [String: CollageCell], first: String?) -> [String: CollageCell] {
+        func sorted(_ c: [String: CollageCell]) -> [(key: String, value: CollageCell)] {
+            c.sorted { a, b in
+                if (a.key == first) != (b.key == first) && a.value.y == b.value.y { return a.key == first }
+                return (a.value.y, a.value.x, a.key) < (b.value.y, b.value.x, b.key)
+            }
+        }
+        var placed: [String: CollageCell] = [:]
+        if let first { placed[first] = cells[first] }
+        for (id, cell) in sorted(cells) where id != first {
+            var c = cell
+            while hits(c, placed.values) { c.y += 1 }
+            placed[id] = c
+        }
+        var up: [String: CollageCell] = [:]
+        for (id, cell) in sorted(placed) {
+            var c = cell
+            while c.y > 0 {
+                var above = c
+                above.y -= 1
+                if hits(above, up.values) { break }
+                c = above
+            }
+            up[id] = c
+        }
+        return up
+    }
+
+    static func clamp(_ c: CollageCell, _ n: Int) -> CollageCell {
+        let w = min(max(1, c.w), n), h = min(max(1, c.h), maxHeight)
+        return CollageCell(x: min(max(0, c.x), n - w), y: max(0, c.y), w: w, h: h)
+    }
+    static func overlap(_ a: CollageCell, _ b: CollageCell) -> Bool {
+        a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    }
+    static func hits(_ c: CollageCell, _ others: Dictionary<String, CollageCell>.Values) -> Bool {
+        others.contains { overlap(c, $0) }
+    }
+}
+
+/// Setzt jede Kachel auf ihre Rasterfelder
+nonisolated struct BoardLayout: Layout {
+    var cells: [CollageCell]
+    var columns: Int
+    static let spacing: CGFloat = 8          // = Gap.item
+    static let ratio: CGFloat = 0.86         // Höhe eines Felds im Verhältnis zur Breite
+
+    static func cellSize(width: CGFloat, columns n: Int) -> CGSize {
         let w = max(1, (width - CGFloat(n - 1) * spacing) / CGFloat(n))
-        let h = (w * ratio).rounded()
-        return (p.cells, CGSize(width: w, height: h), CGFloat(p.rows) * h + CGFloat(max(0, p.rows - 1)) * spacing)
+        return CGSize(width: w, height: (w * ratio).rounded())
     }
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 360
-        return CGSize(width: width, height: metrics(width).height)
+        let rows = cells.map { $0.y + $0.h }.max() ?? 0
+        let h = Self.cellSize(width: width, columns: columns).height
+        return CGSize(width: width, height: CGFloat(rows) * h + CGFloat(max(0, rows - 1)) * Self.spacing)
     }
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let m = metrics(bounds.width)
-        for (i, c) in m.cells.enumerated() where i < subviews.count {
-            let size = CGSize(width: CGFloat(c.w) * m.cell.width + CGFloat(c.w - 1) * spacing,
-                              height: CGFloat(c.h) * m.cell.height + CGFloat(c.h - 1) * spacing)
-            let at = CGPoint(x: bounds.minX + CGFloat(c.x) * (m.cell.width + spacing), y: bounds.minY + CGFloat(c.y) * (m.cell.height + spacing))
+        let s = Self.cellSize(width: bounds.width, columns: columns), gap = Self.spacing
+        for (i, c) in cells.enumerated() where i < subviews.count {
+            let size = CGSize(width: CGFloat(c.w) * s.width + CGFloat(c.w - 1) * gap, height: CGFloat(c.h) * s.height + CGFloat(c.h - 1) * gap)
+            let at = CGPoint(x: bounds.minX + CGFloat(c.x) * (s.width + gap), y: bounds.minY + CGFloat(c.y) * (s.height + gap))
             subviews[i].place(at: at, anchor: .topLeading, proposal: ProposedViewSize(size))
         }
     }

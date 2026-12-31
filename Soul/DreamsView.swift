@@ -1,10 +1,11 @@
 // DreamsView.swift – Tab „Horizont“: oben der Sonnenaufgang, darunter Vision Board (Collage) oder Bucket List (Poster)
 //
-//   Vision Board  – Fotos und Sätze in einem lückenlosen Raster. Halten und ziehen sortiert um, Kontextmenü ändert die Größe.
+//   Vision Board  – Fotos und Sätze als Collage, frei anzuordnen (DreamBoard.swift).
 //   Bucket List   – Wünsche als Poster, nach Kategorie filterbar. „Erlebt“ lässt die Sonne oben steigen.
 
 import SwiftUI
 import PhotosUI
+import UniformTypeIdentifiers
 
 struct DreamsView: View {
     @State private var store = DreamStore()
@@ -14,6 +15,10 @@ struct DreamsView: View {
     @State private var viewing: Dream?
     @State private var deleting: Dream?
     @State private var picking = false
+    @State private var importing = false
+    @State private var dropping = false
+    /// So viele Bilder gehen auf einmal
+    static let maxPhotos = 15
     @State private var picked: [PhotosPickerItem] = []
     @State private var party: Date?
 
@@ -30,7 +35,7 @@ struct DreamsView: View {
         .overlay { if let party { Confetti(start: party).ignoresSafeArea() } }
         .onAppear { store.start() }
         .onDisappear { store.stop() }
-        .photosPicker(isPresented: $picking, selection: $picked, maxSelectionCount: 20, matching: .images)
+        .photosPicker(isPresented: $picking, selection: $picked, maxSelectionCount: Self.maxPhotos, matching: .images)
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
             picked = []
@@ -45,6 +50,23 @@ struct DreamsView: View {
                 }
             }
         }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            Task { await store.addFiles(urls, limit: Self.maxPhotos) }
+        }
+        #if os(macOS)
+        // Bilder direkt aus dem Finder aufs Board ziehen
+        .dropDestination(for: URL.self) { urls, _ in
+            guard mode == "board", !urls.isEmpty else { return false }
+            Task { await store.addFiles(urls, limit: Self.maxPhotos) }
+            return true
+        } isTargeted: { dropping = $0 }
+        .overlay {
+            if dropping && mode == "board" {
+                RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.accent, lineWidth: 3).allowsHitTesting(false)
+            }
+        }
+        #endif
         .sheet(item: $editing) { d in DreamEditor(store: store, dream: d) }
         .sheet(item: $viewing) { d in
             DreamDetail(store: store, dreamId: d.id,
@@ -63,7 +85,7 @@ struct DreamsView: View {
     var actions: DreamActions {
         DreamActions(open: { viewing = $0 }, edit: { editing = $0 }, delete: { deleting = $0 },
                      toggleDone: { d in if d.done { store.setDone(d, false) } else { markDone(d) } },
-                     addPhotos: { picking = true })
+                     addPhotos: { picking = true }, addFiles: { importing = true })
     }
 
     func markDone(_ d: Dream) {
@@ -91,6 +113,7 @@ struct DreamActions {
     var delete: (Dream) -> Void = { _ in }
     var toggleDone: (Dream) -> Void = { _ in }
     var addPhotos: () -> Void = {}
+    var addFiles: () -> Void = {}
 }
 
 // MARK: - Seiteninhalt
@@ -100,6 +123,7 @@ struct DreamsPage: View {
     @Binding var mode: String
     @Binding var filter: DreamCategory?
     let actions: DreamActions
+    @State var arranging = false
 
     var year: Int { Dream.planningYear(DateText.today()) }
 
@@ -115,6 +139,11 @@ struct DreamsPage: View {
                     ProgressView().controlSize(.small)
                     Text("Foto lädt…").font(.meta).foregroundStyle(.secondary)
                 }
+                if mode == "board" && !store.board.isEmpty {
+                    HeadButton(title: arranging ? "Fertig" : "Anordnen", symbol: arranging ? "checkmark" : "square.grid.3x3.square", primary: arranging) {
+                        withAnimation(.snappy(duration: 0.2)) { arranging.toggle() }
+                    }
+                }
             }
             if let error = store.error {
                 HStack(alignment: .top, spacing: 8) {
@@ -127,7 +156,7 @@ struct DreamsPage: View {
                 .card()
             }
             if mode == "board" {
-                VisionBoard(store: store, actions: actions)
+                VisionBoard(store: store, actions: actions, arranging: arranging)
             } else {
                 BucketList(wishes: wishes, year: year, filter: $filter, actions: actions)
             }
@@ -138,7 +167,12 @@ struct DreamsPage: View {
         if mode == "board" {
             HStack(spacing: 8) {
                 HeadButton(title: "Satz", symbol: "text.quote") { actions.edit(newQuote) }
+                #if os(macOS)
+                HeadButton(title: "Fotos-App", symbol: "photo.on.rectangle") { actions.addPhotos() }
+                HeadButton(title: "Finder", symbol: "folder.badge.plus", primary: true) { actions.addFiles() }
+                #else
                 HeadButton(title: "Fotos", symbol: "photo.badge.plus", primary: true) { actions.addPhotos() }
+                #endif
             }
         } else {
             HeadButton(title: "Wunsch", symbol: "plus", primary: true) { actions.edit(newWish) }
@@ -159,98 +193,7 @@ struct DreamsPage: View {
     }
 }
 
-// MARK: - Vision Board
-
-struct VisionBoard: View {
-    let store: DreamStore
-    let actions: DreamActions
-    @State private var dragging: String?
-
-    var body: some View {
-        let items = store.board
-        if items.isEmpty {
-            emptyBoard
-        } else {
-            CollageLayout(spans: items.map(\.span) + [CollageSpan(w: 1, h: 1)]) {
-                ForEach(items) { d in
-                    BoardTile(dream: d)
-                        .hoverLift()
-                        .onTapGesture { actions.open(d) }
-                        .contextMenu { menu(d) }
-                        .onDrag {
-                            dragging = d.id
-                            return NSItemProvider(object: d.id as NSString)
-                        }
-                        .onDrop(of: [.text], delegate: DreamDropDelegate(target: d.id, store: store, dragging: $dragging))
-                }
-                addTile("Fotos hinzufügen")
-            }
-            .animation(.snappy(duration: 0.3), value: items.map { $0.id + $0.size })
-            // Zwischen zwei Kacheln losgelassen: Reihenfolge trotzdem sichern
-            .onDrop(of: [.text], isTargeted: nil) { _ in
-                guard dragging != nil else { return false }
-                dragging = nil
-                store.saveOrder()
-                return true
-            }
-        }
-    }
-
-    @ViewBuilder func menu(_ d: Dream) -> some View {
-        Menu {
-            ForEach(Dream.sizes, id: \.0) { s in
-                Button { store.setSize(d, s.0) } label: { Label(s.1, systemImage: d.size == s.0 ? "checkmark" : s.2) }
-            }
-        } label: { Label("Größe", systemImage: "square.resize") }
-        Button { actions.edit(d) } label: { Label("Bearbeiten", systemImage: "pencil") }
-        if d.isWish {
-            Button { store.removeFromBoard(d) } label: { Label("Vom Board nehmen", systemImage: "rectangle.badge.minus") }
-        } else {
-            Button(role: .destructive) { actions.delete(d) } label: { Label("Löschen", systemImage: "trash") }
-        }
-    }
-
-    func addTile(_ title: String) -> some View {
-        Button { actions.addPhotos() } label: {
-            VStack(spacing: 8) {
-                Image(systemName: "plus").font(.system(size: 20, weight: .semibold))
-                Text(title).font(.meta.weight(.medium))
-            }
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.field.opacity(0.6), in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
-                .strokeBorder(Color.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1.2, dash: [6, 5])))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    /// Leeres Board: blasse Collage zeigt, wie es aussehen wird
-    var emptyBoard: some View {
-        let spans = [CollageSpan(w: 2, h: 1), CollageSpan(w: 1, h: 2), CollageSpan(w: 1, h: 1), CollageSpan(w: 1, h: 1)]
-        return CollageLayout(spans: spans) {
-            ForEach(0..<4, id: \.self) { i in
-                DreamCover(category: DreamCategory.allCases[i])
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-                    .opacity(0.28)
-            }
-        }
-        .accessibilityHidden(true)
-        .overlay {
-            VStack(spacing: 12) {
-                Text("Dein Board wartet auf Bilder").font(.sectionTitle)
-                Text("Wähl 5 bis 10 Fotos, die zeigen, wie dein Leben aussehen soll.")
-                    .font(.small).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                HeadButton(title: "Fotos wählen", symbol: "photo.badge.plus", primary: true) { actions.addPhotos() }
-            }
-            .padding(20)
-            .frame(maxWidth: 300)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-            .shadow(color: .black.opacity(0.12), radius: 18, y: 8)
-        }
-    }
-}
+// MARK: - Kachel auf dem Vision Board (das Board selbst: DreamBoard.swift)
 
 struct BoardTile: View {
     let dream: Dream
@@ -282,24 +225,6 @@ struct BoardTile: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel(dream.title.isEmpty ? "Foto" : dream.title)
             .accessibilityAddTraits(.isButton)
-    }
-}
-
-/// Beim Ziehen über eine andere Kachel rutscht die gezogene sofort an deren Platz
-struct DreamDropDelegate: DropDelegate {
-    let target: String
-    let store: DreamStore
-    @Binding var dragging: String?
-
-    func dropEntered(info: DropInfo) {
-        guard let d = dragging, d != target else { return }
-        withAnimation(.snappy(duration: 0.25)) { store.move(d, to: target) }
-    }
-    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
-    func performDrop(info: DropInfo) -> Bool {
-        dragging = nil
-        store.saveOrder()
-        return true
     }
 }
 
