@@ -1,0 +1,127 @@
+name: Horizont Vorschau (temporär)
+on:
+  push:
+    branches: [claude/project-thread-fbb5zw]
+    paths: [".github/workflows/horizont-render.yml"]
+jobs:
+  render:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [mac, ios]
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rendern
+        run: |
+          mkdir -p r/Sources/R r/Tests/RT && cd r
+          for f in Theme Models TaskItem DreamModel DreamArt DreamsView DreamEditor; do cp ../Soul/$f.swift Sources/R/; done
+          cat > Package.swift <<'S'
+          // swift-tools-version: 6.2
+          import PackageDescription
+          let st: [SwiftSetting] = [.swiftLanguageMode(.v5), .defaultIsolation(MainActor.self), .enableUpcomingFeature("NonisolatedNonsendingByDefault"), .enableUpcomingFeature("InferIsolatedConformances"), .enableUpcomingFeature("MemberImportVisibility")]
+          let package = Package(name: "R", platforms: [.iOS(.v18), .macOS(.v15)], products: [.library(name: "R", targets: ["R"])],
+            targets: [.target(name: "R", swiftSettings: st), .testTarget(name: "RT", dependencies: ["R"], swiftSettings: st)])
+          S
+          cat > Sources/R/Stub.swift <<'S'
+          import SwiftUI
+          import ImageIO
+          import UniformTypeIdentifiers
+          nonisolated struct Attachment: Hashable, Sendable { let id: String
+            init(id: String) { self.id = id }
+            init?(_ d: [String: Any]) { guard let i = d["id"] as? String else { return nil }; id = i } }
+          enum AppSection { case dreams; var title: String { "Horizont" } }
+          struct MaybeStack<C: View>: View { @ViewBuilder var content: C; var body: some View { content } }
+          extension View { func hideBarUnlessPushed() -> some View { self } }
+          @Observable final class DreamStore {
+            var dreams: [Dream] = []; var error: String?; var uploading = 0
+            var wishes: [Dream] { dreams.filter(\.isWish) }
+            var board: [Dream] { dreams.filter(\.isOnBoard) }
+            func dream(_ id: String) -> Dream? { dreams.first { $0.id == id } }
+            func start() {}; func stop() {}
+            func save(_ d: Dream, image: Data? = nil, removePhoto: Bool = false) async -> Bool { true }
+            func addPhoto(_ d: Data) async {}
+            func setDone(_ d: Dream, _ b: Bool) {}; func setSize(_ d: Dream, _ s: String) {}
+            func removeFromBoard(_ d: Dream) {}; func delete(_ d: Dream) {}
+            func move(_ a: String, to b: String) {}; func saveOrder() {}
+          }
+          enum DreamPhotos {
+            static let memory = NSCache<NSString, CGImage>()
+            static func image(_ a: Attachment) async -> CGImage? { memory.object(forKey: a.id as NSString) }
+            nonisolated static func thumbnail(_ d: Data, maxSide: Int) -> CGImage? { nil }
+          }
+          S
+          cat > Tests/RT/T.swift <<'S'
+          import XCTest
+          import SwiftUI
+          import ImageIO
+          import UniformTypeIdentifiers
+          @testable import R
+          final class T: XCTestCase {
+            func testPack() {
+              var seed: UInt64 = 7
+              func rnd(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int(seed >> 33) % n }
+              for _ in 0..<3000 {
+                let n = 2 + rnd(6)
+                let spans = (0..<(1 + rnd(14))).map { _ in CollageSpan(w: 1 + rnd(2), h: 1 + rnd(2)) }
+                let p = Collage.pack(spans, columns: n)
+                var g = Array(repeating: 0, count: n * p.rows)
+                for c in p.cells { for y in c.y..<(c.y + c.h) { for x in c.x..<(c.x + c.w) { g[y * n + x] += 1 } } }
+                XCTAssertEqual(p.cells.count, spans.count)
+                XCTAssert(g.allSatisfy { $0 == 1 }, "Loch/Überlappung n=\(n) \(spans)")
+              }
+            }
+            func shot<V: View>(_ name: String, _ w: CGFloat, dark: Bool = false, _ v: V) {
+              let r = ImageRenderer(content: v.frame(width: w).font(.body15).background(dark ? Color.black : Color(hex: "#f2f2f7")).environment(\.colorScheme, dark ? .dark : .light))
+              r.scale = 1.5
+              guard let i = r.cgImage else { return XCTFail(name) }
+              let d = CGImageDestinationCreateWithURL(URL(fileURLWithPath: "/tmp/shots/\(name).jpg") as CFURL, UTType.jpeg.identifier as CFString, 1, nil)!
+              CGImageDestinationAddImage(d, i, [kCGImageDestinationLossyCompressionQuality: 0.75] as CFDictionary)
+              XCTAssert(CGImageDestinationFinalize(d))
+            }
+            func photo(_ id: String, _ a: String, _ b: String, _ c: DreamCategory) -> Attachment {
+              let v = ZStack { LinearGradient(colors: [Color(hex: a), Color(hex: b)], startPoint: .top, endPoint: .bottom)
+                Circle().fill(.white.opacity(0.7)).frame(width: 90).offset(x: 60, y: -40)
+                HillShape(left: 0.5, mid: 0.8, right: 0.6).fill(.black.opacity(0.35)); HillShape(left: 0.8, mid: 0.6, right: 0.85).fill(.black.opacity(0.5)) }.frame(width: 500, height: 400)
+              DreamPhotos.memory.setObject(ImageRenderer(content: v).cgImage!, forKey: id as NSString)
+              return Attachment(id: id)
+            }
+            func testShots() throws {
+              let s = DreamStore()
+              func add(_ k: String, _ t: String, _ size: String = "s", c: DreamCategory = .travel, y: String = "2027", done: Bool = false, e: String = "", p: Attachment? = nil, col: Int = 0, on: Bool = false) {
+                var d = Dream(kind: k); d.id = "\(s.dreams.count)"; d.title = t; d.size = size; d.category = c.rawValue; d.target = y; d.done = done; d.doneAt = done ? 1_803_000_000_000 : nil
+                d.emoji = e; d.photo = p; d.colorIndex = col; d.onBoard = on; s.dreams.append(d) }
+              add("photo", "Haus am Meer", "l", p: photo("a", "#f76b15", "#fbd38d", .travel))
+              add("photo", "", "t", p: photo("b", "#0b5fa5", "#8fd3f4", .travel))
+              add("quote", "Ich lebe, wo ich will.", "w", col: 0)
+              add("photo", "Jeden Tag Sport", "s", p: photo("c", "#12a594", "#b5e8c4", .body))
+              add("quote", "Kleine Schritte zählen.", "s", col: 1)
+              add("photo", "Abende mit Freunden", "w", p: photo("d", "#6e56cf", "#f7c6d9", .people))
+              add("wish", "Nordlichter sehen", c: .travel, p: photo("e", "#0e1424", "#12a594", .travel), on: true)
+              add("wish", "Sonnenaufgang auf einem Gipfel", c: .adventure)
+              add("wish", "Tauchen lernen", c: .skill, y: "2028", e: "🤿")
+              add("wish", "Einen Halbmarathon laufen", c: .body, done: true)
+              add("wish", "Roadtrip mit Freunden", c: .people, y: "")
+              add("wish", "Etwas Eigenes aufbauen", c: .build)
+              let empty = DreamStore()
+              #if os(macOS)
+              let w: CGFloat = 1100, os = "mac"
+              #else
+              let w: CGFloat = 393, os = "ios"
+              #endif
+              func page(_ st: DreamStore, _ m: String) -> some View { DreamsPage(store: st, mode: .constant(m), filter: .constant(nil), actions: DreamActions()).page().padding(.bottom, 20) }
+              shot("\(os)-board", w, page(s, "board"))
+              shot("\(os)-list", w, page(s, "list"))
+              shot("\(os)-leer", w, page(empty, "board"))
+              shot("\(os)-dunkel", w, dark: true, page(s, "board"))
+              shot("\(os)-ideen", w, page(empty, "list"))
+            }
+          }
+          S
+          mkdir -p /tmp/shots
+          if [ ${{ matrix.os }} = mac ]; then D='platform=macOS'; else
+            U=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for k,v in d.items() if 'iOS' in k for x in v if 'iPhone' in x['name']][-1])"); D="id=$U"; fi
+          xcodebuild test -scheme R -destination "$D" CODE_SIGNING_ALLOWED=NO > b.log 2>&1 || true
+          grep -E "error:|warning: .*Dream|TEST|passed|failed" b.log | sort -u | head -60 || true
+          for f in /tmp/shots/*.jpg; do [ -f "$f" ] || continue; echo "@@BEGIN $(basename $f)"; base64 -b 3000 -i "$f" | sed 's/^/@@D /'; echo "@@END"; done

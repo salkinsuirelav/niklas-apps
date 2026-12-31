@@ -9,7 +9,7 @@ import SwiftUI
 
 /// Alle Bereiche der App
 enum AppSection: String, CaseIterable, Identifiable {
-    case today, journal, plan, calendar, review, projects, mail, finance
+    case today, journal, plan, calendar, dreams, review, projects, mail, finance
     var id: String { rawValue }
 
     var title: String {
@@ -18,6 +18,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .journal: "Journal"
         case .plan: "Plan"
         case .calendar: "Kalender"
+        case .dreams: "Horizont"
         case .review: "Rückblick"
         case .projects: "Projekte"
         case .mail: "Mail"
@@ -30,6 +31,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .journal: "book.closed"
         case .plan: "rectangle.split.3x1"
         case .calendar: "calendar"
+        case .dreams: "sun.horizon"
         case .review: "chart.bar"
         case .projects: "folder"
         case .mail: "envelope"
@@ -60,6 +62,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .journal: JournalView(store: store)
         case .plan: PlanView(store: store)
         case .calendar: CalendarView(store: store)
+        case .dreams: DreamsView()
         case .review: ReviewView(store: store)
         case .projects: ProjectsView(store: store)
         case .mail: MailView()
@@ -255,6 +258,7 @@ extension AppSection {
         case .mail: "mail"
         case .plan: "board"
         case .calendar: "calendar"
+        case .dreams: "horizon"
         case .projects: "folder"
         case .review: "chart"
         case .finance: "wallet"
