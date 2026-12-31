@@ -2,7 +2,7 @@ name: Horizont Vorschau (temporär)
 on:
   push:
     branches: [claude/project-thread-fbb5zw]
-    paths: [".github/workflows/horizont-render.yml"]
+    paths: ["Soul/Dream*", ".github/workflows/horizont-render.yml"]
 jobs:
   render:
     strategy:

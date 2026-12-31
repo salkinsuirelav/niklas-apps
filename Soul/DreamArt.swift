@@ -63,7 +63,8 @@ struct HorizonScene: View, Animatable {
 
             if dark {
                 for i in 0..<46 {
-                    let x = CGFloat((i * 73 + 19) % 101) / 101 * w, y = CGFloat((i * 37 + 11) % 97) / 97 * horizon * 0.72
+                    let x: CGFloat = CGFloat((i * 73 + 19) % 101) / 101 * w
+                    let y: CGFloat = CGFloat((i * 37 + 11) % 97) / 97 * horizon * 0.72
                     let r: CGFloat = i % 5 == 0 ? 1.3 : 0.7
                     ctx.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)), with: .color(.white.opacity(i % 3 == 0 ? 0.8 : 0.4)))
                 }
@@ -74,7 +75,8 @@ struct HorizonScene: View, Animatable {
 
             // Sonne mit Schein
             let r = h * 0.17
-            let sun = CGPoint(x: w * 0.66, y: horizon - r * 0.15 - (horizon - r * 1.75) * min(1, max(0, progress)))
+            let climb: CGFloat = (horizon - r * 1.75) * CGFloat(min(1, max(0, progress)))
+            let sun = CGPoint(x: w * 0.66, y: horizon - r * 0.15 - climb)
             let glow = r * 3.4
             ctx.fill(Path(ellipseIn: CGRect(x: sun.x - glow, y: sun.y - glow, width: glow * 2, height: glow * 2)),
                      with: .radialGradient(Gradient(colors: [Color(hex: "#ffe9b0").opacity(dark ? 0.45 : 0.85), Color(hex: "#ffd28a").opacity(0)]),
@@ -106,7 +108,8 @@ struct HorizonScene: View, Animatable {
         p.move(to: CGPoint(x: 0, y: h))
         var x: CGFloat = 0
         while x <= w + 4 {
-            p.addLine(to: CGPoint(x: x, y: y + CGFloat(sin(Double((x + shift) / length) * 2 * .pi)) * amp))
+            let phase: Double = Double((x + shift) / length) * 2 * Double.pi
+            p.addLine(to: CGPoint(x: x, y: y + CGFloat(sin(phase)) * amp))
             x += 4
         }
         p.addLine(to: CGPoint(x: w + 4, y: h))
@@ -270,8 +273,11 @@ struct Confetti: View {
                 for i in 0..<90 {
                     let a = Double((i * 137) % 360) * .pi / 180
                     let speed = 180 + Double((i * 53) % 260)
-                    let x = size.width / 2 + CGFloat(cos(a) * speed * t * 0.9)
-                    let y = size.height * 0.4 + CGFloat(sin(a) * speed * t - 170 * t + 260 * t * t)
+                    let dx: Double = cos(a) * speed * t * 0.9
+                    let rise: Double = sin(a) * speed * t - 170 * t      // erst hoch …
+                    let fall: Double = 260 * t * t                       // … dann fallen
+                    let x: CGFloat = size.width / 2 + CGFloat(dx)
+                    let y: CGFloat = size.height * 0.4 + CGFloat(rise + fall)
                     var g = ctx
                     g.translateBy(x: x, y: y)
                     g.rotate(by: .degrees(Double(i * 40) + t * 320))
