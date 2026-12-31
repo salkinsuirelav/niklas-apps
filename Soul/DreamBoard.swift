@@ -43,9 +43,10 @@ struct VisionBoard: View {
         let moving = hold.flatMap { $0.resizing ? nil : $0 }
         let cells = items.map { d in (moving?.id == d.id ? moving?.base[d.id] : now[d.id]) ?? CollageCell(x: 0, y: 0, w: 2, h: 2) }
         let ghost = moving.flatMap { now[$0.id] }
+        let plus = arranging ? nil : BoardGrid.addCell(items, key: gridKey)
         return VStack(alignment: .leading, spacing: 12) {
             if arranging { hint }
-            BoardLayout(cells: cells + (ghost.map { [$0] } ?? []), columns: n) {
+            BoardLayout(cells: cells + [ghost, plus].compactMap { $0 }, columns: n) {
                 ForEach(items) { d in tile(d, items: items, columns: n) }
                 if ghost != nil {
                     RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
@@ -54,6 +55,7 @@ struct VisionBoard: View {
                             .strokeBorder(Theme.accent.opacity(0.7), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])))
                         .zIndex(-1)
                 }
+                if plus != nil { addTile }
             }
             .coordinateSpace(.named("board"))
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -70,9 +72,16 @@ struct VisionBoard: View {
             #if os(macOS)
             Text("Kachel ziehen zum Verschieben, Ecke unten rechts für die Größe.")
             #else
-            Text("Oben links verschieben, unten rechts Größe ziehen.")
+            Text("Ziehen an den Griffen").lineLimit(1)
             #endif
             Spacer(minLength: 0)
+            Button("Lücken füllen") {
+                let items = store.board
+                withAnimation(.snappy(duration: 0.3)) {
+                    store.saveGrid(BoardGrid.filled(BoardGrid.cells(items, key: gridKey), columns: BoardGrid.columns(gridKey)), key: gridKey)
+                }
+            }
+            .buttonStyle(.plain).foregroundStyle(Theme.accent)
             Button("Automatisch") { confirmReset = true }.buttonStyle(.plain).foregroundStyle(Theme.accent)
         }
         .font(.small).foregroundStyle(.secondary)
@@ -104,6 +113,28 @@ struct VisionBoard: View {
             .gesture(drag(d, items, n, resizing: false), isEnabled: arranging)
             #endif
             .contextMenu { if !arranging { menu(d) } }
+    }
+
+    var addTile: some View {
+        Button {
+            #if os(macOS)
+            actions.addFiles()
+            #else
+            actions.addPhotos()
+            #endif
+        } label: {
+            VStack(spacing: 8) {
+                Image(systemName: "plus").font(.system(size: 20, weight: .semibold))
+                Text("Fotos hinzufügen").font(.meta.weight(.medium))
+            }
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Theme.field.opacity(0.6), in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
+                .strokeBorder(Color.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1.2, dash: [6, 5])))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     func grip(_ symbol: String) -> some View {

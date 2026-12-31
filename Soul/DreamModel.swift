@@ -250,8 +250,7 @@ nonisolated enum BoardGrid {
         let n = columns(key)
         var out: [String: CollageCell] = [:]
         guard items.contains(where: { $0.grid[key] != nil }) else {
-            let packed = Collage.pack(items.map(\.span), columns: n / 2).cells
-            for (d, c) in zip(items, packed) { out[d.id] = CollageCell(x: c.x * 2, y: c.y * 2, w: c.w * 2, h: c.h * 2) }
+            for (d, c) in zip(items, collage(items, n)) { out[d.id] = c }
             return out
         }
         for d in items { if let c = d.grid[key] { out[d.id] = clamp(c, n) } }
@@ -265,6 +264,25 @@ nonisolated enum BoardGrid {
             out[d.id] = c
         }
         return settle(out, first: nil)
+    }
+
+    /// Platz für die „+“-Kachel: nur solange die Collage automatisch ist, sie füllt dort den Rest der letzten Zeile
+    static func addCell(_ items: [Dream], key: String) -> CollageCell? {
+        items.contains { $0.grid[key] != nil } ? nil : collage(items, columns(key)).last
+    }
+    /// Automatische Collage in ganzen Doppelfeldern, die letzte Zelle ist das „+“
+    private static func collage(_ items: [Dream], _ n: Int) -> [CollageCell] {
+        Collage.pack(items.map(\.span) + [CollageSpan(w: 1, h: 1)], columns: n / 2).cells
+            .map { CollageCell(x: $0.x * 2, y: $0.y * 2, w: $0.w * 2, h: $0.h * 2) }
+    }
+
+    /// Lücken schließen: Reihenfolge und Größen bleiben so weit wie möglich, Kacheln neben Lücken wachsen
+    static func filled(_ cells: [String: CollageCell], columns n: Int) -> [String: CollageCell] {
+        let order = cells.sorted { ($0.value.y, $0.value.x, $0.key) < ($1.value.y, $1.value.x, $1.key) }
+        let packed = Collage.pack(order.map { CollageSpan(w: $0.value.w, h: $0.value.h) }, columns: n).cells
+        var out: [String: CollageCell] = [:]
+        for (o, c) in zip(order, packed) { out[o.key] = c }
+        return out
     }
 
     /// Kachel `id` an einen neuen Platz (oder auf eine neue Größe) setzen. Gleich große tauschen, andere weichen nach unten aus.

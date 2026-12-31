@@ -95,6 +95,8 @@ jobs:
                     for b in v.indices where b > a { XCTAssertFalse(BoardGrid.overlap(v[a], v[b])) } }
                   for i in items.indices { items[i].grid[key] = next[items[i].id] }
                   XCTAssertEqual(BoardGrid.cells(items, key: key), next, "Gespeichert ≠ geladen")
+                  let f = Array(BoardGrid.filled(next, columns: n).values)
+                  XCTAssertEqual(f.map { $0.w * $0.h }.reduce(0, +), n * (f.map { $0.y + $0.h }.max() ?? 0), "Lücke nach Füllen")
                   if step == 4 { var d = Dream(kind: "photo"); d.id = "neu"; items.append(d) }
                 }
               }
@@ -148,6 +150,7 @@ jobs:
               g = BoardGrid.put("3", at: CollageCell(x: n == 8 ? 3 : 2, y: n == 8 ? 0 : 3, w: n == 8 ? 3 : 1, h: 2), in: g, columns: n)
               s.saveGrid(g, key: key)
               shot("\(os)-anordnen", w, page(s, "board", edit: true))
+              s.saveGrid(BoardGrid.filled(g, columns: n), key: key)
               shot("\(os)-eigen-dunkel", w, dark: true, page(s, "board"))
             }
           }
