@@ -46,6 +46,12 @@ final class WhoopHistory {
     @ObservationIgnored private var liveSum = 0
     @ObservationIgnored private var liveN = 0
     @ObservationIgnored private var badTs = 0
+    // k18-Byte-Statistik je Offset (min/max/Summe), um Puls/RR/Bewegung im Verlauf sicher zuzuordnen
+    @ObservationIgnored private var k18Min = [Int](repeating: 255, count: 112)
+    @ObservationIgnored private var k18Max = [Int](repeating: 0, count: 112)
+    @ObservationIgnored private var k18Sum = [Int](repeating: 0, count: 112)
+    @ObservationIgnored private var k18N = 0
+    @ObservationIgnored private var liveSeen: [Int] = []
 
     nonisolated private struct Saved: Codable { var minutes: [Int: Int]; var lastSync: Date? }
 
@@ -67,6 +73,7 @@ final class WhoopHistory {
 
     func begin() {
         acc = [:]; packets = 0; hrSamples = 0; kCounts = [:]; rawByK = [:]; tsMin = nil; tsMax = nil; diag = []; badTs = 0
+        k18Min = [Int](repeating: 255, count: 112); k18Max = [Int](repeating: 0, count: 112); k18Sum = [Int](repeating: 0, count: 112); k18N = 0
         progress = 0
     }
 
@@ -75,9 +82,16 @@ final class WhoopHistory {
         packets += 1
         let k = Int(p[1])
         kCounts[k, default: 0] += 1
-        if rawByK[k, default: 0] < 2 {   // je Untertyp 2 Beispiele für die Diagnose
+        if rawByK[k, default: 0] < 3 {   // je Untertyp 3 Beispiele (ganzes Paket) für die Diagnose
             rawByK[k, default: 0] += 1
-            diag.append("47/k\(k) (\(p.count) B): " + Self.hex(p.prefix(48)))
+            diag.append("47/k\(k) (\(p.count) B): " + Self.hex(p.prefix(112)))
+        }
+        if k == 18 {
+            k18N += 1
+            for o in 13..<min(112, p.count) {
+                let v = Int(p[o])
+                k18Min[o] = min(k18Min[o], v); k18Max[o] = max(k18Max[o], v); k18Sum[o] += v
+            }
         }
         // Band-Uhr kann falsch gehen (lange ohne Whoop-App) → mit der Abweichung aus dem Live-Puls korrigieren
         // Vor dem Uhr-Stellen aufgezeichnete Pakete (Zeit vor 2020) mit der gemerkten alten Abweichung verschieben
@@ -107,6 +121,8 @@ final class WhoopHistory {
         let m = Int(Date.now.timeIntervalSince1970) / 60
         if m != liveMinute { flushLive(); liveMinute = m }
         liveSum += bpm; liveN += 1
+        liveSeen.append(bpm)
+        if liveSeen.count > 600 { liveSeen.removeFirst(liveSeen.count - 600) }
     }
 
     func flushLive() {
@@ -186,6 +202,16 @@ final class WhoopHistory {
         if let d = clockDrift { l.append("Uhr-Abweichung Band: \(d) s") }
         if badTs > 0 { l.append("Ungültige Zeitstempel: \(badTs)") }
         l.append("Minuten gespeichert: \(minutes.count)")
+        if !liveSeen.isEmpty {
+            l.append("Live-Puls zuletzt: \(liveSeen.min()!)–\(liveSeen.max()!), ø \(liveSeen.reduce(0, +) / liveSeen.count)")
+        }
+        if k18N > 0 {   // nur Offsets, die sich ändern: o:min-max/ø
+            let parts = (13..<112).compactMap { o -> String? in
+                guard k18Max[o] > k18Min[o] else { return nil }
+                return "\(o):\(k18Min[o])-\(k18Max[o])/\(k18Sum[o] / k18N)"
+            }
+            l.append("k18 Bytes (\(k18N)): " + parts.joined(separator: " "))
+        }
         return (l + diag).joined(separator: "\n")
     }
 
