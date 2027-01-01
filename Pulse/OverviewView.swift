@@ -1,9 +1,9 @@
 // OverviewView.swift – Tab „Übersicht“ (Stil: Whoop-/Fitness-Startseite aus Niklas' Vorlagen)
 //
 //   Kopf: Datum + Whoop-Akku + Einstellungen, Begrüßung
-//   Drei Ringe: Belastung (Aktivitätsstufe 0–4 wie im Widget), Kalorien, Protein
+//   Drei Ringe wie bei Whoop: Schlaf, Erholung (beide leer, bis das Band Daten liefert), Belastung 0–21 (Strain.swift)
 //   Coach-Karte: letzte Antwort des Coachs oder „Tipp für heute holen“
-//   Health Monitor: Puls (Whoop live), Gewicht Ø 7 Tage, HRV + Schlaf (kommen mit dem Whoop-Verlauf)
+//   Health Monitor: Puls (Whoop live), Gewicht Ø 7 Tage, Schritte (Apple Health, Steps.swift), HRV (kommt mit dem Whoop-Verlauf)
 //   Training Load: Wochenleiste Mo–So, Tacho „Sporttage“ und „Gym-Woche“ (Ziel = Tage mit Plan)
 //   Ernährung: Makro-Balken
 // Alles kommt aus den Caches im Store (nur 7–14 Tage, keine teuren Schleifen).
@@ -13,23 +13,18 @@ import SwiftUI
 struct OverviewView: View {
     @Environment(PulseStore.self) private var store
     @Environment(UIState.self) private var ui
+    @Environment(\.scenePhase) private var phase
     @State private var band = WhoopBand.shared
 
     var body: some View {
         let today = Day.today()
         let eaten = store.sum(store.logOf(today))
         let g = store.goals
-        let level = PulseWidgetSync.level(store, today)
         NavigationStack {
             Page {
                 header(today)
 
-                HStack(spacing: 0) {
-                    Ring(value: Double(level) / 4, color: Theme.ringOrange, label: "Belastung")
-                    Ring(value: g.kcal > 0 ? eaten.kcal / g.kcal : 0, color: Theme.ringGreen, label: "Kalorien")
-                    Ring(value: g.p > 0 ? eaten.p / g.p : 0, color: Theme.ringBlue, label: "Protein")
-                }
-                .padding(.vertical, 6)
+                DayRings(today: today)
 
                 coachCard
 
@@ -41,8 +36,8 @@ struct OverviewView: View {
                         weightMetric(today)
                     }
                     GridRow {
+                        StepsTile(today: today)
                         metric("heart.text.square", "HRV", "–", "ms", "kommt mit Whoop", Theme.ringGreen)
-                        metric("bed.double.fill", "Schlaf", "–", "h", "kommt mit Whoop", Theme.ringBlue)
                     }
                 }
 
@@ -59,6 +54,7 @@ struct OverviewView: View {
         }
         // Gekoppeltes Band beim Öffnen verbinden → Akku + Puls sind aktuell
         .onAppear { if band.hasSavedBand && band.state == .idle { band.connect() } }
+        .task(id: phase) { if phase == .active { await StepCounter.shared.refresh() } }
     }
 
     // MARK: Kopf
@@ -168,18 +164,7 @@ struct OverviewView: View {
     // MARK: Health Monitor
 
     private func metric(_ symbol: String, _ label: String, _ value: String, _ unit: String, _ note: String, _ color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label(label, systemImage: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.muted)
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(value).font(.system(size: 30, weight: .bold)).monospacedDigit()
-                Text(unit).font(.system(size: 15)).foregroundStyle(Theme.muted)
-            }
-            Text(note).font(.system(size: 12, weight: .semibold)).foregroundStyle(color)
-                .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(color.opacity(0.15), in: Capsule())
-        }
-        .card(radius: 22)
-        .gridCellColumns(1)
+        MetricTile(symbol: symbol, label: label, value: value, unit: unit, note: note, color: color)
     }
 
     private func weightMetric(_ today: String) -> some View {
@@ -301,31 +286,107 @@ struct SectionTitle: View {
     }
 }
 
-/// Ring wie bei Whoop: dicker Bogen 0…1, Prozent in der Mitte, Name darunter
+/// Kachel im Health Monitor: Name, großer Wert, Hinweis
+struct MetricTile: View {
+    let symbol: String
+    let label: String
+    let value: String
+    let unit: String
+    let note: String
+    let color: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(label, systemImage: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.muted)
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(value).font(.system(size: 30, weight: .bold)).monospacedDigit()
+                Text(unit).font(.system(size: 15)).foregroundStyle(Theme.muted)
+            }
+            Text(note).font(.system(size: 12, weight: .semibold)).foregroundStyle(color)
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(color.opacity(0.15), in: Capsule())
+        }
+        .card(radius: 22)
+    }
+}
+
+/// Schritte heute. Tippen öffnet Apple Health (dort lässt sich auch der Zugriff ändern).
+struct StepsTile: View {
+    let today: String
+    @Environment(\.openURL) private var openURL
+    @State private var steps = StepCounter.shared
+
+    var body: some View {
+        let n = steps.byDay[today]
+        let note = n.map { $0 >= StepCounter.goal ? "Ziel erreicht" : "\($0 * 100 / StepCounter.goal) % vom Ziel" }
+            ?? (steps.loaded ? "keine Daten" : "lädt …")
+        Button { if let u = URL(string: "x-apple-health://") { openURL(u) } } label: {
+            MetricTile(symbol: "figure.walk", label: "Schritte", value: n.map { Num.r0(Double($0)) } ?? "–", unit: "",
+                       note: note, color: Theme.ringOrange)
+                .foregroundStyle(Theme.text)
+        }
+        .buttonStyle(PressScale(scale: 0.97))
+    }
+}
+
+/// Die drei Ringe. Eigene View, damit der Live-Puls sie nicht jede Sekunde neu rechnet.
+struct DayRings: View {
+    let today: String
+    @Environment(PulseStore.self) private var store
+    @Environment(UIState.self) private var ui
+    @State private var hist = WhoopHistory.shared
+    @State private var steps = StepCounter.shared
+
+    var body: some View {
+        let strain = Strain.of(today, store: store, minutes: hist.minutes, steps: steps.byDay[today] ?? 0)
+        HStack(alignment: .top, spacing: 0) {
+            // Schlaf + Erholung: nil, bis der Whoop-Verlauf echte Werte liefert
+            NavigationLink(value: "whoop") {
+                Ring(value: nil, text: "–", color: Theme.ringBlue, label: "Schlaf", note: "folgt mit Whoop")
+            }
+            NavigationLink(value: "whoop") {
+                Ring(value: nil, text: "–", color: Theme.ringGreen, label: "Erholung", note: "folgt mit Whoop")
+            }
+            Button { ui.openDay(today) } label: {
+                Ring(value: strain.value / 21, text: Num.r1(strain.value), color: Theme.ringOrange, label: "Belastung",
+                     note: strain.fromPulse ? "aus Puls" : "geschätzt")
+            }
+        }
+        .buttonStyle(PressScale(scale: 0.96))
+        .padding(.vertical, 6)
+    }
+}
+
+/// Ring wie bei Whoop: dicker Bogen 0…1 (nil = noch keine Daten), Wert in der Mitte, Name + Hinweis darunter
 struct Ring: View {
-    let value: Double
+    let value: Double?
+    let text: String
     let color: Color
     let label: String
+    let note: String
 
     var body: some View {
         VStack(spacing: 10) {
             ZStack {
                 Circle().fill(Theme.hair)
                 Circle().stroke(Theme.hair, lineWidth: 12).padding(6)
-                Circle()
-                    .trim(from: 0, to: max(0.001, min(1, value)))
-                    .stroke(color, style: StrokeStyle(lineWidth: 12, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .padding(6)
-                    .animation(.spring(duration: 0.6), value: value)
-                HStack(alignment: .firstTextBaseline, spacing: 1) {
-                    Text("\(Int((value * 100).rounded()))").font(.system(size: 28, weight: .bold)).monospacedDigit()
-                    Text("%").font(.system(size: 13, weight: .semibold))
+                if let value, value > 0 {
+                    Circle()
+                        .trim(from: 0, to: min(1, value))
+                        .stroke(color, style: StrokeStyle(lineWidth: 12, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .padding(6)
+                        .animation(.spring(duration: 0.6), value: value)
                 }
-                .minimumScaleFactor(0.6).lineLimit(1).padding(.horizontal, 16)
+                Text(text).font(.system(size: 28, weight: .bold)).monospacedDigit()
+                    .foregroundStyle(value == nil ? Theme.faint : Theme.text)
+                    .minimumScaleFactor(0.6).lineLimit(1).padding(.horizontal, 16)
             }
             .frame(width: 104, height: 104)
-            Text(label).font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.muted)
+            VStack(spacing: 2) {
+                Text(label).font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.text)
+                Text(note).font(.system(size: 12)).foregroundStyle(Theme.muted)
+            }
         }
         .frame(maxWidth: .infinity)
     }
