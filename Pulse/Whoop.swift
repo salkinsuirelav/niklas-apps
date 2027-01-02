@@ -11,6 +11,9 @@
 
 import SwiftUI
 import CoreBluetooth
+#if canImport(UIKit)
+import UIKit
+#endif
 
 enum WhoopProto {
     static let service5 = CBUUID(string: "fd4b0001-cce1-4033-93ce-002d5875f58a")
@@ -156,6 +159,7 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     func syncHistory() {
         guard let p = peripheral, let c = commandChar, !syncing else { return }
         syncing = true
+        setScreenAwake(true)   // iOS pausiert Bluetooth, wenn der Bildschirm ausgeht → Sync bricht ab
         historyBlocks = 0
         lastHistAt = .now
         WhoopHistory.shared.begin()
@@ -171,7 +175,7 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
             while true {
                 try? await Task.sleep(for: .seconds(2))
                 guard let self, self.syncing else { return }
-                if Date.now.timeIntervalSince(self.lastHistAt) > 20 { self.finishSync("Band sendet nichts mehr") }
+                if Date.now.timeIntervalSince(self.lastHistAt) > 45 { self.finishSync("Band sendet nichts mehr") }
             }
         }
     }
@@ -179,6 +183,7 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     private func finishSync(_ reason: String) {
         guard syncing else { return }
         syncing = false
+        setScreenAwake(false)
         for (u, cn) in charNotes.sorted(by: { $0.key.uuidString < $1.key.uuidString }) {
             let d = deframers[u]
             WhoopHistory.shared.noteDiag("kanal \(u.uuidString.prefix(8).lowercased()): \(cn.n) Meldungen, \(cn.bytes) B, \(d?.frames ?? 0) Frames, \(d?.dropped ?? 0) B verworfen")
@@ -189,6 +194,12 @@ final class WhoopBand: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
             write(c, on: p, cmd: WhoopProto.cmdRealtimeHR, data: [1])
             write(c, on: p, cmd: WhoopProto.cmdR10R11Realtime, data: [1])
         }
+    }
+
+    private func setScreenAwake(_ on: Bool) {
+        #if canImport(UIKit)
+        UIApplication.shared.isIdleTimerDisabled = on
+        #endif
     }
 
     /// Band-Uhr stellen, wenn sie falsch geht (z. B. Jahr 2000 nach langer Zeit ohne Whoop-App).
